@@ -1,0 +1,129 @@
+import { Callout } from '@/components/Callout';
+
+Replace a spinning hard drive with a solid-state drive and an old computer feels reborn: it boots in seconds, applications open instantly, and copying files stops being a coffee break. Yet an SSD is not simply "flash memory in a box." Inside, a sophisticated controller is constantly translating addresses, spreading writes across cells that wear out, cleaning up after deletions, and hiding the awkward physics of NAND flash behind the illusion of a simple disk. This guide explains how SSDs work: how NAND cells store bits, why writing is stranger than reading, what the controller does all day, how wear leveling and garbage collection keep the drive alive, and why SSDs slow down as they fill — plus what all of it means for buying, using, and trusting one.
+
+![Illustration of an opened SSD showing NAND flash chips, a controller, and layered memory cells with glowing data pathways](/images/how-ssds-work.jpg)
+
+## From spinning platters to stored charge
+
+A traditional hard disk drive stores bits magnetically on rotating platters and reads them with a moving head, so access time is dominated by mechanics: the platter must spin to the right place and the head must seek to the right track, taking milliseconds. An SSD has no moving parts. It stores bits as electric charge trapped in NAND flash memory cells, addressed electronically, so random access takes microseconds — roughly a hundred times faster — and there is no seek penalty for scattered data. That single difference explains most of the felt speedup: operating systems and applications constantly read small files from all over the disk, exactly the workload where mechanical drives suffer most.
+
+The trade-offs are equally physical. Flash cells wear out after a limited number of erase cycles, writes are more complicated than reads, and recovering deleted data is usually impossible by design. The controller exists to manage all three.
+
+<Callout title="The one-sentence summary" tone="green">
+An SSD stores bits as charge in NAND flash cells, and its controller maps logical addresses to physical cells, spreads writes to even out wear, and cleans up stale data so the drive stays fast and lasts for years.
+</Callout>
+
+## NAND flash: pages, blocks, and bits per cell
+
+NAND flash is organized in a hierarchy. The smallest unit you can read or write is a page, typically 4 to 16 kilobytes. Pages are grouped into blocks, often containing hundreds of pages, and the block is the smallest unit that can be erased. That asymmetry — write by the page, erase by the block — shapes everything about SSD behavior.
+
+Each cell stores charge, and the amount of charge represents bits. Single-level cells (SLC) store one bit and are fast and durable but expensive. Multi-level (MLC) stores two, triple-level (TLC) three, and quad-level (QLC) four bits per cell. More bits per cell means more capacity for the money, but narrower margins between charge levels, which means slower writes, more error correction, and fewer erase cycles before the cell wears out. Modern consumer drives are mostly TLC, with QLC appearing in high-capacity budget models. Three-dimensional NAND stacks layers of cells vertically — well over a hundred layers in current designs — which restored endurance and density after planar scaling ran out of room.
+
+| Cell type | Bits per cell | Relative speed | Relative endurance | Typical use |
+| --- | --- | --- | --- | --- |
+| SLC | 1 | Fastest | Highest | Enterprise caches, specialty drives |
+| MLC | 2 | Fast | High | Older and enterprise drives |
+| TLC | 3 | Moderate | Moderate | Mainstream consumer SSDs |
+| QLC | 4 | Slowest writes | Lowest | High-capacity budget storage |
+
+## The write problem: erase before reuse
+
+Reading a page is straightforward: sense the charge, decode the bits, correct errors. Writing is where physics complicates things. A page must be erased before it can be written again, and erasing happens a whole block at a time, resetting every cell in it. You cannot overwrite a single page in place the way a hard drive overwrites a sector.
+
+So SSDs never overwrite. When the operating system "rewrites" a file, the controller writes the new data to a fresh, already-erased page somewhere else and marks the old page invalid. The logical address the computer sees stays the same; the physical location changes constantly. This indirection is managed by the flash translation layer, or FTL, the controller's mapping table from logical block addresses to physical pages. It is also why SSDs need spare capacity beyond what you see: a pool of erased blocks ready for incoming writes.
+
+Over time, blocks fill with a mixture of valid pages and invalidated ones. Garbage collection reclaims them: the controller copies the still-valid pages elsewhere, then erases the block, returning it to the free pool. This housekeeping consumes bandwidth and causes write amplification — the drive physically writes more data than the computer asked it to, because valid pages get copied during cleanup. Write amplification is the hidden tax of flash storage, and reducing it is a central goal of controller design.
+
+## The controller: a small computer running your disk
+
+The controller is a dedicated processor with firmware, often paired with a DRAM cache chip, sitting between the host interface (SATA or NVMe over PCIe) and the NAND packages. Its jobs include:
+
+- **Address translation:** maintaining the FTL map, ideally cached in DRAM for speed; DRAM-less designs borrow a slice of system memory or accept slower random access.
+- **Wear leveling:** distributing erases evenly across all blocks, because each block survives only a limited number of cycles. Static data that never changes is occasionally relocated so its blocks share the wear too.
+- **Garbage collection:** reclaiming blocks with invalid pages, ideally during idle time so it does not compete with your work.
+- **Error correction:** detecting and fixing bit errors, which grow more common as cells age and shrink. Modern drives use powerful LDPC codes to squeeze reliable data from marginal cells.
+- **Bad block management:** retiring blocks that fail, from a reserve pool, invisibly to the user.
+- **Encryption and compression** on some models, handled in hardware.
+
+NVMe drives add another dimension: the protocol was designed for flash, with many parallel queues, so a good NVMe SSD can sustain several gigabytes per second and handle hundreds of thousands of operations per second. SATA, designed for spinning disks, caps out around 550 megabytes per second regardless of how fast the flash is. For everyday responsiveness the jump from hard drive to any SSD dwarfs the jump from SATA to NVMe, but for large transfers, game loading, and professional media work, NVMe's headroom is real.
+
+## TRIM: telling the drive what is dead
+
+The controller's cleanup problem has an information gap: when you delete a file, the operating system knows those pages are dead, but the drive does not — as far as it knows, the data might still matter, so garbage collection faithfully copies it during cleanup, wasting effort. The TRIM command closes the gap. When files are deleted, the operating system informs the SSD which logical blocks are no longer in use, so the controller can invalidate those pages immediately and skip copying them.
+
+TRIM is why modern operating systems keep SSDs fast automatically, and also why recovering deleted files from an SSD usually fails: the data is actively discarded, often within moments. Backups matter more, not less, in the SSD era. Most current systems enable TRIM by default for internal drives; external enclosures and older adapters sometimes block it, which is one reason an SSD in a cheap USB enclosure can slow down over time.
+
+## Why SSDs slow down
+
+Several distinct effects get lumped together as "my SSD got slow":
+
+- **A nearly full drive.** Garbage collection needs free blocks to work with. As the drive fills, cleanup must copy more valid pages per reclaimed block, write amplification climbs, and sustained write speed falls. Keeping roughly 10 to 20 percent free is the standard advice, and many drives reserve hidden over-provisioning space for the same reason.
+- **Exhausted write cache.** Many consumer drives write incoming data first into a fast pseudo-SLC cache — a portion of cells temporarily used in single-bit mode. Copy a file larger than the cache and speed drops to the native TLC or QLC rate once the cache fills, sometimes by a factor of five or more. This is normal behavior, visible in any long sustained write.
+- **Heat.** NVMe controllers throttle under sustained load if they overheat, which is why heatsinks and airflow matter in compact builds.
+- **Aging and wear.** As cells accumulate erase cycles, error rates rise and the controller spends more effort on correction and retries. Endurance is rated in terabytes written (TBW); a typical 1 TB consumer drive might be rated for several hundred terabytes, which most users will not reach in a decade of normal use.
+- **Missing TRIM or a misaligned setup,** common with cloned drives and external enclosures, leaves garbage collection copying dead data.
+
+You can check a drive's health and wear counters from the operating system:
+
+```bash
+# Linux: view SMART health and wear indicators
+sudo smartctl -a /dev/nvme0n1
+
+# Look for: Percentage Used, Data Units Written,
+# Available Spare, and Media and Data Integrity Errors
+```
+
+A rising "percentage used" is expected over years; a falling "available spare" or growing media errors are the warnings that deserve action — back up first, then plan replacement.
+
+<Callout title="Full is slow, by physics" tone="orange">
+An SSD needs erased blocks ready for new writes and room to shuffle valid pages during cleanup. A drive filled to the brim forces frantic copying on every write, so free space is not wasted space — it is working room.
+</Callout>
+
+## Endurance, retention, and what wears out
+
+Every erase cycle slightly damages a cell's insulation, until it can no longer hold charge reliably. Ratings reflect this: consumer TLC drives commonly promise a few hundred to a few thousand terabytes written depending on capacity, and larger drives last longer because wear spreads over more cells. For typical desktop use — tens of gigabytes written per day — endurance is measured in decades, and the drive is far more likely to be replaced for capacity than worn out. Write-heavy server workloads are the exception and justify enterprise drives with higher ratings and power-loss protection capacitors that finish in-flight writes during an outage.
+
+A subtler property is data retention: charge leaks slowly, faster when cells are worn and when storage is hot. An SSD left unpowered in a drawer for years is a worse archive than a hard drive or optical disc. SSDs are superb working storage and mediocre cold archives; plan backups accordingly.
+
+## Buying and using an SSD well
+
+The practical checklist follows from the physics. Choose NVMe if your system supports it, and TLC if you write heavily or want the best sustained performance; QLC is fine for game libraries and media. Buy more capacity than you need — larger drives are faster, last longer, and suffer less when filled. Keep meaningful free space. Let the operating system handle TRIM and optimization; never run a traditional defragmenter, which only adds wear. Enable backups, because deletion is final and failure, when it comes, tends to be sudden rather than gradual. And if an old laptop feels hopeless, an SSD plus adequate RAM remains the highest-value upgrade in computing.
+
+## Conclusion
+
+An SSD is a negotiated settlement with difficult physics. NAND cells store charge cheaply but wear out, erase in blocks but write in pages, and demand constant cleanup. The controller's translation layer, wear leveling, garbage collection, error correction, and TRIM turn those constraints into a fast, reliable disk — most of the time invisibly. When a drive slows down, the cause is usually written in the same story: too full, cache exhausted, overheating, or aging. Understand the machinery and the mystery disappears, leaving what users actually experience: storage that finally keeps up with the rest of the computer.
+
+## Frequently asked questions
+
+### How long does an SSD last?
+
+For typical consumer use, far longer than the computer around it. Endurance ratings of hundreds of terabytes written translate to decades at everyday write volumes. Failure is more often sudden electronics death than gradual wear, which is why backups matter.
+
+### Why did my SSD get slower as it filled up?
+
+Garbage collection needs free blocks. On a nearly full drive, reclaiming space requires copying many valid pages for every block erased, multiplying internal writes and cutting sustained speed. Freeing 10 to 20 percent of capacity usually restores performance.
+
+### Is it safe to defragment an SSD?
+
+No — and it is pointless. Fragmentation does not slow flash, since there is no seek time, and defragmenting adds unnecessary write wear. Modern operating systems detect SSDs and run TRIM-based optimization instead.
+
+### Can deleted files be recovered from an SSD?
+
+Usually not. TRIM tells the drive deleted blocks are dead, and garbage collection erases them promptly. Recovery software that works on hard drives generally finds nothing on a TRIM-enabled SSD.
+
+### SATA or NVMe: which should I buy?
+
+NVMe if your system has an M.2 slot and supports it — it is several times faster for large transfers and similarly priced. SATA SSDs remain a fine upgrade for older machines without NVMe support, and either is a dramatic improvement over a hard drive.
+
+## Try these free tools
+
+Free up space and keep your files lean with free tools from Meridian Paragon — no sign-up needed, just open one and start:
+
+- [Image Compressor](https://meridianparagon.com/image-compressor) — shrink JPG, PNG, and WebP photos in your browser to reclaim drive space without visible quality loss.
+- [Image Resizer](https://meridianparagon.com/image-resizer) — resize oversized images to the dimensions you actually need before archiving them.
+- [Video Compressor](https://meridianparagon.com/video-compressor) — compress large video files so a nearly full drive can breathe again.
+- [Audio Compressor](https://meridianparagon.com/audio-compressor) — reduce audio file sizes for storage and sharing.
+- [EXIF Viewer and Remover](https://meridianparagon.com/exif-viewer-remover) — inspect and strip hidden photo metadata before you back up or share your library.
+
+Start with your largest folder: compress what you keep, delete what you do not, and give your SSD the free working room it needs to stay fast.

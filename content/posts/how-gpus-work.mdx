@@ -1,0 +1,117 @@
+import { Callout } from '@/components/Callout';
+
+A modern graphics card contains more transistors than the rest of your computer combined, draws more power than everything else in the case, and — depending on the model — costs more than the machine it plugs into. It was designed to paint pixels, yet today the same hardware trains the largest AI models, renders film effects, simulates weather and molecules, and sits at the center of a global contest for computing capacity. Understanding why means understanding a fundamentally different philosophy of computation from the CPU's. This guide explains how GPUs work: the thousands of parallel cores, the memory system that feeds them, how a frame of a game is actually produced, and why the mathematics of neural networks turned out to be almost exactly the mathematics GPUs were already built to do.
+
+![Illustration of a graphics card with glowing parallel cores and memory chips streaming light toward a neural network and a game landscape](/images/how-gpus-work.jpg)
+
+## Two philosophies: latency versus throughput
+
+A CPU is built to finish one sequence of instructions as fast as possible. Its few powerful cores devote enormous silicon to prediction, out-of-order execution, and deep caches, all to shave nanoseconds off serial, branchy code full of unpredictable decisions. A GPU makes the opposite bet. It assumes the work consists of enormous numbers of identical, independent operations — the color of this pixel, the brightness of that vertex, the product of these two matrix elements — and devotes its silicon to doing as many of them simultaneously as possible. Individual GPU cores are comparatively simple and slow; there are simply thousands of them, organized so that when one group waits for memory, another group computes.
+
+The standard analogy holds up well: a CPU is a few brilliant chefs who can improvise any dish; a GPU is a stadium of competent cooks each following the same simple recipe on a different ingredient. For a single omelette, the chef wins. For ten thousand omelettes, it is not close. Graphics is the ten-thousand-omelette problem — a 4K frame has over eight million pixels, each needing similar shading calculations, sixty or more times per second — and so, it turns out, is deep learning.
+
+<Callout title="The one-sentence summary" tone="green">
+CPUs minimize the latency of one task; GPUs maximize the throughput of thousands of identical tasks. Everything about GPU design — cores, memory, programming model — follows from that trade.
+</Callout>
+
+## Inside the chip: cores, warps, and tensor units
+
+A GPU die is tiled with repeated blocks — NVIDIA calls them streaming multiprocessors, AMD calls them compute units. Each block contains many arithmetic units (a high-end card has tens of thousands of floating-point lanes in total), registers, a small fast shared memory, and schedulers. Threads are executed in lockstep groups — warps of 32 on NVIDIA hardware, wavefronts on AMD — all running the same instruction on different data, a model called SIMT: single instruction, multiple threads. This is efficient when threads agree on control flow and wasteful when they diverge, because a warp that splits at a branch must execute both paths serially with some lanes masked off. GPU programmers therefore prize uniform, data-parallel work and fear divergence.
+
+Latency hiding is the other pillar. Memory access takes hundreds of cycles, far longer than arithmetic. Rather than stalling, each block keeps many warps resident and switches between them instantly whenever one waits. The hardware is, in effect, always finding other work to do — which is why GPUs need huge amounts of parallelism to reach peak performance, and why small workloads underutilize them badly. A kernel with only a few hundred threads on a card with tens of thousands of lanes is a stadium with one cook working.
+
+Modern GPUs also carry specialized units beyond the general cores. Tensor cores perform small matrix multiplications in hardware — the exact operation neural networks are made of — at many times the rate of the regular lanes, usually in reduced precision formats like FP16, BF16, and FP8 that AI tolerates well. Ray-tracing cores accelerate bounding-volume traversal for realistic lighting. Video encode and decode blocks handle streaming. A contemporary GPU is less a single processor than a federation of accelerators sharing one memory system.
+
+## VRAM: the memory that decides what fits
+
+The card's dedicated memory — VRAM, typically GDDR6/GDDR7 on consumer cards or HBM stacked beside the die on data-center parts — is engineered for bandwidth rather than latency. A high-end consumer card moves roughly a terabyte per second; data-center HBM parts move several terabytes per second. That firehose is necessary because thousands of cores consume data voraciously, and in many workloads the memory system, not arithmetic, is the bottleneck. Capacity matters just as much: textures, geometry, frame buffers, and — in AI — model weights and activations must fit in VRAM or performance collapses as data spills to system memory over the comparatively slow PCIe bus.
+
+This is why VRAM capacity has become the headline specification. A game at high resolution with detailed textures can demand well over 12 GB. A large language model needs roughly two bytes per parameter just for weights in half precision, so a 70-billion-parameter model needs about 140 GB before activations and cache — which is why such models run across multiple data-center GPUs linked by high-speed interconnects such as NVLink, and why quantized versions that squeeze weights to four bits are so popular for local use. When people say a model "doesn't fit on my GPU," VRAM capacity is almost always the wall they hit.
+
+| Component | CPU | GPU |
+| --- | --- | --- |
+| Cores | A few, very powerful | Thousands of simple lanes |
+| Optimization target | Latency of serial code | Throughput of parallel work |
+| Memory | Large caches, moderate bandwidth | Huge bandwidth, higher latency |
+| Branching | Excellent prediction | Divergence is expensive |
+| Best at | Operating systems, logic, decisions | Graphics, matrices, simulation |
+| Programming style | Sequential instructions | Kernels launched over grids of threads |
+
+## How a game frame is rendered
+
+The graphics pipeline shows the design in action. The CPU prepares a scene — game logic, physics, deciding what is visible — and issues draw calls. The GPU transforms vertices from 3D world space to screen space, assembles triangles, and rasterizes them, determining which pixels each triangle covers. Then fragment shaders run per pixel: sampling textures, computing lighting and shadows, applying materials. Depth testing discards hidden surfaces, and the finished frame lands in a frame buffer for display. Programmable shaders — small programs written by developers in languages like HLSL and GLSL — run at the vertex and fragment stages, which is why the same hardware can produce cartoon shading or photorealism: the pipeline is fixed in outline but programmable in detail.
+
+Modern techniques push further. Ray tracing simulates light paths for reflections and global illumination, accelerated by dedicated cores and denoising. Upscaling technologies render at lower resolution and reconstruct a sharper image with neural networks running on tensor cores — AI literally painting part of every frame. Frame generation inserts synthesized intermediate frames. The boundary between "graphics hardware" and "AI hardware" has effectively dissolved; they are the same silicon viewed from two directions.
+
+## Why GPUs power AI
+
+A neural network layer is, at its core, a matrix multiplication followed by a simple nonlinear function. Training a large model means performing astronomical numbers of these multiplications — trillions of operations per training step, repeated for months. Matrix multiplication is embarrassingly parallel: every output element is an independent dot product, control flow is uniform, and the data streams predictably. It is, almost perfectly, the workload GPUs were shaped by decades of graphics to excel at, and tensor cores then specialized the hardware for it explicitly. Frameworks such as PyTorch and TensorFlow express models as tensor operations and dispatch them to GPU kernels, often fusing operations and using reduced precision to keep the arithmetic units saturated.
+
+The same logic extends beyond AI. Scientific simulation, video processing, cryptography, and data analytics all contain data-parallel kernels that GPUs accelerate by one to two orders of magnitude over CPUs — provided the problem is large enough to fill the machine and the data can stay resident in VRAM. The proviso matters: shipping data back and forth over PCIe for small jobs can erase every gain.
+
+Here is the essence in code. This PyTorch snippet multiplies two large matrices; on a GPU, the single line of Python launches a kernel across thousands of cores and tensor units:
+
+```python
+import torch
+
+device = "cuda" if torch.cuda.is_available() else "cpu"
+a = torch.randn(8192, 8192, device=device)
+b = torch.randn(8192, 8192, device=device)
+
+# One line, ~1.1 trillion multiply-add operations,
+# spread across thousands of GPU cores and tensor units
+c = a @ b
+print(c.shape, c.device)
+```
+
+On a CPU this multiplication takes many seconds; on a capable GPU, a fraction of one. That ratio, compounded over every layer and every training step, is the entire economic story of modern AI hardware.
+
+## Integrated versus discrete, and the memory question
+
+Not every GPU is a separate card. Integrated graphics share the CPU die and system memory, which saves cost and power but caps bandwidth and capacity; modern integrated parts are nonetheless capable of light gaming and meaningful AI inference, and unified-memory designs — where CPU and GPU share one large pool — are attractive for running big models locally. Discrete cards bring their own VRAM and far more cores at the price of power, heat, and money. Choosing between them, or between discrete tiers, is really choosing how much parallel throughput and memory capacity your workloads need: resolution and texture settings for games, parameter count and context length for models.
+
+<Callout title="VRAM is usually the wall, not raw speed" tone="orange">
+For both high-end gaming and local AI, running out of VRAM hurts more than having slightly slower cores. Check the memory capacity your resolution, textures, or model size requires before comparing clock speeds and core counts.
+</Callout>
+
+## Limits and honest trade-offs
+
+GPUs are not universally faster computers. Serial algorithms, small inputs, branch-heavy logic, and pointer-chasing data structures run poorly or not at all; Amdahl's law caps the benefit when only part of a program parallelizes. Power and cooling are real constraints — flagship cards draw several hundred watts, and data centers measure themselves in megawatts. Programming GPUs well is also genuinely harder: memory coalescing, occupancy, divergence, and precision choices all separate a kernel that flies from one that crawls, which is why most developers work through libraries and frameworks rather than writing kernels by hand. The winning pattern in real systems is heterogeneous: CPU for control and decisions, GPU for the dense parallel mathematics, each doing what its philosophy suits.
+
+## Conclusion
+
+A GPU is a bet that the future of computing is parallel: thousands of simple cores, a memory system built for bandwidth, lockstep thread groups, and specialized units for matrices and rays, all conspiring to do enormous numbers of similar operations at once. Graphics made that bet first, and AI collected on it. Whether you are choosing a card for gaming, sizing VRAM for a local language model, or wondering why data centers are full of these chips, the same principles decide the answer — parallelism, bandwidth, and capacity, in that order.
+
+## Frequently asked questions
+
+### Why can't a CPU just do what a GPU does?
+
+It can, but slowly for parallel work. A CPU's few cores are optimized for serial latency, with silicon spent on prediction and caching rather than arithmetic lanes. For matrix mathematics or per-pixel shading, a GPU's thousands of lanes deliver one to two orders of magnitude more throughput.
+
+### What is VRAM and how much do I need?
+
+VRAM is the GPU's dedicated high-bandwidth memory holding textures, frame buffers, or model weights. For gaming, 8 GB suits 1080p, 12–16 GB is comfortable for 1440p and beyond; for local AI, estimate roughly two bytes per model parameter in half precision, less with quantization, plus room for context.
+
+### What are tensor cores?
+
+Specialized units that perform small matrix multiplications in hardware, usually in reduced precision. They are the main reason modern GPUs train and run neural networks so quickly, and they also power AI upscaling in games.
+
+### Integrated or discrete graphics — which is enough?
+
+Integrated graphics handle desktop work, video, light gaming, and small AI models efficiently. Discrete cards are needed for high-resolution gaming, large models, and heavy creative or scientific workloads, where their extra cores and dedicated VRAM matter.
+
+### Why do GPUs use so much power?
+
+Thousands of cores switching billions of times per second, plus high-bandwidth memory, simply consume energy; performance per watt improves each generation, but flagship parts trade efficiency for maximum throughput. Undervolting and frame-rate caps can cut consumption substantially with little visible loss.
+
+## Try these free tools
+
+Put the ideas in this article to work with free tools from Meridian Paragon — no sign-up needed, just open one and start:
+
+- [Image Compressor](https://meridianparagon.com/image-compressor) — shrink images efficiently, the same data the GPU paints every frame.
+- [Image Resizer](https://meridianparagon.com/image-resizer) — resize images to exact dimensions for screens and thumbnails.
+- [Video Compressor](https://meridianparagon.com/video-compressor) — reduce video file size while keeping quality watchable.
+- [Audio Compressor](https://meridianparagon.com/audio-compressor) — compress audio files for easier sharing and storage.
+- [HEIC to JPG](https://meridianparagon.com/heic-to-jpg) — convert phone photos into universally compatible JPG images.
+
+Try compressing a screenshot and resizing it to your display's resolution — feeling how much data a single frame contains makes the GPU's throughput problem tangible.

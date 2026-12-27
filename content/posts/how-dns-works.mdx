@@ -1,0 +1,142 @@
+import { Callout } from '@/components/Callout';
+
+Type a domain name into your browser and, before a single byte of the web page moves, your computer has to answer a deceptively simple question: which numeric address does that name point to? The Domain Name System — DNS — is the distributed directory that answers it, billions of times a day, usually in milliseconds, for nearly every connection on the internet. It is also the reason a website can work for your friend and fail for you, why email sometimes vanishes after a server move, and why "it is always DNS" became an engineering joke with a real foundation. This guide explains how DNS works: the record types that store the answers, the resolvers that hunt them down, the caching that makes the system fast, and the failure modes that make domains sometimes break.
+
+![Illustration of a globe connected to DNS server nodes, with a magnifying glass resolving a domain name into an IP address](/images/how-dns-works.jpg)
+
+## Why DNS exists
+
+Computers route traffic using IP addresses — numbers such as 203.0.113.10 for IPv4 or longer hexadecimal forms for IPv6. Humans are terrible at remembering numbers and good at remembering names, so DNS maps memorable names to routable addresses. But it does much more than that. DNS also tells sending mail servers where to deliver email for a domain, proves domain ownership to certificate authorities, directs traffic to the nearest data center, and lets services move to new servers without anyone updating bookmarks. When you change hosting providers, you do not change your domain name; you change DNS records, and the world follows.
+
+DNS is deliberately decentralized. No single server holds every answer. Instead, responsibility is delegated in a hierarchy, and billions of caches hold copies of recent answers close to the people asking. That design, created in the early 1980s, is why DNS scales to the entire planet — and why changes propagate gradually rather than instantly.
+
+<Callout title="The one-sentence summary" tone="green">
+DNS is a hierarchical, heavily cached directory: your resolver asks root, top-level, and authoritative servers in turn, stores the answer for a set time, and hands your browser the IP address behind a name.
+</Callout>
+
+## The hierarchy: root, TLD, and authoritative servers
+
+A domain name reads right to left in terms of authority. In `www.example.com`, the rightmost part, `.com`, is the top-level domain (TLD). `example.com` is a registered domain beneath it, and `www` is a subdomain the owner controls. Three layers of servers mirror this structure:
+
+- **Root servers** sit at the top. There are 13 named root server identities, each replicated at hundreds of physical locations worldwide using anycast routing. They do not know where `example.com` lives; they know which servers handle `.com`.
+- **TLD servers** handle one ending each — `.com`, `.org`, `.bd`, `.io`, and over a thousand others. They know which name servers are authoritative for each registered domain under their ending.
+- **Authoritative servers** hold the actual records for a domain. When you buy a domain and set up DNS hosting, these are the servers you are configuring, whether they belong to your registrar, your cloud provider, or a dedicated DNS service.
+
+Delegation is the glue: each layer points to the next with NS records, so authority flows downward and no layer needs to know everything.
+
+## What happens during a lookup
+
+Suppose your browser needs the address for `www.example.com` and nothing is cached. Your device asks a recursive resolver — usually run by your internet provider, or a public one such as those operated by Cloudflare or Google — to find the answer. The resolver does the legwork:
+
+1. It asks a root server: who handles `.com`? The root replies with a referral to the `.com` TLD servers.
+2. It asks a `.com` server: who is authoritative for `example.com`? The TLD replies with that domain's name servers.
+3. It asks the authoritative server: what is the address of `www.example.com`? That server returns the record.
+4. The resolver caches the answer and returns it to your device, which can finally open a connection.
+
+In practice, resolvers cache the referrals too, so a full walk from the root is rare; most lookups need one or two queries, or none at all if the answer is already cached locally. Your operating system and browser keep their own small caches as well. You can watch a simplified version of this from a terminal:
+
+```bash
+# Ask for the A records of a domain
+dig www.example.com A
+
+# Ask a specific resolver, and see the TTL counting down
+dig @1.1.1.1 www.example.com A
+
+# Trace the full delegation path from the root
+dig +trace www.example.com
+```
+
+The `+trace` output is the hierarchy made visible: root referral, TLD referral, authoritative answer.
+
+## The record types you will actually meet
+
+DNS stores typed records, each answering a different question. The handful below cover almost everything a website owner or developer touches:
+
+| Record | Question it answers | Typical use |
+| --- | --- | --- |
+| A | What IPv4 address serves this name? | Pointing a domain at a web server |
+| AAAA | What IPv6 address serves this name? | The same, for IPv6 networks |
+| CNAME | This name is an alias for which other name? | Pointing `www` at a hosting platform's hostname |
+| MX | Which servers accept email for this domain, in what priority order? | Routing incoming mail |
+| TXT | Arbitrary text attached to this name | Domain ownership proofs, SPF and DMARC email policies |
+| NS | Which servers are authoritative for this domain? | Delegating a domain or subdomain |
+| SOA | Who is the primary authority, and what are the zone's timing parameters? | Zone administration |
+| CAA | Which certificate authorities may issue certificates for this domain? | Preventing unauthorized HTTPS certificates |
+| PTR | What name belongs to this IP address? | Reverse lookups, important for mail server reputation |
+| SRV | Where is a specific service (host and port)? | Voice, messaging, and other non-web services |
+
+Two rules cause recurring confusion. First, a CNAME cannot coexist with other records at the same name, which is why you usually cannot put a CNAME on a bare domain like `example.com` — providers work around this with special alias or flattening features. Second, MX records must point to hostnames, not IP addresses, and those hostnames must themselves resolve through A or AAAA records.
+
+## Caching and TTL: why DNS is fast, and why changes lag
+
+If every lookup walked the hierarchy, DNS would be slow and the root servers would melt. Caching prevents that. Every record carries a time to live, or TTL, measured in seconds: how long a resolver may reuse the answer before asking again. A TTL of 3600 means caches may serve that answer for an hour. Browsers, operating systems, home routers, and provider resolvers all cache, so the authoritative server for a popular domain might see only a fraction of the lookups its name receives.
+
+TTL is a trade-off you control. Long TTLs make lookups faster and reduce load, but changes take longer to take effect everywhere. Short TTLs make changes propagate quickly but increase query volume. The professional pattern before a planned migration is to lower the TTL a day or two in advance — say from 3600 to 300 — make the change, confirm everything works, then raise it again. The mistake is lowering the TTL at the moment of the change: caches already holding the old answer will keep it for the old TTL regardless.
+
+This is also why "DNS propagation" feels mysterious. There is no single moment when the internet updates. Each cache expires on its own schedule, so for a while some visitors reach the new server and others reach the old one. Both must keep working until the longest TTL in play has passed.
+
+<Callout title="Propagation is not a broadcast" tone="orange">
+Changing a DNS record does not push the new value to the world. It only changes what your authoritative server will say next time someone asks. Everyone with a cached old answer keeps using it until that cache entry expires.
+</Callout>
+
+## DNS beyond the web: email, verification, and traffic steering
+
+Email depends on DNS at every step. MX records route incoming mail. SPF, published as a TXT record, lists which servers may send mail for the domain. DKIM publishes public keys so receivers can verify message signatures. DMARC tells receivers what to do when those checks fail. A domain with perfect web records and broken mail records will load its website beautifully while its email silently lands in spam folders or bounces — one of the most common real-world DNS failures.
+
+Modern DNS also steers traffic. Large services return different answers depending on where the query comes from, sending users to a nearby data center. Health checks can withdraw answers pointing at failed servers. Content delivery networks use CNAME chains to route each customer through their global edge network. In these setups DNS is less a phone book and more a traffic controller, making routing decisions on every lookup.
+
+## Security: spoofing, DNSSEC, and encrypted DNS
+
+Classic DNS queries travel unencrypted over UDP, which creates two risks: observers can see which domains you look up, and attackers on the path can forge answers, sending you to a malicious server. Three defenses address different parts of this. DNSSEC lets authoritative servers cryptographically sign records so resolvers can verify answers are genuine and unmodified, though adoption is partial because every link in the chain must participate. DNS over HTTPS (DoH) and DNS over TLS (DoT) encrypt the query between your device and its resolver, hiding it from the local network. And HTTPS itself limits the damage of a forged answer, because the impostor server cannot present a valid certificate for the real domain.
+
+## Why domains sometimes break
+
+Most DNS outages follow a short list of patterns:
+
+- **Expired registration.** If a domain registration lapses, delegation is removed and everything — web, email, subdomains — stops at once. Auto-renewal and registrar lock exist precisely to prevent this.
+- **Wrong name servers.** Editing records at a DNS host your domain does not actually delegate to changes nothing. The NS records at the registrar decide whose answers count.
+- **Stale caches after a move.** The new server works for you and not for customers, or the reverse, until TTLs expire. Lower TTLs in advance and keep the old server alive during the transition.
+- **Missing or wrong mail records.** MX, SPF, DKIM, or DMARC errors break email while the website looks fine.
+- **A broken AAAA record.** If IPv6 is published but the server is not actually reachable over IPv6, some visitors get slow failures before falling back to IPv4.
+- **Single points of failure.** All authoritative servers on one network, or a registrar account without two-factor authentication, turns one incident into a total outage.
+- **Typos in records.** A missing trailing dot in a zone file can turn `mail.example.com` into `mail.example.com.example.com`, a classic that has bitten generations of administrators.
+
+Diagnosis follows the hierarchy: check the registration and delegation first, then query the authoritative servers directly, then compare what public resolvers return, then inspect your local cache. Each step isolates one layer.
+
+## Conclusion
+
+DNS is a delegated, cached, hierarchical directory that translates names into addresses and quietly routes email, verifies ownership, and steers global traffic. Resolvers walk from root to TLD to authoritative server, caches at every level make the answers fast, and TTLs decide how quickly changes spread. When a domain breaks, the cause is almost always in that machinery — an expired registration, a delegation pointing at the wrong place, a stale cache, or a record that was never quite right. Understand the hierarchy and the cache, and the joke reverses: it is usually DNS, and now you can prove it.
+
+## Frequently asked questions
+
+### How long do DNS changes take to propagate?
+
+As long as the longest TTL among caches holding the old answer — often minutes to a few hours, occasionally up to a day or two with long TTLs. Lowering the TTL well before a planned change makes the switch much faster.
+
+### What is the difference between a registrar and a DNS host?
+
+The registrar sells and renews the domain registration and records which name servers are authoritative. The DNS host operates those authoritative servers and stores your records. They can be the same company or different ones; what matters is that the delegation points at the host where you edit records.
+
+### Why does a site work on my phone but not my computer?
+
+Different devices use different caches and sometimes different resolvers, so one may hold a fresh answer while the other holds a stale one. Switching networks, flushing the local cache, or waiting for the TTL to expire usually resolves it.
+
+### What does NXDOMAIN mean?
+
+It is the authoritative answer that a name does not exist at all — as opposed to existing but having no record of the type you asked for. NXDOMAIN usually means a typo, a deleted subdomain, or a domain that was never registered.
+
+### Is DNS over HTTPS worth enabling?
+
+It encrypts your lookups between your device and the resolver, preventing local-network observers from seeing or tampering with them. It does not hide your activity from the resolver itself, so choose a resolver whose privacy practices you accept.
+
+## Try these free tools
+
+Put this article into practice with free tools from Meridian Paragon — no sign-up needed, just open one and start:
+
+- [DNS Lookup](https://meridianparagon.com/dns-lookup) — check the live A, AAAA, CNAME, MX, NS, TXT, SOA, and CAA records of any domain, with TTLs.
+- [IP Address Lookup](https://meridianparagon.com/ip-lookup) — find who owns an IP address block and what reverse DNS name it carries.
+- [What Is My IP](https://meridianparagon.com/what-is-my-ip) — see the public IP address, provider, and network your own connection presents to websites.
+- [Ping and Port Checker](https://meridianparagon.com/ping-port-checker) — test whether a host answers and whether its common ports are open from the public internet.
+- [Domain Age and WHOIS Checker](https://meridianparagon.com/domain-age-checker) — check a domain's registration dates, expiry, registrar, and name servers before trouble starts.
+
+Start by looking up a domain you own: compare the records you see with the ones you think you set, and check the TTLs before your next change.

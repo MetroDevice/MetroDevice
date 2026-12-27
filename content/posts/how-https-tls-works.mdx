@@ -1,0 +1,126 @@
+import { Callout } from '@/components/Callout';
+
+Every time you see the padlock in your browser's address bar, a small negotiation has just taken place between your device and a server you have probably never heard of, run by people you will never meet, across networks neither of you controls. In a fraction of a second, the two machines agreed on how to encrypt everything they say, proved the server is really the site named in the address bar, and derived secret keys that nobody watching the wire can reconstruct. That negotiation is TLS — Transport Layer Security — and HTTPS is simply ordinary HTTP carried inside it. This guide explains how HTTPS and TLS actually work: what certificates contain, how the handshake unfolds step by step, why the padlock does not mean what most people think it means, and how the protocol evolved from the fragile SSL of the 1990s to the fast, strict TLS 1.3 that protects most of the web today.
+
+![Illustration of a glowing padlock and sealed digital certificate between a browser window and a server, connected by an encrypted handshake tunnel](/images/how-https-tls-works.jpg)
+
+## What HTTPS actually is
+
+HTTP, the HyperText Transfer Protocol, is a plain-text request-and-response language: your browser asks for a page, the server sends it back, and anyone positioned between the two — a coffee-shop Wi-Fi operator, an internet provider, a compromised router — can read or silently modify every word. HTTPS does not replace HTTP. It wraps the same HTTP messages inside an encrypted TLS tunnel, so the requests, responses, cookies, passwords, and page content are confidential and tamper-evident in transit. The URL scheme changes from http to https, the default port changes from 80 to 443, and before any HTTP is spoken, TLS must first establish the secure channel.
+
+TLS provides three guarantees, and it is worth separating them because the padlock is often credited with more. First, confidentiality: eavesdroppers see only ciphertext. Second, integrity: any alteration of data in transit is detected, because each record carries an authentication tag. Third, authentication: the server proves it holds the private key matching a certificate issued for the exact domain you requested. TLS does not guarantee that the site is honest, that its database is secure, or that the content is true. A phishing page can have a perfectly valid certificate; the padlock only tells you that you are talking privately to whoever controls that domain.
+
+<Callout title="The one-sentence summary" tone="green">
+HTTPS is HTTP inside TLS: the handshake uses certificates and public-key mathematics to authenticate the server and agree on fresh secret keys, then fast symmetric encryption protects the actual traffic.
+</Callout>
+
+## The pieces: keys, certificates, and authorities
+
+TLS combines two kinds of cryptography because each is good at a different job. Symmetric encryption, typically AES-GCM or ChaCha20-Poly1305, uses one shared secret key and is extremely fast, so it encrypts the bulk data. Asymmetric, or public-key, cryptography uses a mathematically linked pair — a public key anyone may know and a private key kept secret — and is comparatively slow, but it solves the two problems symmetric encryption cannot: agreeing on a secret over a public network, and proving identity.
+
+A certificate is the identity document that ties a public key to a domain name. It contains the domain names it covers, the server's public key, validity dates, the issuing authority's name, and a digital signature from that authority. The signature is the crucial part: anyone can generate a key pair and claim to be a bank, but only a certificate authority (CA) that browsers trust can sign a certificate that browsers will accept without warnings. Browsers and operating systems ship with a store of trusted root authorities. When a server presents its certificate, it usually also presents intermediate certificates forming a chain up to one of those roots, and the browser verifies every signature in the chain, checks that the domain matches, and confirms the certificate has not expired or been revoked.
+
+How does a CA know you really control a domain before signing? Through domain validation: the applicant proves control by placing a token in DNS, serving a file at a specific URL, or receiving mail at an administrative address. Automated services such as Let's Encrypt turned this into a free, minutes-long process, which is a major reason encrypted traffic went from a minority of the web to the overwhelming majority. Stronger validation levels exist for organizations, but for the encryption itself, a domain-validated certificate protects traffic exactly as well as an expensive one.
+
+## The TLS 1.3 handshake, step by step
+
+The handshake is the opening exchange that turns an ordinary TCP connection into a secure channel. TLS 1.3, standardized in 2018, redesigned it to be both faster and safer than TLS 1.2. In the common case it takes a single round trip:
+
+1. **ClientHello.** Your browser says hello, listing the TLS versions and cipher suites it supports, the domain it wants (the Server Name Indication, or SNI, which lets one server host many sites), and a fresh ephemeral public key share for key agreement.
+2. **ServerHello and key agreement.** The server picks the parameters, sends its own ephemeral public key share, and both sides now independently compute the same shared secret using elliptic-curve Diffie-Hellman — without that secret ever crossing the network. From this point on, the handshake itself is encrypted.
+3. **Certificate and proof.** The server sends its certificate chain and a signature over the handshake transcript, proving it holds the private key matching the certificate. The browser validates the chain, the domain, and the dates.
+4. **Finished.** Both sides exchange integrity checks confirming nothing was tampered with, derive the session keys, and begin sending encrypted application data — your HTTP request is the first thing inside the tunnel.
+
+Two design choices deserve emphasis. First, the key exchange is ephemeral: the key shares are generated per connection and discarded afterward, giving forward secrecy. Even if a server's long-term private key is stolen years later, recorded traffic from past sessions cannot be decrypted, because the session keys no longer exist anywhere. TLS 1.3 made ephemeral exchange mandatory; older RSA key transport, which lacked forward secrecy, was removed entirely. Second, TLS 1.3 stripped out decades of dangerous options — obsolete ciphers, compression, renegotiation quirks — so there is far less to misconfigure. A protocol with fewer choices is a protocol with fewer ways to fail.
+
+Session resumption speeds up repeat visits: after a first connection, the server can issue a ticket that lets the client resume with abbreviated negotiation, and in some configurations send early data before the handshake completes. Early data is a trade-off, because it can be replayed by an attacker, so servers accept it only for requests that are safe to repeat.
+
+| Feature | TLS 1.2 | TLS 1.3 |
+| --- | --- | --- |
+| Handshake round trips | 2 | 1 (0 with early data) |
+| Forward secrecy | Optional | Mandatory |
+| Key exchange | RSA transport or Diffie-Hellman | Ephemeral Diffie-Hellman only |
+| Cipher suites | Dozens, some weak | A short list of strong AEAD suites |
+| Handshake encryption | Mostly plain text | Encrypted after ServerHello |
+| Status | Still widely supported | Current standard since 2018 |
+
+## What happens after the handshake
+
+Once keys are established, TLS splits the byte stream into records, each encrypted and authenticated with the session keys — typically AES-256-GCM or ChaCha20-Poly1305. The authentication tag means a network attacker who flips bits in a record causes decryption to fail loudly rather than silently corrupting your page or your bank transfer. Sequence numbers inside the authenticated data prevent records from being replayed, reordered, or deleted without detection. To an observer, an HTTPS connection reveals metadata — the server's IP address, often the domain from DNS and SNI, timing, and approximate data sizes — but not URLs beyond the domain, headers, cookies, or content.
+
+Newer extensions keep shrinking even that metadata. Encrypted Client Hello (ECH) encrypts the SNI so observers cannot see which site behind a shared server you requested. DNS over HTTPS hides lookups from local networks. HTTP/3, the latest web protocol, runs over QUIC, which integrates TLS 1.3 into the transport itself and encrypts more of the connection setup than TCP ever did. The direction of travel is consistent: encrypt everything, authenticate everything, reveal as little as possible.
+
+You can watch TLS work from your own terminal. The OpenSSL command-line tool can open a connection and print the negotiated protocol, cipher, and certificate details:
+
+```bash
+# Inspect the TLS handshake and certificate of a site
+openssl s_client -connect example.com:443 -servername example.com
+
+# Look for lines like:
+#   Protocol  : TLSv1.3
+#   Cipher    : TLS_AES_256_GCM_SHA384
+#   Verify return code: 0 (ok)
+
+# Or check with curl, which reports the TLS version it negotiated
+curl -v https://example.com -o /dev/null
+```
+
+Try it against a few sites you use daily. You will almost always see TLS 1.3 with an AES-GCM or ChaCha20 cipher, a certificate issued for a few months at most, and a chain of two or three certificates up to a root your system already trusts.
+
+## Certificates in practice: expiry, revocation, and automation
+
+Certificates are deliberately short-lived. Public certificates today are valid for at most about a year, and automated issuers default to ninety days, forcing renewal to be a routine automated task rather than an annual emergency. Short lifetimes limit the damage from a stolen key and make revocation less critical: a compromised certificate expires on its own soon enough. Revocation still exists — browsers check whether a certificate has been withdrawn using mechanisms such as OCSP stapling, where the server attaches a recent signed statement of its certificate's good standing — but the ecosystem's real defense is automation plus short lifetimes plus public transparency.
+
+Certificate Transparency is the quiet revolution underneath. Every publicly trusted certificate must be published in append-only public logs, so domain owners can monitor for certificates issued in their name without authorization. A rogue or mistaken issuance, once a silent catastrophe, is now visible to the whole world within hours. Combined with CAA DNS records, which let a domain declare which authorities may issue for it, the system makes unauthorized certificates hard to obtain and easy to spot.
+
+<Callout title="The padlock is not a character reference" tone="orange">
+A valid certificate proves you are connected privately to the domain in the address bar — nothing more. Phishing sites routinely use HTTPS. Always read the domain itself, character by character, before entering credentials or payment details.
+</Callout>
+
+## Common warnings and what they mean
+
+When TLS authentication fails, browsers show interstitial warnings, and each message points at a specific broken guarantee. An expired certificate means the identity document is out of date; the encryption would still work, but the browser cannot confirm the key still belongs to the site. A name mismatch means the certificate was issued for a different domain — a classic sign of misconfiguration or interception. A self-signed or untrusted-root warning means no trusted authority vouches for the key at all, which is fine for a printer on your home network and alarming for your bank. Clock errors on your own device can make valid certificates look expired, because validity is judged against your system time.
+
+For site owners, the operational lessons are simple. Automate issuance and renewal so certificates never lapse. Redirect all HTTP traffic to HTTPS and add HTTP Strict Transport Security (HSTS), which tells browsers to refuse plain HTTP for your domain entirely, closing the window where an attacker could downgrade the first request. Serve a complete certificate chain, keep TLS 1.2 as the minimum version, and prefer TLS 1.3. Test with public scanners after changes; most TLS outages are configuration mistakes, not attacks.
+
+## The future: post-quantum handshakes
+
+One threat hangs over the mathematics: a sufficiently large quantum computer running Shor's algorithm would break the elliptic-curve and RSA problems that today's key exchange and signatures rely on. Because attackers can record encrypted traffic now and decrypt it later, browsers and large servers have already begun deploying hybrid key exchange that combines classical X25519 with ML-KEM, a post-quantum algorithm standardized in 2024. The handshake grows by a kilobyte or so, and in exchange, recorded sessions stay secret even against future quantum machines. It is a remarkable property of the TLS ecosystem that a change this deep can roll out through routine browser and server updates, mostly unnoticed by users.
+
+## Conclusion
+
+HTTPS works because TLS solves three problems in sequence: it authenticates the server using certificates signed by authorities your browser trusts, it agrees on fresh ephemeral session keys that eavesdroppers cannot derive and future key theft cannot expose, and it encrypts and authenticates every byte that follows with fast symmetric ciphers. The padlock summarizes all of that — and only that. Understand the handshake, and browser warnings stop being mysterious, certificate errors become diagnosable, and the difference between a private connection and a trustworthy website becomes impossible to forget.
+
+## Frequently asked questions
+
+### What is the difference between SSL and TLS?
+
+SSL is the original 1990s protocol; every version of it is now broken and disabled. TLS is its successor — TLS 1.0 and 1.1 are also deprecated — and TLS 1.2 and 1.3 are what browsers actually use. People still say "SSL certificate" out of habit, but the certificate works with TLS.
+
+### Does HTTPS hide which websites I visit?
+
+It hides page URLs, content, and form data, but observers can usually still see the server's IP address and, unless Encrypted Client Hello and encrypted DNS are in use, the domain name. Your internet provider can typically tell which sites you connect to, just not what you do there.
+
+### Why do certificates expire so quickly?
+
+Short lifetimes limit how long a stolen key or mistakenly issued certificate remains useful, and they force automation, which removes the human error behind most expiry outages. Ninety-day certificates renewed automatically are safer than year-long ones renewed by hand.
+
+### Can my employer or school decrypt HTTPS traffic?
+
+Only if they control your device and have installed their own root authority, which lets them issue certificates your browser trusts and intercept connections. On a personal device with no such root installed, they can see destinations and timing but not content.
+
+### Is TLS 1.2 still safe to use?
+
+Yes. Properly configured TLS 1.2 with ephemeral key exchange and modern ciphers remains secure, though TLS 1.3 is faster and removes dangerous options. Anything older than TLS 1.2 should be disabled.
+
+## Try these free tools
+
+Put the ideas in this article to work with free tools from Meridian Paragon — no sign-up needed, just open one and start:
+
+- [SHA Hash Generator](https://meridianparagon.com/sha-hash-generator) — generate SHA hashes and see the fingerprinting that underpins signatures and integrity checks.
+- [Password Generator](https://meridianparagon.com/password-generator) — create strong, random passwords to protect the accounts behind those secure connections.
+- [Password Strength Checker](https://meridianparagon.com/password-strength-checker) — test how resistant a password is to guessing and brute force.
+- [Base64 Encoder](https://meridianparagon.com/base64-encoder) — encode and decode Base64, the format certificates and keys are commonly stored in.
+- [URL Encoder](https://meridianparagon.com/url-encoder) — encode URLs safely so special characters never break a secure link.
+
+Try hashing a sentence twice with one letter changed, decoding a Base64 string to see why encoding is not encryption, and generating a fresh password for an account that matters — small experiments make the handshake's machinery concrete.

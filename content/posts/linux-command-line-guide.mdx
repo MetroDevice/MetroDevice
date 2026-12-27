@@ -1,0 +1,142 @@
+import { Callout } from '@/components/Callout';
+
+The Linux command line has a reputation for being a relic — a black rectangle full of cryptic abbreviations that only system administrators and film hackers should touch. The reality is nearly the opposite. The shell is the most durable interface in computing: it runs the world's servers, powers cloud infrastructure, sits inside macOS and Windows through compatibility layers, and lets one person automate in a line what would take an afternoon of clicking. Its commands are small, composable, and — once the underlying ideas click — surprisingly logical. This guide covers the essential commands, the filesystem model behind them, pipes and redirection, permissions, and the shell basics that turn isolated commands into a genuine workflow. No prior experience assumed; by the end you will be able to navigate, inspect, search, and automate with confidence.
+
+![Illustration of a glowing terminal prompt with command blocks connected by pipes, beside folders, permission keys, and a penguin mascot](/images/linux-command-line-guide.jpg)
+
+## The shell, the terminal, and the prompt
+
+Three terms are worth separating. The terminal is the window; the shell is the program running inside it that reads your commands — most commonly Bash, with Zsh popular on desktops; and the prompt is the shell's invitation to type, typically showing your username, machine, and current directory, ending in a dollar sign for ordinary users or a hash for the all-powerful root account. A command has a consistent grammar: the command name, then options (flags, usually starting with a dash) that modify behavior, then arguments such as file names. In `ls -la /home`, the command is `ls`, the combined flags `-l` and `-a` request a long listing including hidden files, and `/home` is the argument.
+
+Two habits will save you constantly. Press Tab to autocomplete file and command names — it is faster and prevents typos — and use the up arrow to recall previous commands instead of retyping them. The `history` command lists what you have run, and Ctrl+R searches it interactively. Every command also documents itself: `man ls` opens the manual page, and most commands accept `--help` for a summary. Learning to read man pages is the skill that makes all other skills self-service.
+
+<Callout title="The Unix philosophy in one line" tone="green">
+Write small programs that do one thing well, and connect them so the output of one becomes the input of the next. Almost everything powerful about the command line follows from that idea.
+</Callout>
+
+## The filesystem: everything is a file, one tree
+
+Linux has a single directory tree rooted at `/`, with no drive letters. Your personal files live in your home directory, abbreviated `~`. System configuration lives in `/etc`, installed programs in `/usr/bin`, variable data like logs in `/var`, temporary files in `/tmp`, and devices themselves appear as files under `/dev` — the famous "everything is a file" principle. A path starting with `/` is absolute, resolved from the root; any other path is relative to your current directory. The special names `.` and `..` mean the current directory and its parent, which makes `cd ..` the universal "go up one level."
+
+Navigation and inspection commands form your daily vocabulary:
+
+| Command | What it does | Example |
+| --- | --- | --- |
+| `pwd` | Print current directory | `pwd` |
+| `ls` | List directory contents | `ls -lah` |
+| `cd` | Change directory | `cd ~/Documents` |
+| `mkdir` | Create directories | `mkdir -p projects/demo` |
+| `cp` / `mv` | Copy / move or rename | `cp notes.txt notes.bak` |
+| `rm` | Remove files or directories | `rm -r old-folder` |
+| `cat` | Print a file's contents | `cat config.txt` |
+| `less` | Page through a file | `less /var/log/syslog` |
+| `head` / `tail` | Show first / last lines | `tail -f app.log` |
+| `grep` | Search text by pattern | `grep -r "TODO" src/` |
+| `find` | Locate files by criteria | `find . -name "*.log"` |
+| `du` / `df` | Disk usage / free space | `du -sh ~/Downloads` |
+
+Handle `rm` with respect: the shell has no recycle bin, and `rm -rf` on the wrong path is the classic unrecoverable accident. Build the habit of listing what a destructive command will touch before running it — `ls` the pattern first, then delete — and be especially careful with variables and wildcards, where an empty variable can turn a targeted deletion into a broad one.
+
+## Pipes and redirection: composing small tools
+
+The pipe character `|` is the command line's superpower. It connects one command's output directly to the next command's input, letting you assemble pipelines that no single tool provides. Count how many log lines mention errors, find the largest files in a folder, or extract a column from structured text — each is a short chain of simple tools:
+
+```bash
+# How many errors are in today's log?
+grep "ERROR" app.log | wc -l
+
+# The ten largest files in the current tree
+find . -type f -exec du -h {} + | sort -rh | head -10
+
+# Which processes are using the most memory?
+ps aux --sort=-%mem | head -6
+
+# Unique IP addresses from an access log, counted
+awk '{print $1}' access.log | sort | uniq -c | sort -nr | head
+```
+
+Redirection handles files: `>` writes output to a file, replacing it; `>>` appends; `<` feeds a file as input; and `2>` captures error messages separately from normal output, because every program has three standard streams — input, output, and error. The distinction matters in automation: a script can send results to one file and errors to another, or discard noise entirely by redirecting to `/dev/null`, the system's bottomless discard device. Wildcards, called globs, expand before the command runs: `*.txt` means every text file, `?.log` a single character plus extension. Quoting protects text from expansion — single quotes preserve everything literally, double quotes still allow variable substitution — and mastering quotes eliminates a whole category of shell surprises.
+
+## Permissions: who may do what
+
+Linux is multi-user at its core, so every file carries an owner, a group, and three permission sets: read, write, and execute for the owner, the group, and everyone else. A long listing shows them as ten characters, such as `-rwxr-xr--`: a regular file the owner can read, write, and execute; the group can read and execute; others can only read. For directories, execute means permission to enter and access files inside, while read means permission to list names — a distinction that explains many "permission denied" puzzles.
+
+The `chmod` command changes permissions, either symbolically (`chmod u+x script.sh` makes a script executable by its owner) or numerically, where read is 4, write is 2, and execute is 1: `chmod 755` grants the owner everything and everyone else read-and-execute, the standard for programs; `chmod 600` restricts a file to its owner alone, the right setting for private keys and secrets. `chown` changes ownership. The `sudo` prefix runs a single command as root, the unrestricted administrator; it is powerful and audited, and the discipline is to use it only when a task genuinely requires it, never as a reflex to make errors go away. Files that "need sudo" in your own home directory usually signal an ownership problem to fix, not a permission to escalate.
+
+<Callout title="Never paste commands you do not understand" tone="orange">
+Especially anything involving sudo, rm, or piping a download straight into a shell. Read the command, check each flag in the man page, and understand what it will touch. The command line does exactly what you say — including your mistakes.
+</Callout>
+
+## Shell basics: variables, scripts, and environment
+
+The shell is a programming language, not just a launcher. Variables hold values (`NAME="world"`, referenced as `$NAME`), and environment variables such as `PATH` — the list of directories searched for commands — and `HOME` configure how programs behave; `echo $PATH` and `export` inspect and set them. Aliases create shortcuts for commands you run constantly, and your shell's startup file (`~/.bashrc` or `~/.zshrc`) is where aliases, prompt customization, and environment settings live permanently.
+
+When a sequence of commands earns repetition, it becomes a script: a text file starting with a shebang line naming the interpreter, made executable with `chmod +x`. Conditionals, loops, and functions give scripts real logic:
+
+```bash
+#!/bin/bash
+# Back up a directory with a dated archive name
+set -euo pipefail
+
+SOURCE="$1"
+STAMP=$(date +%Y-%m-%d)
+ARCHIVE="backup-$STAMP.tar.gz"
+
+if [[ ! -d "$SOURCE" ]]; then
+  echo "Not a directory: $SOURCE" >&2
+  exit 1
+fi
+
+tar -czf "$ARCHIVE" "$SOURCE"
+echo "Created $ARCHIVE ($(du -h "$ARCHIVE" | cut -f1))"
+```
+
+Note the defensive habits: `set -euo pipefail` makes the script stop on errors and unset variables instead of blundering on, arguments are quoted so paths with spaces survive, and error messages go to the error stream. These details separate scripts that help from scripts that cause 3 a.m. incidents. For scheduling, `cron` runs commands on a timetable; for long-running services, `systemctl` manages them; for remote machines, `ssh user@host` gives you a shell on another computer, and `scp` or `rsync` move files across — `rsync` in particular, copying only differences, is the professional's default for backups and deployments.
+
+## Working with text, processes, and packages
+
+Text processing is where the command line embarrasses graphical tools. `grep` searches with regular expressions; `sed` edits streams of text; `awk` processes columnar data; `sort`, `uniq`, `cut`, and `wc` slice and count. A pipeline of these can answer questions about gigabytes of logs in seconds, on the server where the logs live, without downloading anything. Process management completes the picture: `ps` and `top` (or the friendlier `htop`) show what is running, `kill` sends signals to stop processes — politely with the default termination signal, forcefully with `-9` as a last resort — and job control with `&`, `jobs`, `fg`, and Ctrl+Z lets one terminal juggle several tasks.
+
+Software installation goes through the distribution's package manager — `apt` on Debian and Ubuntu, `dnf` on Fedora, `pacman` on Arch — which resolves dependencies and verifies signatures from trusted repositories. Prefer it over downloading random installers: `sudo apt update && sudo apt install ripgrep` is safer, updatable, and removable in a way a mystery script from a forum is not. Modern replacements for classic tools, such as `ripgrep` for searching and `fd` for finding, are faster and friendlier while honoring the same composable design.
+
+## A learning path that sticks
+
+Fluency comes from use, not memorization. Start by navigating and inspecting: `pwd`, `ls`, `cd`, `cat`, `less`. Add searching with `grep` and `find`, then pipes to combine them. Learn permissions the first time you hit "permission denied," and read the man page instead of guessing. Automate one real annoyance with a small script. Keep a notes file of commands that proved useful, in your own words. Within a few weeks of daily use, the terminal stops feeling like an exam and starts feeling like what it is: the fastest, most honest interface to the machine, unchanged in essence for fifty years because the ideas were right.
+
+## Conclusion
+
+The Linux command line rests on a few deep ideas — a single filesystem tree, everything as a file, small tools composed with pipes, permissions that say exactly who may do what, and a shell that is itself a programming language. The essential commands are a modest vocabulary; the power comes from composition. Learn the model, respect destructive commands, read the manual, and automate what repeats, and you gain a skill that transfers to every server, cloud instance, and development environment you will ever touch.
+
+## Frequently asked questions
+
+### Do I need Linux installed to learn the command line?
+
+No. Windows users can install WSL for a genuine Linux environment, macOS already has a Unix shell with mostly the same commands, and any cloud server or virtual machine works. The concepts transfer across all of them.
+
+### Bash or Zsh — which shell should I use?
+
+Either is fine for learning; Bash is the default on most Linux systems and in scripts, while Zsh offers nicer interactive features and is the macOS default. Commands and concepts in this guide work in both.
+
+### What does "permission denied" usually mean?
+
+The file's permissions do not allow your user to perform that action — for example, executing a script that lacks the execute bit, or writing to a system directory. Check with `ls -l`, fix ownership or permissions where appropriate, and reserve `sudo` for genuinely administrative tasks.
+
+### How do I stop a runaway command?
+
+Ctrl+C interrupts the foreground process. If that fails, open another terminal, find the process with `ps` or `top`, and `kill` it by its process ID, escalating to `kill -9` only if it refuses to exit.
+
+### Is the command line still worth learning in the age of AI tools?
+
+Yes — arguably more so. AI assistants generate shell commands fluently, and the person who understands pipes, permissions, and redirection can verify, adapt, and safely run them, while the person who cannot must either trust blindly or stay stuck. The shell is also how servers and automation are actually operated.
+
+## Try these free tools
+
+Put the ideas in this article to work with free tools from Meridian Paragon — no sign-up needed, just open one and start:
+
+- [Markdown Editor](https://meridianparagon.com/markdown-editor) — keep your command notes and cheat sheets formatted with live preview.
+- [Word Counter](https://meridianparagon.com/word-counter) — count words, lines, and characters in text you extract with pipelines.
+- [Case Converter](https://meridianparagon.com/case-converter) — convert text between cases when naming files, variables, and scripts.
+- [Keyboard Tester](https://meridianparagon.com/keyboard-tester) — verify every key works before long terminal sessions.
+- [Quick Notes](https://meridianparagon.com/quick-notes) — jot down commands and flags you want to remember while you learn.
+
+Try keeping a running notes file of every new command you learn this week, and test your keyboard before your next long session — small habits compound into fluency.
