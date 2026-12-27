@@ -30,6 +30,14 @@ import HowCloudComputingWorks from './posts/how-cloud-computing-works.mdx';
 import HowRegularExpressionsWork from './posts/how-regular-expressions-work.mdx';
 import HowWifiWorks from './posts/how-wifi-works.mdx';
 import HowBlockchainWorks from './posts/how-blockchain-works.mdx';
+import HowDockerContainersWork from './posts/how-docker-containers-work.mdx';
+import HowWebSocketsWork from './posts/how-websockets-work.mdx';
+import SortingAlgorithmsExplained from './posts/sorting-algorithms-explained.mdx';
+import HowVpnsWork from './posts/how-vpns-work.mdx';
+import HowQrCodesWork from './posts/how-qr-codes-work.mdx';
+import HowRecommendationSystemsWork from './posts/how-recommendation-systems-work.mdx';
+import HowFileSystemsWork from './posts/how-file-systems-work.mdx';
+import HowDataCompressionWorks from './posts/how-data-compression-works.mdx';
 
 export type Category =
   | 'Artificial Intelligence'
@@ -315,6 +323,70 @@ export const posts: Post[] = [
     description: 'Blocks, cryptographic hashes and consensus — how blockchains work and where they genuinely help.',
     category: 'Data & Databases', date: '2026-12-28', readTime: 12, author: AUTHOR,
     authorInitials: INITIALS, image: '/images/how-blockchain-works.jpg', popular: 86, Content: HowBlockchainWorks,
+  },
+  {
+    slug: 'how-docker-containers-work',
+    tags: ['Docker', 'containers', 'namespaces', 'DevOps'],
+    title: 'How Docker Containers Work: Images, Layers, Namespaces and Why Containers Are Not Virtual Machines',
+    description: 'Images, layers, namespaces and cgroups — how Docker containers package applications and how they differ from virtual machines.',
+    category: 'Systems & Hardware', date: '2026-12-28', readTime: 12, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-docker-containers-work.jpg', popular: 92, Content: HowDockerContainersWork,
+  },
+  {
+    slug: 'how-websockets-work',
+    tags: ['WebSockets', 'real-time', 'chat', 'web development'],
+    title: 'How WebSockets Work: Real-Time Chat, Live Updates and the Connection That Stays Open',
+    description: 'The WebSocket handshake, frames, heartbeats and scaling — how real-time chat and live updates work on the web.',
+    category: 'Web Development', date: '2026-12-28', readTime: 11, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-websockets-work.jpg', popular: 89, Content: HowWebSocketsWork,
+  },
+  {
+    slug: 'sorting-algorithms-explained',
+    tags: ['sorting algorithms', 'quicksort', 'merge sort', 'algorithms'],
+    title: 'Sorting Algorithms Explained: Bubble Sort, Merge Sort, Quicksort and How to Choose',
+    description: 'Bubble sort, merge sort, quicksort and Big O trade-offs — how sorting algorithms work and which one to choose.',
+    category: 'Programming', date: '2026-12-28', readTime: 12, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/sorting-algorithms-explained.jpg', popular: 87, Content: SortingAlgorithmsExplained,
+  },
+  {
+    slug: 'how-vpns-work',
+    tags: ['VPN', 'privacy', 'encryption', 'IP address'],
+    title: 'How VPNs Work: Tunnels, Encryption, IP Addresses and What a VPN Cannot Do',
+    description: 'Encrypted tunnels, IP address changes, DNS leaks and limits — an honest guide to what VPNs do and do not protect.',
+    category: 'Cybersecurity', date: '2026-12-28', readTime: 11, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-vpns-work.jpg', popular: 95, Content: HowVpnsWork,
+  },
+  {
+    slug: 'how-qr-codes-work',
+    tags: ['QR codes', 'error correction', 'barcodes', 'scanning'],
+    title: 'How QR Codes Work: Error Correction, Finder Patterns and Why Damaged Codes Still Scan',
+    description: 'Finder patterns, encoding modes and Reed-Solomon error correction — why QR codes scan fast and survive damage.',
+    category: 'Systems & Hardware', date: '2026-12-28', readTime: 12, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-qr-codes-work.jpg', popular: 90, Content: HowQrCodesWork,
+  },
+  {
+    slug: 'how-recommendation-systems-work',
+    tags: ['recommendation systems', 'collaborative filtering', 'AI', 'personalization'],
+    title: 'How Recommendation Systems Work: Collaborative Filtering, Rankings and Filter Bubbles',
+    description: 'Collaborative filtering, content-based ranking and filter bubbles — how platforms decide what to show you next.',
+    category: 'Artificial Intelligence', date: '2026-12-28', readTime: 12, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-recommendation-systems-work.jpg', popular: 93, Content: HowRecommendationSystemsWork,
+  },
+  {
+    slug: 'how-file-systems-work',
+    tags: ['file systems', 'inodes', 'journaling', 'data recovery'],
+    title: 'How File Systems Work: Inodes, Directories, Journaling and Why Deleted Files Can Be Recovered',
+    description: 'Inodes, directories, journaling and deletion — how file systems organize data on disk and why recovery is possible.',
+    category: 'Systems & Hardware', date: '2026-12-28', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-file-systems-work.jpg', popular: 85, Content: HowFileSystemsWork,
+  },
+  {
+    slug: 'how-data-compression-works',
+    tags: ['compression', 'ZIP', 'PNG', 'MP3', 'Huffman coding'],
+    title: 'How Data Compression Works: ZIP, PNG, MP3 and the Mathematics of Making Files Smaller',
+    description: 'Lossless vs lossy compression, Huffman coding and dictionaries — how ZIP, PNG and MP3 make files smaller.',
+    category: 'Data & Databases', date: '2026-12-28', readTime: 12, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-data-compression-works.jpg', popular: 88, Content: HowDataCompressionWorks,
   },
 ];
 
