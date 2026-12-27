@@ -6,6 +6,14 @@ import SqlVsNosql from './posts/sql-vs-nosql-databases.mdx';
 import OperatingSystemsMemory from './posts/how-operating-systems-manage-memory.mdx';
 import GitGithubWorkflow from './posts/git-and-github-workflow-guide.mdx';
 import HowSearchEnginesRank from './posts/how-search-engines-rank-pages.mdx';
+import HowNeuralNetworksLearn from './posts/how-neural-networks-learn.mdx';
+import PythonVsJavascript from './posts/python-vs-javascript-for-beginners.mdx';
+import HowBrowsersRender from './posts/how-browsers-render-web-pages.mdx';
+import HowEncryptionWorks from './posts/how-encryption-works.mdx';
+import HowDatabaseIndexesWork from './posts/how-database-indexes-work.mdx';
+import HowCpusExecute from './posts/how-cpus-execute-instructions.mdx';
+import DataStructuresExplained from './posts/data-structures-explained.mdx';
+import HowApisWork from './posts/how-apis-work.mdx';
 
 export type Category =
   | 'Artificial Intelligence'
@@ -99,6 +107,70 @@ export const posts: Post[] = [
     description: 'From crawler to results page: how search engines discover, understand and rank content, and which SEO practices genuinely move the needle.',
     category: 'Web Development', date: '2026-12-27', readTime: 11, author: AUTHOR,
     authorInitials: INITIALS, image: '/images/how-search-engines-rank-pages.jpg', popular: 89, Content: HowSearchEnginesRank,
+  },
+  {
+    slug: 'how-neural-networks-learn',
+    tags: ['neural networks', 'deep learning', 'backpropagation', 'gradient descent'],
+    title: 'How Neural Networks Learn: Neurons, Backpropagation and Gradient Descent Explained',
+    description: 'How neural networks actually learn — neurons, activation functions, loss, gradient descent and backpropagation, with a worked example and training-loop code.',
+    category: 'Artificial Intelligence', date: '2026-12-28', readTime: 15, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-neural-networks-learn.jpg', popular: 95, Content: HowNeuralNetworksLearn,
+  },
+  {
+    slug: 'python-vs-javascript-for-beginners',
+    tags: ['Python', 'JavaScript', 'learn programming', 'beginners'],
+    title: 'Python vs JavaScript for Beginners: Which Language Should You Learn First in 2026?',
+    description: 'An honest comparison of Python and JavaScript for beginners — syntax, use cases, careers and learning curve, with a decision framework and starter plans.',
+    category: 'Programming', date: '2026-12-28', readTime: 12, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/python-vs-javascript-for-beginners.jpg', popular: 93, Content: PythonVsJavascript,
+  },
+  {
+    slug: 'how-browsers-render-web-pages',
+    tags: ['browsers', 'rendering pipeline', 'DOM', 'CSS', 'web performance'],
+    title: 'How Browsers Render Web Pages: From HTML and CSS to Pixels on Your Screen',
+    description: 'The browser rendering pipeline step by step — DOM, CSSOM, layout, paint and compositing — and why some animations stay smooth while others jank.',
+    category: 'Web Development', date: '2026-12-28', readTime: 12, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-browsers-render-web-pages.jpg', popular: 91, Content: HowBrowsersRender,
+  },
+  {
+    slug: 'how-encryption-works',
+    tags: ['encryption', 'public-key cryptography', 'hashing', 'HTTPS'],
+    title: 'How Encryption Works: Symmetric Keys, Public Keys, Hashing and Digital Signatures Explained',
+    description: 'Symmetric encryption, public-key cryptography, hashing and digital signatures — how they combine in HTTPS and encrypted messaging, and their limits.',
+    category: 'Cybersecurity', date: '2026-12-28', readTime: 13, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-encryption-works.jpg', popular: 90, Content: HowEncryptionWorks,
+  },
+  {
+    slug: 'how-database-indexes-work',
+    tags: ['databases', 'indexes', 'B-trees', 'SQL', 'query performance'],
+    title: 'How Database Indexes Work: B-Trees, Query Speed and Why Indexes Sometimes Slow You Down',
+    description: 'How B-tree indexes make queries thousands of times faster, how composite and covering indexes work, and why too many indexes slow down writes.',
+    category: 'Data & Databases', date: '2026-12-28', readTime: 16, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-database-indexes-work.jpg', popular: 87, Content: HowDatabaseIndexesWork,
+  },
+  {
+    slug: 'how-cpus-execute-instructions',
+    tags: ['CPU', 'computer architecture', 'pipelining', 'cache'],
+    title: 'How CPUs Execute Instructions: Fetch, Decode, Execute, Pipelines and Clock Speed Explained',
+    description: 'The fetch-decode-execute cycle, pipelining, branch prediction and caches — and why clock speed alone no longer measures CPU performance.',
+    category: 'Systems & Hardware', date: '2026-12-28', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-cpus-execute-instructions.jpg', popular: 85, Content: HowCpusExecute,
+  },
+  {
+    slug: 'data-structures-explained',
+    tags: ['data structures', 'algorithms', 'Big O', 'hash tables'],
+    title: 'Data Structures Explained: Arrays, Linked Lists, Stacks, Queues, Hash Tables and Trees',
+    description: 'Arrays, linked lists, stacks, queues, hash tables, trees and heaps — how each works, its Big O costs, and how to choose the right one.',
+    category: 'Programming', date: '2026-12-28', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/data-structures-explained.jpg', popular: 89, Content: DataStructuresExplained,
+  },
+  {
+    slug: 'how-apis-work',
+    tags: ['APIs', 'REST', 'JSON', 'HTTP', 'authentication'],
+    title: 'How APIs Work: Requests, Responses, REST, JSON and Authentication Explained for Beginners',
+    description: 'APIs from the ground up: HTTP requests and responses, REST, JSON, status codes, authentication, rate limits and your first real API call.',
+    category: 'Web Development', date: '2026-12-28', readTime: 13, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-apis-work.jpg', popular: 92, Content: HowApisWork,
   },
 ];
 
