@@ -1,0 +1,159 @@
+import { Callout } from '@/components/Callout';
+
+You type an address, press Enter, and a fraction of a second later a page from a computer possibly on another continent is rendered on your screen. It feels instantaneous and almost magical, but underneath is a chain of well-understood steps, each handled by a different protocol, refined over five decades. Understanding that chain is not just satisfying — it makes you better at everything from debugging a broken website to judging whether a connection is secure. This guide follows a single web request from your keyboard to a distant server and back, explaining DNS, IP addressing, TCP and UDP, TLS encryption, and HTTP along the way. By the end, "the internet" will stop being a cloud-shaped abstraction and become a system you can reason about.
+
+![Illustration of a glowing Earth connected to a laptop, phone, router, satellites, and undersea cables](/images/how-the-internet-works.jpg)
+
+## The internet is a network of networks
+
+The internet is not a single network owned by one company. It is an agreement among tens of thousands of independently operated networks — internet service providers, universities, companies, and content providers — to exchange traffic using common protocols. Your home network connects to your ISP, which connects to regional and global backbone providers, which connect to the networks hosting the services you use. Data crosses these boundaries through routers that forward packets toward their destinations, guided by routing protocols, principally BGP (Border Gateway Protocol), that let networks announce which addresses they can reach.
+
+Two ideas make this sprawling system workable. First, layering: each protocol solves one problem and relies on the layer below, so Wi-Fi, fiber, and satellite links can all carry the same web traffic. Second, packet switching: instead of reserving a dedicated circuit for a conversation, data is chopped into small packets that travel independently and are reassembled at the destination. Packet switching shares capacity efficiently and routes around failures, which is why the internet degrades gracefully rather than collapsing when a cable is cut.
+
+<Callout title="Internet versus web" tone="green">
+The internet is the underlying network infrastructure. The web is one service running on it — pages and applications delivered over HTTP. Email, messaging, games, and video calls also use the internet, but they are not "the web".
+</Callout>
+
+## Step 1: DNS — turning names into addresses
+
+Computers route traffic using IP addresses, but humans remember names. The Domain Name System (DNS) is the distributed directory that translates a hostname such as example.com into an IP address. When your browser needs an address, it first checks local caches. If the answer is not cached, a resolver — often run by your ISP or a public provider — queries the DNS hierarchy on your behalf: root servers point to the servers for the top-level domain (such as .com), which point to the authoritative servers for the specific domain, which finally return the record.
+
+DNS returns several kinds of records. An A record maps a name to an IPv4 address, an AAAA record to an IPv6 address, a CNAME record aliases one name to another, and MX records direct email. Answers carry a time-to-live (TTL) value telling caches how long they may reuse them, which is why changes to a website's hosting can take a while to become visible everywhere. DNS was originally unauthenticated, which allowed spoofing attacks; DNSSEC adds cryptographic signatures, and encrypted transports such as DNS over HTTPS (DoH) and DNS over TLS (DoT) protect queries from eavesdropping on the path.
+
+You can watch this translation yourself from a terminal:
+
+```bash
+nslookup example.com
+# or, with more detail:
+dig example.com A
+```
+
+The answer shows the address your browser will actually connect to — often one of many, since large services return different addresses to balance load and send you to a nearby data center.
+
+## Step 2: IP — addressing and routing packets
+
+The Internet Protocol (IP) gives every device an address and defines the packet format routers forward. IPv4 addresses are 32 bits, written as four numbers such as 192.0.2.1, which yields roughly 4.3 billion possible addresses — a pool that has effectively run out as the world came online. IPv6 expands addresses to 128 bits, written in hexadecimal groups, providing an astronomically larger space and gradually replacing IPv4 across networks.
+
+At home, your devices usually hold private addresses (in ranges such as 192.168.x.x) that are not routable on the public internet. Your router performs network address translation (NAT), rewriting outgoing packets to use its single public address and remembering the mapping so replies find the right device. This is why many devices can share one public address, and also why some peer-to-peer applications need extra work to accept incoming connections.
+
+Each packet carries a source and destination address plus a time-to-live counter that routers decrement, ensuring lost packets eventually die instead of circling forever. IP itself is deliberately simple and unreliable: packets may arrive out of order, duplicated, or not at all. Reliability, when needed, is the job of the layer above.
+
+## Step 3: TCP and UDP — two ways to move data
+
+### TCP: reliable, ordered delivery
+
+The Transmission Control Protocol (TCP) builds a dependable stream on top of IP's best-effort packets. Before data flows, the two ends perform a three-way handshake (SYN, SYN-ACK, ACK) to agree on sequence numbers. Every byte is numbered, the receiver acknowledges what arrived, and the sender retransmits anything lost. Flow control keeps a fast sender from overwhelming a slow receiver, and congestion control — algorithms that probe for available capacity and back off when packets drop — keeps the shared network from melting down under load.
+
+This reliability is exactly what web pages, email, and file transfers need: a missing chunk of HTML or a corrupted download is unacceptable, and waiting a few extra milliseconds for a retransmission is a fine trade.
+
+### UDP: fast, no promises
+
+The User Datagram Protocol (UDP) is minimal: it adds port numbers and a checksum to IP and otherwise gets out of the way. There is no handshake, no retransmission, and no ordering guarantee. That sounds worse, but for live voice, video calls, online games, and DNS queries, a late packet is often useless — you would rather skip a frame than stall the stream. Applications using UDP add back only the reliability they actually need.
+
+| Feature | TCP | UDP |
+| --- | --- | --- |
+| Connection setup | Three-way handshake | None |
+| Delivery guarantee | Yes, with retransmission | No |
+| Ordering | Guaranteed | Not guaranteed |
+| Typical uses | Web, email, file transfer, APIs | Video calls, games, DNS, live streaming |
+| Overhead | Higher | Lower |
+
+Ports deserve a mention here: an IP address identifies a machine, while a port number identifies a particular service on that machine. Web servers conventionally listen on port 443 for HTTPS (and 80 for plain HTTP), so a single server can host many services at one address without confusion.
+
+## Step 4: TLS — encrypting the connection
+
+Before your browser sends anything sensitive, it establishes encryption using Transport Layer Security (TLS), the "S" in HTTPS. The server presents a certificate, issued by a certificate authority your device trusts, proving it is entitled to use that domain name. The two sides then negotiate session keys — modern TLS uses ephemeral key exchange, so even if a server's long-term key leaks later, recorded past sessions remain protected, a property called forward secrecy.
+
+From that point, everything is encrypted and tamper-evident. Your ISP and anyone else on the path can see that you connected to a particular server (and roughly how much data moved), but not the pages you read, the passwords you type, or the contents of your messages. The padlock icon in your browser indicates this TLS connection and a valid certificate; it does not guarantee the site itself is honest, only that you are talking privately to whoever holds that domain.
+
+<Callout title="What HTTPS does and does not protect" tone="orange">
+HTTPS protects data in transit between your browser and the server. It does not protect data stored on the server, stop a malicious site from asking for your password, or hide the fact that you visited the domain. Security is layered, and TLS is one essential layer.
+</Callout>
+
+## Step 5: HTTP — the language of the web
+
+With an encrypted channel open, your browser speaks HTTP, the HyperText Transfer Protocol. A request names a method (GET to retrieve, POST to submit, PUT or PATCH to update, DELETE to remove), a path, headers carrying metadata such as accepted formats and cookies, and sometimes a body. The server replies with a status code — 200 for success, 301 or 302 for redirects, 404 for not found, 500 for a server error — plus headers and the content itself.
+
+A simplified exchange looks like this:
+
+```http
+GET /articles/how-the-internet-works HTTP/1.1
+Host: example.com
+Accept: text/html
+
+HTTP/1.1 200 OK
+Content-Type: text/html; charset=utf-8
+Cache-Control: max-age=3600
+
+<!doctype html>
+<html>...</html>
+```
+
+HTTP has evolved for performance. HTTP/1.1 allowed persistent connections so many requests could share one TCP connection. HTTP/2 multiplexes many streams over a single connection and compresses headers, removing much of the old head-of-line blocking. HTTP/3 goes further, running over QUIC — a transport built on UDP that integrates TLS, supports faster connection setup, and lets independent streams proceed even when some packets are lost. Most major browsers and large websites now support HTTP/3, and your connection likely uses it more often than you realize.
+
+## Step 6: Rendering — from bytes to page
+
+Receiving the HTML is the beginning, not the end. The browser parses the document into a DOM tree, fetches linked stylesheets, scripts, fonts, and images (each potentially requiring its own requests, though connections are reused), applies CSS to compute layout, and paints pixels to the screen. JavaScript may then fetch more data from APIs and update the page without reloading — the pattern behind modern web applications.
+
+Two performance systems quietly shape this experience. Caching lets browsers and intermediary servers store copies of resources, so repeat visits download far less; cache headers tell them how long copies stay fresh. Content delivery networks (CDNs) place copies of content in data centers around the world, so a reader in another hemisphere downloads from a nearby server rather than crossing an ocean for every file. Much of what feels like "a fast website" is really geography, caching, and careful asset sizing.
+
+## The physical layer: cables, not clouds
+
+It is worth remembering that the internet is physical. Intercontinental traffic travels mainly through fiber-optic cables laid on ocean floors, not satellites — light in glass is faster and far higher-capacity than signals to orbit, though satellite services such as low-earth-orbit constellations now serve remote areas and provide backup paths. Within cities, fiber and coaxial cable reach homes; the final hop to your device is often Wi-Fi, a radio link whose speed depends on distance, walls, interference, and the generation of the standard your equipment supports.
+
+When something feels slow, the bottleneck might be any layer: a congested Wi-Fi channel, an overloaded server, a distant data center, or a page that simply requests hundreds of heavy resources. Understanding the layers turns vague frustration into a checklist.
+
+## Putting it together: one page load, end to end
+
+1. You type a URL and press Enter; the browser parses the scheme, host, and path.
+2. DNS resolves the host name to an IP address, using caches where possible.
+3. The browser opens a TCP connection (or a QUIC connection for HTTP/3) to that address on port 443.
+4. A TLS handshake authenticates the server and establishes encryption keys.
+5. The browser sends an HTTP GET request for the page.
+6. The server (or a CDN edge near you) responds with HTML, often compressed.
+7. The browser parses, fetches subresources, runs scripts, lays out, and paints.
+8. Subsequent interactions reuse the connection and caches, making everything after the first load faster.
+
+Each step is usually measured in milliseconds, which is why the whole sequence feels instant — and why a failure at any step (a DNS error, an expired certificate, a 500 from the server) produces a distinct, diagnosable symptom.
+
+## Conclusion
+
+The internet works because of layered, open protocols that no single party controls: DNS for names, IP for addressing and routing, TCP and UDP for transport trade-offs, TLS for privacy, and HTTP for the web itself, all carried over physical cables and radio links. Once you see the layers, everyday mysteries become legible — why a site loads slowly on hotel Wi-Fi, why HTTPS matters on public networks, why a DNS change takes time to spread. That mental model is the foundation for web development, cybersecurity, and informed use of the network we all depend on.
+
+## Frequently asked questions
+
+### What is the difference between the internet and the World Wide Web?
+
+The internet is the global network infrastructure of interconnected networks using IP. The web is a service on top of it: interlinked documents and applications accessed via HTTP and URLs in a browser. Email, messaging apps, and games use the internet without being part of the web.
+
+### Why do we need both IPv4 and IPv6?
+
+IPv4's roughly 4.3 billion addresses ran out as billions of people and devices came online. IPv6 provides a vastly larger address space. Networks run both during the long transition, and NAT lets many private devices share one public IPv4 address in the meantime.
+
+### Is my browsing private if I use HTTPS?
+
+The content of your communication is encrypted, so intermediaries cannot read pages or passwords. They can still see which servers you connect to and traffic patterns. Full privacy requires additional measures and careful habits; HTTPS is necessary but not sufficient.
+
+### Why is a website sometimes slow even on a fast connection?
+
+Speed depends on more than your link: server load, distance to the nearest CDN copy, page weight, number of requests, DNS and TLS setup, and Wi-Fi quality all matter. A heavy page on a distant, busy server will feel slow on any connection.
+
+### What happens if an undersea cable is cut?
+
+Traffic reroutes through other cables and paths, thanks to packet switching and BGP. Capacity may shrink and some routes get longer, so performance can dip, but the network is designed to keep working around failures.
+
+### What is a CDN and why do big sites use one?
+
+A content delivery network stores copies of a site's content in many locations worldwide. Visitors download from a nearby copy, reducing latency and relieving the origin server. It is a major reason large sites feel fast everywhere.
+
+## Try these free tools
+
+Explore the building blocks from this article with free tools from Meridian Paragon:
+
+- [URL Encoder](https://meridianparagon.com/url-encoder) — encode and decode URLs safely so special characters survive the trip across the web.
+- [QR Code Scanner](https://meridianparagon.com/qr-code-scanner) — scan QR codes with your camera or an image and see exactly where they lead.
+- [Base64 Encoder](https://meridianparagon.com/base64-encoder) — convert text to and from Base64, the encoding that carries binary data through text-only channels.
+- [UUID Generator](https://meridianparagon.com/uuid-generator) — generate universally unique identifiers used across databases and distributed systems.
+- [Random String Generator](https://meridianparagon.com/random-string-generator) — create random strings for tokens, test data, and unique keys.
+
+Try encoding a URL with spaces and symbols, or decode a Base64 string you have seen in an email header — small experiments make the protocols concrete.

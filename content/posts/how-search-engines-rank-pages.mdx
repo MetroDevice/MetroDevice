@@ -1,0 +1,129 @@
+import { Callout } from '@/components/Callout';
+
+Type a question into a search engine and, in a fraction of a second, you receive an ordered list drawn from an index of hundreds of billions of pages. That speed hides an enormous amount of machinery: crawler fleets that continuously traverse the web, indexing systems that analyze and store what they find, and ranking algorithms that weigh hundreds of signals to decide which pages deserve the top positions for your exact query, location, and device.
+
+Search engine optimization, or SEO, is the practice of helping that machinery understand and value your pages. It has a reputation for tricks and loopholes, largely earned in an earlier era. The modern reality is more straightforward and more demanding: search engines have become very good at rewarding pages that genuinely satisfy the person searching, and very good at ignoring or penalizing pages that try to fake it. This guide explains how crawling, indexing, and ranking actually work, which signals matter, which are myths, and where to spend effort if you want durable results.
+
+![A crawler spider following links between web pages under a magnifying glass, with ranked results rising beside it](/images/how-search-engines-rank-pages.jpg)
+
+## Stage one: crawling — discovering the web
+
+Search engines discover pages primarily by following links. Automated programs called crawlers — Googlebot is the famous example — start from known URLs, fetch pages, extract the links on them, and add new URLs to a frontier queue to visit later. Sitemaps, which site owners submit, supplement link discovery by listing URLs directly, and feeds and APIs help for some content types.
+
+Crawling is governed by rules and budgets. The robots.txt file at a site's root tells crawlers which paths they may or may not fetch; it is a request for politeness that reputable crawlers honor, not a security mechanism, and it does not remove pages from an index. Crawl budget describes how much fetching a search engine is willing to do on your site, influenced by the site's size, popularity, server speed, and how often content changes. For most small and medium sites, crawl budget is a non-issue. For large sites with millions of URLs, faceted navigation, and parameter-generated duplicates, wasting crawl on worthless URLs can genuinely delay discovery of important pages.
+
+What the crawler receives matters. It fetches HTML, and modern crawlers also render JavaScript, but rendering is queued and more expensive than reading server-delivered HTML. Pages that depend entirely on client-side JavaScript for their content and links risk delayed or incomplete indexing. Server-side rendering or static generation remains the reliable choice for content you want found. Status codes speak clearly too: a 404 tells the crawler the page is gone, a 301 redirect permanently moves it, and soft errors — pages that claim success while showing "not found" content — confuse indexing for everyone.
+
+## Stage two: indexing — understanding and storing
+
+Fetching a page is not the same as indexing it. During indexing, the search engine parses the content, identifies the main text versus navigation and boilerplate, extracts titles, headings, images, and structured data, detects the language, and decides whether the page is a duplicate of something already known. Canonical tags let you declare which version of similar pages should be treated as the primary one, consolidating signals instead of splitting them.
+
+Not every crawled page earns a place in the index. Thin pages with little unique value, near-duplicates, pages blocked by a noindex directive, and pages the engine judges low quality may be crawled and then quietly left out. This is a crucial mental shift for site owners: publishing a page does not entitle it to ranking consideration. The index is curated, and the curation standard is usefulness.
+
+The index itself is an inverted index, the same core idea behind a book's index: for each term, a list of documents containing it, enriched with positions, prominence, and many computed features. Alongside the text index sit signals about links, freshness, media, and entities — the people, places, products, and concepts a page is about. Modern systems increasingly model meaning rather than just matching words, using language models to understand synonyms, context, and intent, so a page can rank for a query whose exact words it never uses, provided it truly answers the underlying need.
+
+<Callout title="Crawled, indexed, ranked: three different gates" tone="green">
+A page must be discoverable to be crawled, valuable and unique enough to be indexed, and competitive enough to rank. Diagnosing an SEO problem starts with asking which gate is failing. Tools like Google Search Console report exactly this, page by page.
+</Callout>
+
+## Stage three: ranking — choosing the best answers
+
+When you search, the engine retrieves candidate pages from the index and scores them against your query. No single factor decides the order; ranking systems combine many signals, and their relative weight shifts with the type of query. A search for breaking news rewards freshness. A search for a local business rewards proximity and prominence. A search for a medical question rewards demonstrated expertise and trustworthiness far more than a search for a recipe.
+
+The signals fall into broad families.
+
+### Relevance and search intent
+
+The foundation is whether the page satisfies the intent behind the query. Intent is usually grouped into informational (learn something), navigational (reach a specific site), commercial (compare options), and transactional (buy or act). A page mismatched to intent rarely ranks no matter how well optimized it is: a product page will not satisfy someone asking how the product category works, and a long tutorial will not satisfy someone ready to buy. Title tags, headings, and body content help the engine classify your page, but the deeper signal is whether the page actually delivers what searchers in that category expect — depth, format, media, tools, or prices.
+
+### Content quality and expertise
+
+Search engines evaluate whether content is original, substantial, accurate, and created with genuine knowledge. Google's quality guidelines use the framework often summarized as E-E-A-T: experience, expertise, authoritativeness, and trustworthiness. It is not a single ranking factor with a score; it is a lens applied across many systems. First-hand experience, clear authorship, citations of reliable sources, up-to-date information, and a site that behaves trustworthily all push in the right direction. Thin, spun, or mass-produced pages that add nothing beyond what already ranks push the other way, and periodic core updates exist largely to re-sort this boundary.
+
+### Links as votes of confidence
+
+Links remain a powerful signal because they are hard to fake at scale and represent human editorial judgment. A link from a relevant, reputable site to your page is a vote that your page is worth reading; the anchor text of the link hints at what the page is about. Internal links matter too: they distribute authority within your site, show the engine which pages you consider important, and help crawlers discover deep content. The flip side is link spam — bought links, link schemes, and manipulative anchor text — which search engines discount or penalize. The durable strategy is earning links by publishing things people genuinely want to reference: original data, definitive guides, useful tools, and clear explanations.
+
+### Page experience and technical health
+
+Speed, mobile usability, and stability affect both rankings and, more importantly, whether visitors stay. Core Web Vitals measure loading performance, interactivity, and visual stability from real user data. HTTPS is a baseline expectation. A page that is slow, jumps around while loading, or is painful on a phone starts with a handicap — and even if it ranks, it converts poorly. Technical health also includes clean URL structures, correct canonicals, working internal links, descriptive image alt text, and structured data that helps engines understand content types such as articles, products, recipes, and FAQs.
+
+### Freshness, location, and personalization
+
+For queries where recency matters, newer or recently updated content wins; for evergreen questions, the best answer may be years old and stable. Local results blend relevance with distance and business prominence. Personalization from search history and settings plays a smaller role than people assume, but location, language, and device shape results substantially, which is why two people can see different rankings for the same words.
+
+| Signal family | What it tells the engine | What you control |
+| --- | --- | --- |
+| Intent match | This page is the kind of answer searchers want | Topic choice, format, depth, title and headings |
+| Content quality | Original, accurate, expert, up to date | Research, authorship, updating, sourcing |
+| Links | Other sites vouch for this page | Publish link-worthy work; internal linking |
+| Experience | Fast, stable, usable on mobile | Performance work, responsive design, HTTPS |
+| Technical | Crawlable, indexable, unambiguous | Sitemaps, canonicals, structured data, status codes |
+| Freshness and context | Current, nearby, in the right language | Updating, local information, localization |
+
+## What actually matters, in priority order
+
+If you run a site and want the highest return on effort, the order is remarkably consistent.
+
+1. **Make pages that deserve to rank.** Answer a real question better, more clearly, or more completely than the current results. This is the whole game; everything else is amplification.
+2. **Match intent precisely.** Study the current top results for your target query. Their format tells you what searchers want. Build that, better.
+3. **Get the technical basics right.** Crawlable pages, sensible titles and headings, one clear topic per page, fast loading, mobile-friendly layout, HTTPS, a sitemap, and no accidental noindex or canonical mistakes.
+4. **Link internally with intent.** Connect related pages with descriptive anchor text so authority and discovery flow to the pages that matter.
+5. **Earn external links and mentions.** Original research, tools, and definitive resources attract them; outreach works when you have something genuinely worth citing.
+6. **Maintain and update.** Refresh facts, expand thin sections, fix broken links, and consolidate overlapping pages that compete with each other.
+
+<Callout title="The myth of the secret factor" tone="orange">
+SEO folklore loves a single hidden lever — a magic keyword count, a special tag, a word in the URL. Ranking is a system of many signals tuned per query type. Sites that chase levers plateau; sites that improve the page for the reader keep compounding. If a tactic would embarrass you if a human reviewer saw it, do not do it.
+</Callout>
+
+## A practical example: auditing one page
+
+Suppose you publish a guide and it sits on page three. A structured audit beats guesswork:
+
+```text
+1. Search Console: is the URL indexed? Which queries does it appear for?
+2. Intent check: do the top results match my format and depth?
+3. Content: what do ranking pages cover that mine misses?
+4. Title and headings: do they state the topic in searchers' words?
+5. Internal links: do related pages link here with clear anchor text?
+6. Experience: how fast is the page on a mid-range phone?
+7. Links: does anyone external reference this or similar content?
+```
+
+Each answer suggests a specific fix. Impressions without clicks suggest a weak title. Rankings stuck at position fifteen for the right query suggest the content is close but not yet the best answer. No impressions at all suggest an indexing or intent problem upstream of ranking. Data first, changes second, then wait — ranking systems need time to recrawl, re-evaluate, and settle, and impatient daily tinkering makes cause and effect impossible to read.
+
+## How AI-generated content fits in
+
+Search engines judge content by quality and usefulness, not by whether a human or a model drafted it, and their spam policies target scaled, low-value production regardless of method. AI assistance is fine for research and drafts that a knowledgeable human verifies and improves; mass-publishing unreviewed generated pages is a reliable way to be filtered out. As engines increasingly summarize and cite sources directly, being the original, trustworthy source worth citing matters more than ever.
+
+## Frequently asked questions
+
+### How long does SEO take to work?
+
+Technical fixes can show effects within days to weeks after recrawling. Content improvements and new pages typically need weeks to months to settle into stable positions, and competitive topics take longer. Any promise of guaranteed rankings on a fixed schedule is a red flag; nobody outside the search engine controls the outcome.
+
+### Do keywords still matter?
+
+Yes, as language, not as stuffing. Use the words your audience uses, in titles, headings, and naturally in the text, so the engine can classify the page and searchers can recognize it as relevant. Synonyms and related terms help because modern systems understand topics, but repeating a phrase unnaturally hurts readability and trust.
+
+### Why did my rankings drop suddenly?
+
+Common causes include a core algorithm update re-evaluating quality, technical accidents such as a robots.txt change or a site migration without redirects, lost links, competitor improvements, and seasonal demand shifts. Check Search Console for manual actions and indexing changes first, compare the drop's timing with known updates, and audit before reacting.
+
+### Should I hire help or do SEO myself?
+
+The fundamentals in this guide are well within reach of a site owner willing to learn, and doing them yourself builds judgment about your audience. Specialist help earns its cost for large sites, migrations, technical audits, and competitive markets. Vet anyone you hire by asking what they will actually do; vague promises and secret methods are disqualifying.
+
+## Conclusion
+
+Search engines crawl to discover, index to understand, and rank to satisfy. Each stage has its own gate, and the ranking stage weighs intent match, content quality, links, experience, and technical health in proportions that shift with the query. The encouraging truth is that the incentives align: the work that makes a page genuinely the best answer — clear, accurate, complete, fast, and well connected — is the same work ranking systems are built to reward. Skip the tricks, study what searchers actually want, publish pages that deserve to win, and maintain them. That is not a loophole. It is the strategy that survives every algorithm update.
+
+## Try these free tools
+
+Publishing content of your own? These free tools from Meridian Paragon help you polish pages before they go live — try them out:
+
+- [Image Compressor](https://meridianparagon.com/image-compressor) — shrink image file sizes so your pages load faster without visible quality loss.
+- [Image Resizer](https://meridianparagon.com/image-resizer) — resize images to the exact dimensions your layout needs.
+- [Word Counter](https://meridianparagon.com/word-counter) — check article length, reading level inputs, and keyword usage at a glance.
+- [Grammar Checker](https://meridianparagon.com/grammar-checker) — catch grammar and spelling mistakes before you publish.
+- [Text Summarizer](https://meridianparagon.com/text-summarizer) — condense long drafts into concise summaries and meta descriptions.

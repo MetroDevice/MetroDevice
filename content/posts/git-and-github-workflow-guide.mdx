@@ -1,0 +1,211 @@
+import { Callout } from '@/components/Callout';
+
+Almost every developer has a Git horror story. A force push that erased a teammate's work. A merge conflict that seemed to contain the entire codebase. A commit made on the wrong branch, discovered an hour later. The fear these stories create is understandable, but it rests on a misunderstanding: Git is not a fragile system where one wrong command destroys everything. It is one of the most forgiving tools in software, designed so that nearly every state you create can be found again and recovered. The danger comes from not knowing the model underneath the commands.
+
+This guide builds that model first — commits, branches, and the three areas your changes move through — then walks through a complete, professional workflow on GitHub: branching, committing, pushing, opening pull requests, reviewing, and merging. Finally, it covers the part everyone eventually needs: undoing mistakes safely, at every level from a typo in the last commit to a bad merge already on the main branch.
+
+![A branching version control graph with commits splitting, merging, and review cards alongside](/images/git-and-github-workflow-guide.jpg)
+
+## The mental model: snapshots, not diffs
+
+Git stores snapshots. Each commit is a complete picture of your project's tracked files at a moment in time, plus metadata: the author, the message, and pointers to parent commits. Git is clever about storage — unchanged files are shared between snapshots rather than copied — but conceptually, a commit is a full state, not a patch. This is why checking out an old commit is fast and why history operations are so flexible.
+
+Commits form a graph. Each commit points to its parent, merges point to two parents, and the whole history is a directed acyclic graph of states. Once you see history as a graph of snapshots, most Git commands become simple questions: which snapshot am I on, which snapshots point where, and how do I move a pointer?
+
+That last idea is the key to branches. A branch is not a copy of your code. It is a lightweight, movable label pointing at one commit. Creating a branch costs almost nothing because it creates a pointer, not a folder. When you commit while on a branch, the label moves forward to the new commit. HEAD is a special pointer meaning "where I am now," usually attached to the current branch.
+
+<Callout title="The sentence that unlocks Git" tone="green">
+Branches are pointers to commits, commits are snapshots with parents, and almost every Git operation is just creating snapshots or moving pointers. If you can draw the graph, you can predict the command.
+</Callout>
+
+## The three areas: working tree, staging, repository
+
+Your changes live in three places, and confusing them causes most beginner pain.
+
+- **Working tree:** The actual files on disk that you edit.
+- **Staging area (index):** The snapshot you are preparing for the next commit. You choose exactly which changes go in.
+- **Repository:** The committed history stored in the hidden .git directory.
+
+The everyday rhythm is edit, stage, commit. `git status` tells you what differs between these areas, and it is worth running constantly — before staging, before committing, before switching branches. `git diff` shows unstaged changes; `git diff --staged` shows what is about to be committed. Reading the staged diff before every commit is a small habit that prevents an astonishing number of accidents, from debug code to accidentally committed secrets.
+
+```bash
+git status                 # where am I, what changed?
+git diff                   # unstaged changes
+git add src/login.js       # stage one file
+git add -p                 # stage selected hunks interactively
+git diff --staged          # review exactly what will be committed
+git commit -m "Fix login redirect after password reset"
+```
+
+The staging area is a feature, not bureaucracy. It lets you split an afternoon of messy work into clean, logical commits: the bug fix in one, the refactor in another, the formatting pass in a third. Reviewers will thank you, and future you, bisecting history to find a regression, will thank you even more.
+
+## Setting up a repository and connecting GitHub
+
+Git is the version control system; GitHub is a hosting platform built around it, adding pull requests, issues, code review, and automation. You can use Git without GitHub, but most teams use both, so this guide assumes that combination.
+
+```bash
+git config --global user.name "Your Name"
+git config --global user.email "you@example.com"
+git config --global init.defaultBranch main
+
+git init my-project
+cd my-project
+# ...create files...
+git add .
+git commit -m "Initial commit"
+git remote add origin https://github.com/your-account/my-project.git
+git push -u origin main
+```
+
+A remote is a named reference to another copy of the repository, conventionally called origin. The `-u` flag on the first push links your local branch to the remote branch, so later `git push` and `git pull` need no arguments. Two habits belong in every project from day one: a .gitignore file listing build output, dependencies, and environment files that should never be committed, and the discipline that secrets never enter history. Removing a secret from Git history is possible but painful, and once pushed it must be treated as compromised and rotated regardless.
+
+## Branching strategies that work in practice
+
+Teams argue about branching models endlessly, but most successful setups share the same core: a main branch that is always deployable, short-lived branches for individual pieces of work, and merging through reviewed pull requests. This is often called trunk-based development or a lightweight GitHub Flow, and it looks like this:
+
+1. Pull the latest main.
+2. Create a descriptively named branch: `feature/password-reset`, `fix/cart-total-rounding`, `docs/api-examples`.
+3. Commit small, logical changes with clear messages.
+4. Push the branch and open a pull request early, even as a draft.
+5. Address review feedback with additional commits.
+6. Merge, then delete the branch.
+
+Short-lived is the operative phrase. A branch that lives for weeks diverges from main, accumulates conflicts, and becomes a risky big-bang merge. A branch that lives for a day or two integrates while the work is still fresh. If a feature is too large for a short branch, split it into pieces that can merge safely behind a feature flag, or stack smaller pull requests that build on each other.
+
+### Writing commit messages people can use
+
+A commit message is documentation for the future, read during debugging, reviews, and release notes. The widely used convention is a short imperative subject line, a blank line, then a body explaining why:
+
+```text
+Fix cart total rounding for multi-currency orders
+
+Totals were rounded per line item, which drifted from the
+payment provider's total by a cent on some orders. Round once
+at the end instead, matching the provider's calculation.
+```
+
+## Pull requests: where collaboration happens
+
+A pull request is a proposal to merge one branch into another, with discussion, review, and automated checks attached. It is the unit of collaboration on GitHub, and treating it well is a professional skill in itself.
+
+A good pull request is small enough to review carefully — a few hundred changed lines is a reasonable target, and smaller is better. It has a title that states the change, a description that explains the problem, the approach, and how it was tested, and links to the relevant issue. Screenshots or recordings for interface changes save reviewers from checking out the branch just to see what moved. Draft pull requests are ideal for early feedback on direction before the code is polished.
+
+Merging offers three main options, and teams should pick deliberately:
+
+| Merge method | What happens to history | Good for |
+| --- | --- | --- |
+| Merge commit | Branch commits preserved, plus a merge commit | Keeping full context of how work integrated |
+| Squash and merge | Branch collapses into one commit on main | Clean, linear main history; one commit per feature |
+| Rebase and merge | Branch commits replayed onto main, linear history | Linear history while keeping individual commits |
+
+Squash merging is popular for product teams because main stays readable and reverting a feature means reverting one commit. Merge commits preserve the detailed story. Either is fine; inconsistency is the enemy, because it makes history hard to read and automation hard to write. Protect the main branch in GitHub settings: require pull requests, require passing checks, require at least one approval, and block force pushes. These settings convert good intentions into guarantees.
+
+<Callout title="Keep pull requests boring" tone="orange">
+The best pull requests are small, focused, and unsurprising. If a change needs a meeting to explain, it probably needs splitting. Review quality drops sharply as size grows, and defects slip through exactly where nobody had the stamina to look closely.
+</Callout>
+
+## Staying in sync: fetch, pull, rebase, merge
+
+Remote work adds two directions of travel. `git fetch` downloads new commits from the remote without touching your working files; `git pull` fetches and then integrates, by merging or rebasing depending on configuration. Fetching first and looking before integrating is the cautious habit, especially on shared branches.
+
+When your branch falls behind main, you have two ways to catch up. Merging main into your branch creates a merge commit and preserves exact history. Rebasing replays your commits on top of the latest main, producing a clean linear story but rewriting your commit hashes. The golden rule of rebase is simple: never rebase commits that other people have based work on, because rewriting shared history forces everyone else into recovery operations. Rebasing your own unpushed or solo branch is safe and tidy; rebasing main is how horror stories start.
+
+## Undoing mistakes safely
+
+This is the section to bookmark. Work through it from the mildest mistake upward, and notice how rarely anything is truly lost: Git keeps unreachable commits for a grace period, and `git reflog` records everywhere HEAD has been, which makes recovery possible even after dramatic operations.
+
+### Unstage or discard local changes
+
+```bash
+git restore --staged src/login.js   # unstage, keep the edits
+git restore src/login.js            # discard edits to a file entirely
+git stash                           # shelve all changes temporarily
+git stash pop                       # bring them back
+```
+
+`git restore` on a file throws away uncommitted work permanently, so glance at `git diff` first. Stash is the safer parking spot when you need a clean tree to switch branches or pull.
+
+### Fix the last commit
+
+Forgot a file, or wrote a sloppy message? If the commit has not been pushed, amend it:
+
+```bash
+git add forgotten-file.js
+git commit --amend -m "Better message"
+```
+
+Amending rewrites the commit, so only do it before pushing, or on a branch nobody else uses.
+
+### Undo commits: reset versus revert
+
+These two commands are constantly confused, and the difference matters.
+
+- **`git reset`** moves the branch pointer backward. With `--soft` your changes stay staged; with `--mixed` (the default) they stay in the working tree; with `--hard` they are discarded. Reset rewrites history, so use it only on commits that have not been shared.
+- **`git revert`** creates a new commit that undoes an earlier one. History grows instead of being rewritten, which makes revert the correct tool for anything already pushed or merged — including undoing a bad merge on main, where you revert the merge commit itself.
+
+```bash
+git reset --soft HEAD~1     # undo last commit, keep changes staged
+git revert HEAD             # safely undo last commit with a new commit
+git revert -m 1 <merge-sha> # undo a merge that reached main
+```
+
+### Recovering the "lost" commit
+
+Committed on the wrong branch? Detached HEAD and moved on? Reset too far? The reflog remembers:
+
+```bash
+git reflog                  # list everywhere HEAD has pointed
+git branch rescue <sha>     # pin a recovered commit to a new branch
+git cherry-pick <sha>       # copy a specific commit onto this branch
+```
+
+Because commits are content-addressed snapshots, as long as a commit object exists and you can find its hash, you can resurrect it. This is why experienced Git users are calm about mistakes that terrify beginners: the system is built to remember.
+
+## A complete workflow, end to end
+
+Putting it together, a normal day of work looks like this:
+
+```bash
+git switch main
+git pull
+git switch -c fix/cart-total-rounding
+# edit, test, repeat
+git add -p
+git diff --staged
+git commit -m "Fix cart total rounding for multi-currency orders"
+git push -u origin fix/cart-total-rounding
+# open a pull request on GitHub, request review, watch CI
+# address feedback with more commits and pushes
+# merge via the pull request, delete the branch
+git switch main
+git pull
+git branch -d fix/cart-total-rounding
+```
+
+## Frequently asked questions
+
+### How often should I commit?
+
+Commit whenever you reach a small, coherent, working state — a fixed bug, a passing test, a completed piece of a feature. Small commits make review, bisection, and reverting precise. If a commit message needs the word "and" twice, it probably should have been two commits.
+
+### Merge or rebase — which should our team use?
+
+Either, consistently. Many teams rebase feature branches onto main to keep history linear, then squash-merge pull requests. Others merge everything and keep the full graph. The costly choice is mixing approaches randomly, and the forbidden move is rebasing shared history.
+
+### I committed a secret. What do I do?
+
+Rotate or revoke the secret immediately — assume it is compromised the moment it was pushed. Then remove it from history with a tool such as git filter-repo, force push the cleaned history with coordination from your team, and add the file pattern to .gitignore plus a pre-commit secret scanner so it cannot recur.
+
+## Conclusion
+
+Git rewards understanding over memorization. Hold the model in mind — snapshots, a graph of commits, branches as movable pointers, three areas for your changes — and the commands become predictable tools instead of incantations. Work in short-lived branches, commit small and clearly, let pull requests and automated checks carry the collaboration, and reach for revert on shared history and reset only on your own. When something goes wrong, and it will, remember the reflog and the fact that Git almost never truly deletes your work. Calm, recoverable, and boring is exactly what version control should be.
+
+## Try these free tools
+
+Documenting your project or polishing a pull request description? These free tools from Meridian Paragon make the writing side easier — give them a try:
+
+- [Markdown Editor](https://meridianparagon.com/markdown-editor) — write and preview README files and pull request descriptions with live rendering.
+- [Case Converter](https://meridianparagon.com/case-converter) — switch branch names and identifiers between kebab-case, camelCase, and more.
+- [Random String Generator](https://meridianparagon.com/random-string-generator) — create random strings for test data, tokens, and fixtures.
+- [UUID Generator](https://meridianparagon.com/uuid-generator) — generate unique IDs for records, tests, and API examples.
+- [Reading Time Calculator](https://meridianparagon.com/reading-time-calculator) — estimate how long your documentation takes to read.
