@@ -15,8 +15,9 @@ export const metadata = pageMetadata({ title: SITE_TITLE, description: SITE_DESC
 export default function HomePage() {
   return <main id="home">
     <JsonLd data={{ '@context': 'https://schema.org', '@graph': [
-      { '@type': 'Organization', '@id': absoluteUrl('/#organization'), name: SITE_NAME, url: absoluteUrl('/') },
-      { '@type': 'WebSite', '@id': absoluteUrl('/#website'), name: SITE_NAME, url: absoluteUrl('/'), description: SITE_DESCRIPTION, publisher: { '@id': absoluteUrl('/#organization') } },
+      { '@type': 'Organization', '@id': absoluteUrl('/#organization'), name: SITE_NAME, url: absoluteUrl('/'), logo: absoluteUrl('/icons/icon-512.png'), sameAs: ['https://meridianparagon.com'] },
+      { '@type': 'Blog', '@id': absoluteUrl('/#blog'), name: SITE_NAME, url: absoluteUrl('/'), description: SITE_DESCRIPTION, publisher: { '@id': absoluteUrl('/#organization') }, inLanguage: 'en' },
+      { '@type': 'WebSite', '@id': absoluteUrl('/#website'), name: SITE_NAME, url: absoluteUrl('/'), description: SITE_DESCRIPTION, publisher: { '@id': absoluteUrl('/#organization') }, inLanguage: 'en', potentialAction: { '@type': 'SearchAction', target: absoluteUrl('/search/?q={search_term_string}'), 'query-input': 'required name=search_term_string' } },
     ] }}/>
     <section className="wrap hero"><div><div className="eyebrow">Computer science &amp; technology · In depth</div><h1>Computing,<br/>explained <em>properly.</em></h1><p className="hero-copy">Research-level guides on artificial intelligence, programming, the web, cybersecurity, databases and systems — written clearly, without the fluff, for readers everywhere.</p><div className="hero-meta"><div className="avatar-stack"><span className="avatar">AI</span><span className="avatar">CS</span><span className="avatar">MD</span></div><small><strong>Made for the curious.</strong><br/>Long-form guides, published regularly.</small></div></div>
       <div className="hero-visual"><img src={photo(featured.image)} width={1200} height={860} fetchPriority="high" alt={featured.title}/><span className="hero-stamp">Featured guide</span><div className="hero-caption"><span>Featured · {featured.readTime} min read</span><h3>{featured.title}</h3><Link href={`/posts/${featured.slug}/`}>Read the feature ↗</Link></div><div className="floating-note"><strong>400+</strong>Free tools</div></div>

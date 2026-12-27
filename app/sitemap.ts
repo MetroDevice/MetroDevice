@@ -9,7 +9,8 @@ const newest = (list: typeof posts) => list.map((post) => post.updated ?? post.d
 
 export default function sitemap(): MetadataRoute.Sitemap {
   return [
-    { url: absoluteUrl('/'), lastModified: newest(posts) },
+    { url: absoluteUrl('/'), lastModified: newest(posts), changeFrequency: 'daily', priority: 1 },
+    { url: absoluteUrl('/search/'), changeFrequency: 'monthly', priority: 0.3 },
     { url: absoluteUrl('/about/') },
     { url: absoluteUrl('/archive/'), lastModified: newest(posts) },
     { url: absoluteUrl('/topics/') },
@@ -18,7 +19,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
     { url: absoluteUrl('/privacy-policy/') },
     { url: absoluteUrl('/disclaimer/') },
     { url: absoluteUrl('/terms/') },
-    ...posts.map((post) => ({ url: absoluteUrl(`/posts/${post.slug}/`), lastModified: post.updated ?? post.date, images: [imageUrl(post.image).replace(/&/g, '&amp;')] })),
+    ...posts.map((post) => ({ url: absoluteUrl(`/posts/${post.slug}/`), lastModified: post.updated ?? post.date, images: [imageUrl(post.image).replace(/&/g, '&amp;')], changeFrequency: 'monthly' as const, priority: 0.8 })),
     ...topics.map((topic) => ({ url: absoluteUrl(topicPath(topic.name)), lastModified: newest(posts.filter((post) => post.category === topic.name)) })),
     ...authors.map((author) => ({ url: absoluteUrl(authorPath(author.name)), lastModified: newest(posts.filter((post) => post.author === author.name)) })),
   ];

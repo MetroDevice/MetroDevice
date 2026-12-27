@@ -9,7 +9,7 @@ export default function manifest(): MetadataRoute.Manifest {
     short_name: SITE_NAME,
     description: SITE_DESCRIPTION,
     start_url: `${BASE_PATH}/`,
-    display: 'browser',
+    display: 'browser', lang: 'en', dir: 'ltr', scope: `${BASE_PATH}/`, id: `${BASE_PATH}/`, categories: ['technology','education','news'],
     background_color: '#f6f7f4',
     theme_color: '#c8f169',
     icons: [192, 512].map((size) => ({ src: `${BASE_PATH}/icons/icon-${size}.png`, sizes: `${size}x${size}`, type: 'image/png' })),
