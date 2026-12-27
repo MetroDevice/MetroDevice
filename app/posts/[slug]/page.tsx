@@ -9,6 +9,10 @@ import { JsonLd } from '@/components/JsonLd';
 import { absoluteUrl, imageUrl, photo, SITE_NAME } from '@/content/site';
 import { breadcrumbs, pageMetadata } from '@/content/seo';
 import { authorPath, topicPath } from '@/content/taxonomy';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+function faqSchema(slug:string){try{const md=readFileSync(join(process.cwd(),'content/posts',`${slug}.mdx`),'utf8');const i=md.toLowerCase().search(/## (frequently asked questions|faq)/);if(i<0)return null;const sec=md.slice(i);const parts=sec.split(/\n### /).slice(1);const qa=parts.map(x=>{const [q,...a]=x.split('\n');const ans=a.join(' ').replace(/[#>*`\[\]()]/g,'').replace(/\s+/g,' ').trim().slice(0,600);return q&&ans?{'@type':'Question',name:q.trim(),acceptedAnswer:{'@type':'Answer',text:ans}}:null}).filter(Boolean);return qa.length?{'@type':'FAQPage',mainEntity:qa}:null}catch{return null}}
+function wordCount(slug:string){try{return readFileSync(join(process.cwd(),'content/posts',`${slug}.mdx`),'utf8').split(/\s+/).length}catch{return undefined}}
 
 export const dynamicParams = false;
 export function generateStaticParams() {
@@ -22,7 +26,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   return {
     ...meta,
     keywords: post.tags,
-    authors: [{ name: post.author, url: absoluteUrl(authorPath(post.author)) }],
+    authors: [{ name: post.author, url: absoluteUrl(authorPath(post.author)) }], creator: post.author, publisher: SITE_NAME, category: post.category,
     openGraph: { ...meta.openGraph, type: 'article', publishedTime: post.date, modifiedTime: post.updated ?? post.date, authors: [absoluteUrl(authorPath(post.author))], section: post.category, tags: post.tags },
   };
 }
@@ -35,7 +39,8 @@ export default async function ArticlePage({ params }: { params: Promise<{ slug: 
   const related = getRelatedPosts(post);
   const url = absoluteUrl(`/posts/${post.slug}/`);
   const schema = { '@context': 'https://schema.org', '@graph': [
-    { '@type': 'BlogPosting', headline: post.title, description: post.description, image: [imageUrl(post.image)], datePublished: post.date, dateModified: post.updated ?? post.date, author: { '@type': 'Person', name: post.author, url: absoluteUrl(authorPath(post.author)) }, publisher: { '@type': 'Organization', name: SITE_NAME, url: absoluteUrl('/'), logo: { '@type': 'ImageObject', url: absoluteUrl('/icons/icon-512.png') } }, mainEntityOfPage: url, url, articleSection: post.category, keywords: post.tags.join(', '), timeRequired: `PT${post.readTime}M`, inLanguage: 'en' },
+    { '@type': 'BlogPosting', headline: post.title, description: post.description, image: [imageUrl(post.image)], datePublished: post.date, dateModified: post.updated ?? post.date, author: { '@type': 'Person', name: post.author, url: absoluteUrl(authorPath(post.author)) }, publisher: { '@type': 'Organization', name: SITE_NAME, url: absoluteUrl('/'), logo: { '@type': 'ImageObject', url: absoluteUrl('/icons/icon-512.png') } }, mainEntityOfPage: url, url, articleSection: post.category, keywords: post.tags.join(', '), timeRequired: `PT${post.readTime}M`, inLanguage: 'en', wordCount: wordCount(post.slug), isPartOf: { '@id': absoluteUrl('/#website') } },
+    ...(faqSchema(post.slug) ? [faqSchema(post.slug)] : []),
     breadcrumbs([['Home', '/'], [post.category, topicPath(post.category)], [post.title, `/posts/${post.slug}/`]]),
   ] };
   return <main className="article-page"><JsonLd data={schema}/><ReadingProgress/><div className="wrap article-wrap">
