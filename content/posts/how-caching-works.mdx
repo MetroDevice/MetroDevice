@@ -1,0 +1,147 @@
+import { Callout } from '@/components/Callout';
+
+You update your website, refresh the page, and see the old version. A colleague on another continent loads your site in half a second while your own server is barely breaking a sweat. A product page shows yesterday's price for an hour after a sale begins. All three mysteries have the same explanation: caching. Caching — storing copies of data closer to where they will be needed, so future requests can be answered without repeating expensive work — is arguably the single most important performance technique in computing. It operates at every layer of the stack, from the processor in your phone to global content delivery networks spanning hundreds of cities. This guide explains how caching works across the browser, content delivery networks, application servers, and databases, using Redis as the canonical example; why cache invalidation is famously hard; and why stale data happens even in well-built systems. By the end, you will understand both the speed you enjoy every day and the strange bugs caching occasionally causes.
+
+![Illustration of layered web caching with a browser, CDN edge nodes on a world map, and a distant origin server](/images/how-caching-works.jpg)
+
+## The core idea: trade memory for time
+
+Almost every operation in computing has a cost. Fetching data from a database across a network might take 50 milliseconds. Computing a recommendation might take half a second of processor time. Downloading an image from a server on another continent might take a full second. Reading the same data from nearby memory takes microseconds. Caching exploits that gap: the first request pays the full cost and stores the result; subsequent requests reuse the stored copy and skip the expensive work entirely.
+
+The trade is freshness for speed. A cached copy is a snapshot of the past, and the world may have moved on. Every caching decision is therefore a judgment about how stale data is allowed to become in exchange for how much speed and cost savings you gain. A logo image can be cached for a year. A bank balance should essentially never be cached. Most real systems live between those extremes, and the art lies in choosing lifetimes and invalidation strategies per type of data.
+
+Two terms describe every cache interaction. A cache hit means the requested data was found in the cache and served immediately. A cache miss means it was not there, so the system did the expensive work, served the result, and usually stored a copy for next time. The hit ratio — hits divided by total requests — is the headline health metric. A well-tuned web cache might hit 90 to 99 percent of the time, which translates directly into faster pages, lower bandwidth bills, and origin servers that survive traffic spikes that would otherwise crush them.
+
+<Callout title="The one-sentence summary" tone="green">
+Caching stores copies of expensive-to-produce data near the consumer so repeat requests are fast and cheap, at the price of occasionally serving data that is slightly out of date.
+</Callout>
+
+## A tour of the layers
+
+Caching is not one system but a stack of them, each layer shielding the next. A single web page load may pass through half a dozen caches before reaching the original source of truth, called the origin.
+
+At the very bottom, your processor has L1, L2, and L3 caches holding recently used memory, because even RAM is slow compared to a modern CPU. Operating systems cache file contents in spare memory. These layers are automatic and invisible, but they establish the pattern every higher layer repeats: small, fast storage in front of large, slow storage.
+
+**Browser cache.** Your web browser stores images, stylesheets, scripts, and fonts on your device. When you revisit a site, unchanged assets load from disk instantly instead of crossing the network. Servers control this behavior with HTTP headers, described below. The browser cache is why a second visit to a site feels dramatically faster than the first — and why developers tell you to hard-refresh when a page looks wrong after an update.
+
+**Content delivery networks (CDNs).** A CDN is a globally distributed fleet of edge servers that cache copies of a website's content near users. A visitor in Sydney receives images from a Sydney edge server rather than from an origin in Virginia, cutting latency from hundreds of milliseconds to tens. CDNs also absorb traffic spikes and many attacks, because the origin only sees the small fraction of requests that miss the edge cache. Modern CDNs go further, caching dynamic API responses briefly and even running code at the edge.
+
+**Application and in-memory caches.** Inside a web application, frequently used results — rendered page fragments, computed recommendations, session data, database query results — are stored in memory, either within the application process or in a dedicated store such as Redis or Memcached shared across servers. This layer shields the database, which is usually the scarcest and most expensive resource in the system.
+
+**Database caches.** Databases themselves cache query plans, index pages, and recently read rows in memory (for example, the InnoDB buffer pool in MySQL or shared buffers in PostgreSQL). A query that took 200 milliseconds cold may take 2 milliseconds warm, purely because the relevant pages now live in RAM.
+
+| Layer | Where it lives | Typical lifetime | What it protects |
+| --- | --- | --- | --- |
+| CPU cache | Processor chip | Nanoseconds | Main memory bandwidth |
+| Browser cache | User's device | Hours to a year | Network and origin server |
+| CDN edge cache | Cities worldwide | Minutes to months | Origin server and latency |
+| Application cache (Redis) | Server memory | Seconds to hours | Database |
+| Database buffer pool | Database server RAM | Until memory pressure | Disk storage |
+
+## How HTTP caching headers work
+
+The web's caching rules are expressed in HTTP response headers, and understanding three of them explains most browser and CDN behavior.
+
+`Cache-Control` is the master directive. `Cache-Control: public, max-age=31536000, immutable` tells every cache that this response may be stored and reused for a year without checking back — appropriate for fingerprinted assets whose URL changes when content changes, such as `app.8f3a2c.js`. `Cache-Control: private, max-age=0` restricts storage to the user's browser and forces revalidation. `Cache-Control: no-store` forbids storing the response at all, used for sensitive pages.
+
+Validators enable cheap revalidation. The server sends an `ETag`, a fingerprint of the current version. When the cached copy expires, the browser asks, in effect, "has this changed?" by sending the ETag. If not, the server replies `304 Not Modified` with no body, saving bandwidth while guaranteeing freshness. `Last-Modified` and `If-Modified-Since` do the same job with timestamps.
+
+The `Vary` header warns caches that the response differs based on some request header — for example, `Vary: Accept-Encoding` because compressed and uncompressed versions differ, or `Vary: Accept-Language` for localized pages. Forgetting `Vary` is a classic bug: the first visitor's language gets cached and served to everyone.
+
+Here is a small example of setting these headers in a Node.js-style server, plus the client-side pattern for reading a cache with a fallback — the two shapes of caching code you will meet most often.
+
+```javascript
+// Server: tell browsers and CDNs how long each response may be reused
+app.get('/assets/:file', (req, res) => {
+  // Fingerprinted filenames change when content changes: cache for a year
+  res.set('Cache-Control', 'public, max-age=31536000, immutable');
+  res.sendFile(req.params.file);
+});
+
+app.get('/api/profile', (req, res) => {
+  // Personal data: never store in shared caches
+  res.set('Cache-Control', 'private, no-store');
+  res.json(getProfile(req.user));
+});
+
+// Client/application: cache-aside pattern with a 60-second TTL
+async function getProduct(id) {
+  const key = `product:${id}`;
+  const cached = await redis.get(key);
+  if (cached) return JSON.parse(cached);          // cache hit
+
+  const product = await db.products.findById(id);  // cache miss: do the work
+  await redis.set(key, JSON.stringify(product), 'EX', 60);
+  return product;
+}
+```
+
+## Redis: the application cache workhorse
+
+Redis is an in-memory data store that has become the default application cache across the industry. Because it keeps data in RAM and speaks a simple protocol, operations complete in well under a millisecond on a local network. Unlike a plain key-value store, Redis supports rich structures — strings, hashes, lists, sets, sorted sets — which makes it useful for sessions, rate limiting, leaderboards, queues, and distributed locks in addition to caching.
+
+Three Redis features matter most for caching. First, every key can carry a time-to-live (TTL), after which Redis deletes it automatically; TTLs are the simplest freshness mechanism and the safety net under every other strategy. Second, when memory fills, Redis evicts keys according to a policy such as least-recently-used (LRU), discarding cold data to make room for hot data. Third, Redis can persist to disk and replicate across machines, so a restart or failure does not necessarily mean a cold cache and a thundering herd of requests hitting the database at once.
+
+The dominant usage pattern is cache-aside (also called lazy loading), shown in the code above: the application checks the cache, falls back to the database on a miss, and populates the cache for next time. Alternatives include write-through, where writes update cache and database together, and write-behind, where writes land in the cache and flush to the database asynchronously for speed at some risk of data loss. Cache-aside is the default because it is simple, resilient — a cache failure merely slows things down — and only caches data that is actually requested.
+
+## Cache invalidation: the famously hard problem
+
+A well-known programming joke holds that the two hard things in computer science are cache invalidation, naming things, and off-by-one errors. The joke survives because invalidation truly is hard: when underlying data changes, every cached copy, in every layer, in every city, on every device, becomes a potential lie — and some of those copies are outside your control entirely. You cannot reach into a user's browser and delete a file you told it to keep for a year.
+
+Practitioners combine several strategies. **TTL expiry** bounds staleness by time: accept at most 60 seconds of outdatedness and let copies die naturally. **Explicit invalidation** deletes or updates keys when data changes — when a product price updates, delete `product:123` from Redis and purge the CDN URL. **Versioned keys and URLs** sidestep deletion by changing the name: store under `product:123:v42`, or serve `styles.9be1.css`, so old copies become unreachable garbage that expires on its own. Versioning is why fingerprinted static assets can be cached essentially forever with total safety. **Stale-while-revalidate** serves the slightly old copy instantly while refreshing it in the background, giving users speed and near-freshness simultaneously; HTTP supports this directly with `Cache-Control: stale-while-revalidate=...`.
+
+<Callout title="Why you saw the old page" tone="amber">
+If a site looks unchanged after an update, a cache somewhere — browser, CDN, or application — is serving its stored copy. A hard refresh bypasses your browser cache, but only the site owner can purge CDN and server caches, which is why fixes sometimes "appear" minutes after they are deployed.
+</Callout>
+
+## Why stale data happens, even in good systems
+
+Stale data is not usually a bug in the sense of broken code; it is the designed cost of caching, surfacing in ways users notice. A price updated in the database remains old on a CDN-cached product page until its TTL expires or a purge propagates. A profile photo changes but friends see the old one because their browsers cached the image URL. A news homepage lags a breaking story by the 30 seconds its edge cache allows. Each case reflects a deliberate trade: the site chose speed and resilience over instant global consistency, because the alternative — every request hitting the origin database — would be slower, more expensive, and more fragile for everyone.
+
+Problems arise when the trade is accidental rather than chosen: TTLs set by default and forgotten, invalidation hooks missing on one of several update paths, or personal data accidentally marked `public` and shared between users — the last being a serious privacy incident, not merely staleness. Mature teams therefore treat cache policy as part of API design: every response declares its cacheability, every mutation lists what it invalidates, and dashboards track hit ratios and staleness so the trade stays visible and intentional.
+
+Two failure modes deserve names. A **cache stampede** (or thundering herd) occurs when a popular key expires and thousands of simultaneous requests all miss and hammer the database with the same query; defenses include locking so one request recomputes while others wait, refreshing hot keys before expiry, and adding random jitter to TTLs so keys do not all expire together. **Cache poisoning** is the security counterpart: an attacker tricks a shared cache into storing a malicious or wrong response — often by exploiting unkeyed headers — which is then served to many victims. Correct `Vary` headers, ignoring unexpected inputs in cache keys, and validating what gets stored are the standard defenses.
+
+## Choosing what to cache, and for how long
+
+A practical decision framework asks four questions about each piece of data. How expensive is it to produce? How often is it requested? How often does it change? What harm does staleness cause? Expensive, popular, rarely changing, harmless-if-stale data — static assets, reference data, public catalog pages — is ideal cache material with long TTLs. Cheap, rare, constantly changing, or sensitive data — account balances, private messages, one-time codes — should not be cached at all. The interesting middle ground gets short TTLs, stale-while-revalidate, and explicit invalidation on write.
+
+Measure before and after. Track hit ratio, origin request volume, response latency percentiles, and database load. Caching added blindly can mask an inefficient query that later explodes when the cache is cold; caching added with metrics becomes a reliable lever you can tune as traffic grows.
+
+## Conclusion
+
+Caching is the disciplined reuse of previous work: store a copy near the consumer, serve repeats from the copy, and manage the resulting staleness with TTLs, invalidation, versioning, and revalidation. Browsers, CDNs, Redis, and databases each apply the same idea at different scales, and together they are why the modern web feels fast despite physics. When you next see an old price or a page that refuses to update, you will know exactly which trade-off you are looking at — and when you build systems of your own, you will make that trade deliberately, with metrics to prove it was worth it.
+
+## Frequently asked questions
+
+### What is the difference between a cache hit and a cache miss?
+
+A hit means the requested data was found in the cache and served without doing the expensive work. A miss means it was absent, so the system fetched or computed it from the origin and typically stored a copy. The hit ratio — hits divided by total requests — summarizes how effective a cache is.
+
+### Why is cache invalidation considered so hard?
+
+Because copies live in many places, some outside your control, such as users' browsers, and every copy becomes wrong the moment the original changes. Coordinating deletion across browsers, CDNs, application servers, and databases — without races where an old value is re-cached after deletion — is genuinely difficult, which is why TTLs and versioned URLs are so popular.
+
+### How long should I cache something?
+
+As long as staleness is harmless and no longer. Fingerprinted static assets can be cached for a year because their URL changes with content. Public pages often use seconds to minutes with stale-while-revalidate. Personal or financial data should use no-store. Start conservative, measure hit ratios and complaints, and lengthen lifetimes where evidence supports it.
+
+### What does Redis do that a database cannot?
+
+Redis keeps data in memory with data structures and per-key expiry designed for sub-millisecond access, absorbing enormous read volume that would overwhelm a disk-based database. It complements rather than replaces the database: the database remains the durable source of truth, while Redis serves the hot, repeatable reads.
+
+### Can caching cause security problems?
+
+Yes. Marking personal responses as public can serve one user's data to another, and cache poisoning can plant malicious responses in shared caches. Correct Cache-Control and Vary headers, private/no-store for sensitive data, and careful cache-key design prevent nearly all of it.
+
+## Try these free tools
+
+Put the ideas in this article to work with free tools from Meridian Paragon — no sign-up needed, just open one and start:
+
+- [DNS Lookup](https://meridianparagon.com/dns-lookup) — look up DNS records and see how names resolve before requests ever reach a cache.
+- [IP Lookup](https://meridianparagon.com/ip-lookup) — find details about any IP address, including the network serving your cached content.
+- [Ping Port Checker](https://meridianparagon.com/ping-port-checker) — test whether a host and port respond, useful when a cache masks an origin outage.
+- [What Is My IP](https://meridianparagon.com/what-is-my-ip) — see the public IP address your browser presents to CDNs and websites.
+- [Domain Age Checker](https://meridianparagon.com/domain-age-checker) — check how long a domain has been registered before trusting its content.
+
+Try looking up your own IP, checking a domain's DNS records, or testing a port — hands-on practice is the fastest way to make these concepts stick.

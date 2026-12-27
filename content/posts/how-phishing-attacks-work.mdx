@@ -1,0 +1,128 @@
+import { Callout } from '@/components/Callout';
+
+The message looks routine: your bank noticed unusual activity, a package could not be delivered, your account will be locked unless you verify within 24 hours. The logo is right, the wording is professional, and the login page behind the link looks exactly like the real thing. Yet one click and one password later, an attacker owns your account. This is phishing — fraud by impersonation — and it remains the most common way attackers break into accounts, companies, and governments, not because it exploits exotic software flaws, but because it exploits human trust, urgency, and habit. Security teams can patch servers and enforce strong passwords, but a convincing fake message delivered at a busy moment bypasses much of that. This guide explains how phishing attacks actually work, the varieties you are most likely to meet, the red flags that reliably expose them, how fake login pages harvest credentials and even bypass one-time codes, and the layered defenses that genuinely protect you. Understanding the mechanics turns a moment of panic into a moment of recognition.
+
+![Illustration of a phishing hook dangling a fake login form over a laptop, inspected by a shield and magnifying glass](/images/how-phishing-attacks-work.jpg)
+
+## What phishing is, precisely
+
+Phishing is a social-engineering attack in which an attacker impersonates a trusted entity — a bank, a delivery company, an employer, a government agency, a popular platform — to trick a victim into revealing credentials, sending money, opening a malicious attachment, or approving a fraudulent action. The name plays on "fishing": bait is cast widely, and only a few victims need to bite for the campaign to profit. That economics matters. Sending a million messages costs almost nothing, so even a success rate of one in ten thousand pays. Attackers therefore optimize for volume and plausibility, not perfection — which is why many phishing messages contain small errors. Some researchers argue sloppiness even helps attackers by filtering out cautious recipients, leaving only the most trusting to respond.
+
+It is important to distinguish phishing from neighboring threats. Malware infects devices with malicious software; phishing may deliver malware but often needs none, harvesting a password typed voluntarily into a web form. Spam is merely unwanted bulk mail; phishing is targeted deception with a specific fraudulent goal. A data breach steals information from a company's systems; phishing steals it directly from the user, one account at a time, which is why breach-proofing a server does nothing to stop it.
+
+<Callout title="The one-sentence summary" tone="green">
+Phishing impersonates someone you trust to manufacture urgency and steal credentials, money, or access — and the reliable defense is to slow down, verify through a channel you chose, and make stolen passwords insufficient on their own.
+</Callout>
+
+## The varieties you will actually meet
+
+**Mass phishing** is the classic bulk email or text impersonating a famous brand, sent to millions. **Spear phishing** is researched and personalized: the message names your manager, references a real project, and arrives at a plausible moment, which makes it far more convincing and is the standard entry point into corporate networks. **Whaling** targets executives specifically, often impersonating legal counsel or a board member to authorize large transfers. **Business email compromise (BEC)** impersonates or hijacks an executive or vendor mailbox to redirect payments to attacker-controlled accounts; it causes some of the largest financial losses of any cybercrime, frequently with no malware and no links at all — just a believable instruction from a look-alike address.
+
+The delivery channel keeps expanding. **Smishing** arrives by SMS or messaging apps, exploiting the higher trust and smaller screens of phones, where URLs are truncated and sender details hidden. **Vishing** uses voice calls, sometimes with AI-cloned voices of relatives or executives, to pressure victims in real time. **Quishing** hides the malicious link inside a QR code, which bypasses email link scanners and moves the victim to a phone where inspection is harder. Attackers also abuse legitimate platforms — calendar invitations, file-sharing notifications, collaboration tools, and even genuine login pages with malicious applications requesting permission (consent phishing) — because messages from real services sail past filters tuned to catch fakes.
+
+| Type | Channel | Targeting | Typical goal |
+| --- | --- | --- | --- |
+| Mass phishing | Email | Millions, untargeted | Credentials at scale |
+| Spear phishing | Email / chat | Researched individual | Corporate network access |
+| Whaling / BEC | Email | Executives, finance staff | Fraudulent payments |
+| Smishing | SMS / messaging apps | Phone users | Credentials, payment details |
+| Vishing | Voice calls | Individuals, help desks | Codes, transfers, resets |
+| Quishing | QR codes | Anyone scanning | Move victim to fake site |
+
+## Anatomy of an attack, step by step
+
+A typical credential-phishing campaign unfolds in five stages. First, **reconnaissance and setup**: the attacker registers a look-alike domain — perhaps with a swapped letter, an extra word like "secure" or "verify," or a different top-level domain — and obtains a free TLS certificate so the fake site shows a reassuring padlock. They clone the target's login page by copying its HTML, images, and styles, so the replica is pixel-perfect. Phishing kits automate all of this, which is why even low-skill attackers produce convincing pages.
+
+Second, **delivery**: messages are sent through compromised accounts, bulletproof hosting, or abused legitimate services, crafted to pass spam filters and authentication checks. Third, **the lure**: the message manufactures a reason to act now — a locked account, a failed payment, a shared document, a salary update — because urgency suppresses scrutiny. Fourth, **harvest**: the victim enters credentials on the fake page; the kit records them and typically redirects to the genuine site so nothing seems wrong. Advanced kits relay credentials to the real site in real time, prompting the victim for a one-time code and replaying it within its validity window, defeating SMS and app-based codes. Fifth, **monetization**: stolen accounts are tested automatically, sold, or used immediately for fraud, extortion, or as a launchpad for further spear phishing from a genuinely trusted mailbox.
+
+Notice what is absent: no zero-day exploit, no breaking of encryption. The padlock in the browser merely means the connection to the fake site is encrypted — it authenticates the domain, not the honesty of its owner. That single misunderstanding, padlock equals safe, enables a remarkable share of successful attacks.
+
+## Red flags that reliably expose phishing
+
+No single sign is conclusive, because legitimate companies occasionally send clumsy messages and attackers occasionally send flawless ones. Patterns, however, are revealing — especially in combination.
+
+- **Manufactured urgency or threat.** "Act within 24 hours or your account will be closed" is designed to stop you thinking. Legitimate security notices generally tell you to sign in normally, not to rush through a link.
+- **Sender address mismatch.** The display name says your bank; the actual address is a random string or a look-alike domain. On a phone, tap the sender to reveal the full address before trusting it.
+- **Link destination mismatch.** Hover (or long-press, carefully, without opening) to see where a link truly goes. Attackers use shortened URLs, open redirects, and domains that embed the real brand as a subdomain, such as a bank name placed before an unrelated domain — the real domain is always the part immediately before the first slash, read right to left.
+- **Unexpected attachments and requests.** Invoices you did not expect, documents requiring you to "enable macros" or "enable content," and any request to move money, buy gift cards, or share codes outside normal process deserve verification through a separate channel.
+- **Generic greetings and odd errors.** "Dear customer," strange grammar, and mismatched branding still appear in mass campaigns, though AI-generated text has made flawless prose cheap — absence of errors proves nothing now.
+- **Requests no legitimate party makes.** Your bank will not ask for your full password, PIN, or one-time code by email, text, or phone. Anyone asking is, by definition, not your bank.
+
+The strongest habit is procedural rather than perceptual: when a message asks you to sign in, pay, or disclose, do not use its links or phone numbers at all. Open the official app yourself, type the known address manually, or call the number on your card. Attackers can fake a message perfectly; they cannot fake the destination you navigate to independently.
+
+## How fake login pages harvest credentials
+
+Understanding the harvest removes its magic. The fake page is ordinary HTML with a form whose submission goes to the attacker's server instead of the real service. Everything else — logos, fonts, error messages, even a fake "incorrect password, try again" that captures a second attempt — is theater copied from the genuine site. Some kits validate credentials live against the real service and only accept correct ones, ensuring the stolen password works. Others present a sequence mimicking multi-step login, collecting password, then one-time code, then backup codes, harvesting everything needed for full takeover.
+
+Real-time relay kits, sometimes called adversary-in-the-middle phishing, go further: the fake site proxies the genuine login, passing your entries through and returning the real site's responses, so even push approvals and one-time codes are captured in session. The defense that defeats relay attacks is phishing-resistant authentication — passkeys and hardware security keys based on FIDO2/WebAuthn — because the credential is cryptographically bound to the genuine domain and simply will not respond on a look-alike site. That domain binding is the single most important upgrade in account security in a decade, and it is why major platforms are pushing passkeys so hard.
+
+The following pseudocode shows, in defensive terms, what a security analyst looks for when triaging a suspicious message — the checks you can perform mentally in seconds.
+
+```text
+SUSPICIOUS MESSAGE TRIAGE
+1. Sender: does the actual domain match the claimed organization exactly?
+2. Links: where do they really point? Read the domain right-to-left,
+   immediately before the first "/". Ignore brand names in subdomains.
+3. Urgency: is there a threat or deadline pushing me to act now?
+4. Request: am I being asked for a password, code, payment, or gift cards?
+   (Legitimate organizations do not ask for these by message.)
+5. Context: was I expecting this? Does it fit normal process?
+6. Action: do NOT click. Navigate to the official app/site myself,
+   or call the number on my card / in the official directory.
+7. Report: forward to the organization's phishing address or use the
+   report button, then delete. Reporting protects everyone else.
+```
+
+## If you clicked, or entered your password
+
+Speed matters more than embarrassment; attackers automate account testing within minutes, and every defender you might tell has seen this thousands of times. If you only clicked but entered nothing and downloaded nothing, close the page, run a malware scan for peace of mind, and stay alert. If you entered credentials, immediately change that password from a clean device by navigating to the real site yourself, then change it everywhere else you reused it — credential stuffing will try it across hundreds of services. Revoke active sessions in the account's security settings, enable or re-enroll multi-factor authentication (preferably a passkey or authenticator app over SMS), and check for forwarding rules, filters, and recovery-address changes attackers plant to maintain access. If financial details were entered, contact your bank using the number on your card, dispute charges, and consider a credit freeze. At work, notify IT security immediately; a fast report can stop a campaign against your whole organization, and blameless reporting cultures exist precisely because anyone can be caught on a bad day.
+
+<Callout title="The padlock does not mean trustworthy" tone="amber">
+A padlock and "https" only mean your connection to that site is encrypted. Attackers obtain certificates for fake domains in minutes. Always verify the domain itself — the part immediately before the first slash — matches the organization you intend.
+</Callout>
+
+## Layered defenses that actually work
+
+For individuals, the highest-value measures are few and concrete. Use a password manager: it generates unique passwords per site and, crucially, refuses to autofill on look-alike domains, acting as an automatic phishing detector. Enable multi-factor authentication everywhere, preferring passkeys or hardware keys, then authenticator apps, then SMS as a last resort. Keep devices and browsers updated, since browsers maintain blocklists of known phishing sites and warn before you proceed. Treat urgency as a signal to slow down, verify payment and credential requests through independently chosen channels, and be extra careful on phones, where small screens hide the details that expose fakes.
+
+For organizations, defense is layered by design. Email authentication — SPF, DKIM, and especially DMARC with enforcement — makes exact-domain spoofing fail, pushing attackers to look-alike domains that filters and users can spot. Advanced email filtering inspects links at click time and detonates attachments in sandboxes. Security awareness training works best when it is frequent, realistic, and blameless, teaching reporting rather than shaming clicks. Payment processes should require out-of-band verification for bank-detail changes and large transfers, because BEC succeeds against process gaps, not technology gaps. And phishing-resistant MFA for employees, especially administrators and finance staff, removes the prize even when a lure succeeds.
+
+Finally, reporting is a collective defense. Forwarding a phish to the impersonated organization's reporting address, using your mail client's report button, and alerting colleagues converts one person's near-miss into filters and warnings that protect thousands. Attackers rely on silence and embarrassment; prompt reporting denies them both.
+
+## Conclusion
+
+Phishing works by impersonating trust and manufacturing urgency, harvesting credentials through pixel-perfect fake pages, and monetizing accounts before victims react. Its varieties span email, text, voice, and QR codes, and modern relay kits can defeat one-time codes — but the attack has structural weaknesses. It cannot survive a victim who navigates independently instead of clicking, a password manager that refuses the wrong domain, or a passkey that will not answer a look-alike site. Slow down, verify through channels you chose, make stolen passwords insufficient, and report what you see. Those habits convert the most common attack on the internet into one of the easiest to defeat.
+
+## Frequently asked questions
+
+### How can I tell if an email is phishing?
+
+Check the sender's actual domain, inspect link destinations without clicking, and note urgency, threats, and unexpected requests for credentials or payment. The safest test is procedural: ignore the message's links entirely and sign in through the official app or by typing the address yourself. If the notice was real, it will be waiting there.
+
+### Does the padlock icon mean a site is safe?
+
+No. The padlock means the connection is encrypted to that domain; it says nothing about whether the domain belongs to who you think. Fake sites routinely have valid certificates. Verify the domain name itself, reading right to left from the first slash.
+
+### Can phishing bypass two-factor authentication?
+
+It can bypass one-time codes and push approvals through real-time relay kits that pass your entries to the genuine site. Passkeys and hardware security keys resist this because they are cryptographically bound to the real domain and will not authenticate on a look-alike site. Prefer them wherever offered.
+
+### What should I do immediately after entering my password on a fake site?
+
+Change the password at once via the real site, change it anywhere else you reused it, revoke active sessions, re-enroll multi-factor authentication, and check account recovery settings and mail forwarding rules. Contact your bank if financial data was involved, and notify IT security if it was a work account. Minutes matter.
+
+### Why do phishing messages sometimes contain obvious errors?
+
+Mass campaigns are cheap and voluminous; small errors cost attackers little and may filter out cautious recipients, leaving more trusting victims. Do not rely on errors as your detector, though — targeted spear phishing and AI-written lures are often flawless. Rely on sender, domain, and independent verification instead.
+
+## Try these free tools
+
+Put the ideas in this article to work with free tools from Meridian Paragon — no sign-up needed, just open one and start:
+
+- [Password Generator](https://meridianparagon.com/password-generator) — generate strong, unique passwords so one phished account cannot unlock the rest.
+- [Password Strength Checker](https://meridianparagon.com/password-strength-checker) — test how strong a password really is before you rely on it.
+- [Domain Age Checker](https://meridianparagon.com/domain-age-checker) — check how recently a suspicious domain was registered; fresh domains are a warning sign.
+- [QR Code Scanner](https://meridianparagon.com/qr-code-scanner) — inspect where a QR code actually points before you open it.
+- [SHA Hash Generator](https://meridianparagon.com/sha-hash-generator) — generate SHA hashes to verify file integrity and understand credential storage basics.
+
+Try generating a unique password for your most important account, checking the age of a domain from a suspicious message, or scanning a QR code safely first — hands-on practice is the fastest way to make these habits stick.

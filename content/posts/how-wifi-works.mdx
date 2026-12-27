@@ -1,0 +1,123 @@
+import { Callout } from '@/components/Callout';
+
+Wi-Fi feels like magic right up until it doesn't: the video call freezes in the bedroom, the laptop is fast in the kitchen and useless in the garden, and restarting the router fixes everything for reasons nobody can explain. Underneath the frustration is a system that is genuinely elegant — radio waves carrying data through walls, dozens of devices sharing the air politely, and a small box coordinating all of it — but it operates under physical limits that marketing rarely mentions. This guide explains how Wi-Fi actually works: what the radio signal is, how channels and frequency bands divide the air, what your router really does, why newer standards are faster, and, most usefully, why your signal drops and what you can do about each cause.
+
+![Illustration of a home interior with a glowing wireless router emitting concentric radio waves, devices connected by light arcs, and walls weakening the signal in a far room](/images/how-wifi-works.jpg)
+
+## Wi-Fi is radio, and radio has rules
+
+Wi-Fi is a family of standards — IEEE 802.11 — for sending data over unlicensed radio spectrum, the same general medium as FM radio and television broadcasts, just at much higher frequencies and with digital encoding. Your router and your laptop each contain radios that convert data into electromagnetic waves and back. The waves travel at the speed of light, pass through some materials, bounce off others, and weaken with distance according to a stubborn physical law: in open space, signal power falls with the square of the distance. Double the distance, quarter the power. Walls, floors, metal, water, and even human bodies absorb and scatter more of it.
+
+Two frequency bands carry most Wi-Fi. The **2.4 GHz band** is the original: longer waves that penetrate walls better and reach farther, but a narrow band crowded with neighbors' networks, Bluetooth, baby monitors, and microwave ovens, all sharing the same air. The **5 GHz band** offers far more room and higher speeds, but its shorter waves are absorbed more readily by walls and obstacles, so its useful range is shorter. Newer equipment adds a **6 GHz band** with even more clean spectrum and even less wall penetration. When your router advertises one network name and your phone seems to switch behavior as you walk around, it is usually steering you between these bands: 5 or 6 GHz near the router for speed, 2.4 GHz far away for reach.
+
+The number on the box — the headline speed — is a theoretical maximum under laboratory conditions: close range, no interference, the widest channel, the most spatial streams, and a client device that supports all of it. Real throughput is typically a third to a half of the advertised figure on a good day, and the gap is physics and sharing, not a defect.
+
+<Callout title="The one-sentence summary" tone="green">
+Wi-Fi turns data into radio waves in the 2.4, 5, and 6 GHz bands; your router coordinates which device may transmit and when; speed depends on signal strength, channel width, interference, and distance; and most "Wi-Fi problems" are really problems of placement, congestion, or the internet connection behind the router.
+</Callout>
+
+## Channels: lanes in the air
+
+Within each band, spectrum is divided into **channels**, like lanes on a road. In the 2.4 GHz band there are nominally 11 to 14 channels depending on your country, but each channel is wide enough to overlap its neighbors. Only three — 1, 6, and 11 — do not overlap each other. A router set to channel 3 interferes with both the channel 1 and channel 6 networks around it, which is worse than sharing a channel cleanly, because overlapping signals corrupt each other while same-channel networks at least take turns politely. This is why, in an apartment building, 2.4 GHz performance is often miserable no matter what you buy: dozens of networks are shouting over three usable lanes.
+
+The 5 GHz band has many more non-overlapping channels, and modern routers bond several together into wider channels — 40, 80, even 160 MHz wide — to move more data at once. Wider is faster when the air is clean and worse when it is not, because a wide channel collects interference from a bigger slice of spectrum and overlaps more neighbors. In a detached house, wide channels are free speed. In a dense apartment block, a narrower channel on a quiet frequency often beats a wide one fighting everyone.
+
+## How devices share: listen before talking
+
+Radio is a shared medium: if two devices transmit on the same channel at the same moment, both messages garble. Wi-Fi's original solution, inherited from early Ethernet thinking and adapted for radio, is called CSMA/CA — carrier sense multiple access with collision avoidance. In plain terms: listen before talking; if the channel is busy, wait a random short interval and listen again; after transmitting, wait for an acknowledgment, and if none arrives, assume a collision and retry after a longer random wait.
+
+This politeness works, but it has costs. Every transmission carries overhead. Devices far from the router, with weak signals, must use slower, more robust encoding — and while a slow device is transmitting, everyone else waits, so one distant laptop on a video call can drag down the whole network's effective capacity. This is the famous "slow device" effect, and it is a property of sharing airtime, not of your router being cheap.
+
+Newer standards attack the sharing problem directly. **Wi-Fi 6 (802.11ax)** introduced OFDMA, which slices a channel into sub-channels so the router can serve several devices in a single transmission window, and improved scheduling for crowded environments. **Wi-Fi 6E** extended Wi-Fi 6 into the 6 GHz band. **Wi-Fi 7 (802.11be)** adds wider channels, more efficient encoding, and multi-link operation, letting a device use two bands at once. Each generation also improves modulation — packing more bits into each radio symbol — but those gains only materialize at strong signal levels, which is another way of saying that placement beats specifications.
+
+| Standard | Year | Bands | Headline max speed | What it mainly improved |
+| --- | --- | --- | --- | --- |
+| Wi-Fi 4 (802.11n) | 2009 | 2.4 and 5 GHz | 600 Mbps | Multiple antennas (MIMO), wider channels |
+| Wi-Fi 5 (802.11ac) | 2014 | 5 GHz | 3.5 Gbps | Wider channels, better modulation, beamforming |
+| Wi-Fi 6 (802.11ax) | 2019 | 2.4 and 5 GHz | 9.6 Gbps | OFDMA sharing, crowded-network efficiency |
+| Wi-Fi 6E | 2021 | Adds 6 GHz | 9.6 Gbps | Clean new spectrum, less interference |
+| Wi-Fi 7 (802.11be) | 2024 | 2.4, 5, and 6 GHz | 46 Gbps | 320 MHz channels, multi-link operation |
+
+Those headline speeds are aggregates across antennas and bands that no single device achieves; treat them as generation markers, not expectations.
+
+## What your router actually does
+
+The box your provider gave you is usually four devices in one enclosure. The **modem** talks to your internet provider over fiber, cable, or phone line. The **router** moves packets between your home network and the internet, assigning local addresses through DHCP and translating them to your single public address through NAT, so many devices can share one connection. The **switch** provides wired Ethernet ports. The **wireless access point** is the Wi-Fi radio itself. When "the Wi-Fi is down," any of these can be the culprit, and they fail differently: if wired devices work but wireless ones do not, the access point or the air is the problem; if nothing works, suspect the modem, the line, or the provider.
+
+The router also runs your network's security. Modern Wi-Fi encrypts traffic between device and access point using WPA2 or WPA3; WPA3 is stronger, particularly against password-guessing attacks, and should be enabled if your devices support it. The Wi-Fi password is doing real work here — a weak one can be cracked offline from a captured handshake — so it should be long and random, not a pet's name and a year. Remember that this encryption protects only the hop from your device to the router; beyond that, HTTPS protects your traffic across the internet.
+
+You can inspect your own connection from a terminal. On Linux:
+
+```bash
+# Show your Wi-Fi link: band, channel, signal strength, negotiated rate
+iw dev wlan0 link
+
+# List nearby networks and their channels (spot congestion)
+nmcli device wifi list
+```
+
+Signal strength is reported in dBm, a negative number where closer to zero is stronger: around -40 dBm is excellent, -65 dBm is decent, and below -75 dBm you will feel it in stalls and retries. Watching that number as you walk around your home teaches more about your network than any speed test.
+
+## Why your signal drops: the usual suspects
+
+**Distance and obstacles.** The square-law falloff plus wall absorption is the most common cause. Concrete, brick, metal studs, foil-backed insulation, mirrors, aquariums, and large appliances are especially hostile; a router inside a metal cabinet or behind a television is sabotaging itself. The fix is placement: central, elevated, in the open, away from metal and water. Moving a router two meters often does more than replacing it.
+
+**Interference.** Neighbors' networks on overlapping channels, microwave ovens leaking in the 2.4 GHz band, Bluetooth devices, wireless cameras, and faulty electronics all raise the noise floor. The fix is choosing a clean channel (1, 6, or 11 on 2.4 GHz; the least crowded option on 5 GHz), preferring 5 or 6 GHz where range allows, and not bonding channels wider than your environment supports.
+
+**Congestion and airtime.** Many active devices, especially slow or distant ones, consume shared airtime. The fix is a newer standard with better sharing (Wi-Fi 6 or later), wiring stationary heavy users like desktop PCs and TVs with Ethernet, and adding access points so distant devices get a strong local signal instead of a weak far one.
+
+**The internet connection itself.** A speed test measures the whole path. If Wi-Fi link rates are strong but speeds are poor everywhere including wired, the bottleneck is your provider plan, a congested line, or an outage — no router upgrade fixes that. Test wired, near the router, before blaming the radio.
+
+**Router problems.** Old firmware, overheating, failing hardware, and exhausted memory from months of uptime all cause mysterious drops. Restarting clears transient state, which is why it "fixes" things; if you need it weekly, update the firmware, improve ventilation, or replace the unit. Provider-supplied routers are often the weakest link in an otherwise good connection.
+
+**Roaming and band steering.** As you move, your device decides when to switch access points or bands, and devices are notoriously sticky, clinging to a weak signal rather than jumping to a strong one. Mesh systems and properly configured multiple access points with the same network name, plus 802.11k/v/r roaming assistance, make transitions smoother — but the client still has the final say.
+
+<Callout title="Mesh is not magic" tone="orange">
+A mesh system is multiple access points that coordinate, usually with a wireless backhaul between them. Each wireless hop roughly halves available throughput and adds latency, because the same air carries your data twice. Mesh fixes coverage in large or awkward homes; for raw speed, wired access points or a single well-placed router beat it.
+</Callout>
+
+## Mesh, extenders, and access points
+
+When one router cannot cover a home, there are three ways to extend. A **range extender** rebroadcasts the signal, typically halving throughput and often creating a confusing second network name; it is the cheapest and usually the worst option. A **mesh system** uses coordinated nodes with one network name and smarter roaming, at higher cost and with the wireless-backhaul penalty unless the nodes can be wired together. **Wired access points** — extra radios connected by Ethernet cable, all broadcasting the same network — are the professional solution: full speed, clean roaming, no airtime wasted on backhaul. If you can run a cable, do that; if you cannot, mesh with a dedicated backhaul band is the sensible compromise.
+
+## Security and privacy notes
+
+Use WPA3 where possible, or WPA2 with a long random password where not; disable WPS, whose PIN mode has known weaknesses; change the router's admin password from its default; and keep firmware updated, since routers are internet-facing computers with a history of serious vulnerabilities. A separate guest network keeps visitors' and smart-home devices away from your computers and storage — a cheap and effective segmentation, because the least trustworthy devices on most home networks are the "smart" ones that never receive updates.
+
+## Conclusion
+
+Wi-Fi is radio engineering wearing a friendly name: waves that weaken with distance and walls, channels that neighbors share whether they cooperate or not, devices politely taking turns in the air, and a router juggling modem, addressing, switching, and radio duties in one warm plastic box. Newer standards genuinely help, mostly by sharing crowded air more cleverly, but placement, channel choice, and an honest look at whether the bottleneck is even wireless will fix most homes. When the signal drops, think like the wave: what is between you and the router, who else is using this air, and how far has the signal already traveled? The answer is usually standing in plain sight.
+
+## Frequently asked questions
+
+### Why is my Wi-Fi fast near the router but slow in another room?
+
+Signal power falls with the square of distance, and walls absorb more — especially on the 5 and 6 GHz bands. A weaker signal forces slower, more robust encoding and more retransmissions, so speed drops quickly with range. Moving the router to a central, open, elevated spot, or adding a wired access point near the dead zone, helps more than a faster router in the same bad location.
+
+### Should I use the 2.4 GHz or 5 GHz band?
+
+Use 5 GHz (or 6 GHz) whenever you are reasonably close to the router: it has more channels, less interference, and higher speeds. Use 2.4 GHz for distant rooms and simple devices, where its better wall penetration matters more than speed. Most modern routers steer devices automatically under one network name, which is fine.
+
+### Does restarting the router actually fix anything?
+
+It clears accumulated state: stuck processes, memory leaks, bad channel choices, and confused client tables. If an occasional restart restores performance, that is normal. If you need one every few days, update the firmware, check ventilation, and consider that the hardware may be failing or simply too old for your household's load.
+
+### Will a mesh system make my internet faster?
+
+It makes coverage more even, which makes distant rooms faster than they were with a weak signal. It does not increase the speed of your internet plan, and wireless backhaul between nodes costs throughput. Near a single good router, mesh is usually no faster and sometimes slower; across a large home, it is often much better than one router straining to reach.
+
+### Why do speed tests show far less than my router's advertised speed?
+
+The advertised figure is a theoretical aggregate across all bands and antennas under ideal conditions. Your device uses one band, real signals are weaker than laboratory ones, other devices share the air, protocol overhead takes its cut, and your internet plan may be slower than your Wi-Fi anyway. A third to a half of the headline number, close to the router, is typical.
+
+## Try these free tools
+
+Put this article into practice with free tools from Meridian Paragon — no sign-up needed, just open one and start:
+
+- [What Is My IP](https://meridianparagon.com/what-is-my-ip) — see the public address your router presents to the internet, and which provider it belongs to.
+- [Ping and Port Checker](https://meridianparagon.com/ping-port-checker) — test whether a host answers and how responsive the path beyond your router is.
+- [DNS Lookup](https://meridianparagon.com/dns-lookup) — check name resolution when sites fail to load even though the Wi-Fi signal looks strong.
+- [Password Generator](https://meridianparagon.com/password-generator) — create a long random Wi-Fi password instead of reusing a guessable one.
+- [Password Strength Checker](https://meridianparagon.com/password-strength-checker) — see how quickly your current network password could be cracked, and fix it if the answer is embarrassing.
+
+Start by checking your signal strength in the room where Wi-Fi feels worst, then move the router and check again — the dBm number tells the story before any speed test does.

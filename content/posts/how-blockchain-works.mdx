@@ -1,0 +1,119 @@
+import { Callout } from '@/components/Callout';
+
+Few technologies have generated as much noise per unit of understanding as the blockchain. It has been sold as a revolution for banking, supply chains, voting, healthcare, and art, and dismissed as an elaborate solution in search of a problem. Strip away both the hype and the scorn and a blockchain is something specific and comprehensible: a database with an unusual design, in which records are grouped into blocks, each block is cryptographically chained to the one before it, and copies of the whole ledger are maintained by many independent computers that must agree on every addition without trusting each other. That design buys one property above all — a shared history that is very hard to rewrite — and it pays for that property with speed, cost, and complexity. This guide explains how blockchains actually work: hashes, blocks, consensus, wallets and keys, smart contracts, and an honest account of what the technology is genuinely good for and where a normal database wins.
+
+![Illustration of a chain of translucent glowing blocks linked in sequence, each containing a hash fingerprint pattern, surrounded by a distributed network of nodes](/images/how-blockchain-works.jpg)
+
+## Start with the problem: agreement without a referee
+
+A normal database has an owner. Your bank's database says what your balance is, and if there is a dispute, the bank's record wins because the bank is the referee. That arrangement is fast and efficient, and it works because banks are regulated, audited, and legally accountable.
+
+A blockchain exists for situations where the participants do not want, or cannot have, a single referee. If thousands of strangers want to maintain a shared ledger — who owns what, in what order things happened — with no central operator, they need a way to agree on the ledger's contents and to prevent anyone from quietly editing history or spending the same asset twice. Every design choice in a blockchain serves that goal. If your situation has a trusted operator, most of those choices are pure overhead, which is the single most important sentence in this article.
+
+## Hashes: fingerprints for data
+
+The first building block is the cryptographic hash function, such as SHA-256. A hash function takes any input — a word, a file, an entire block of transactions — and produces a fixed-length output that acts as a fingerprint. Three properties matter. It is **deterministic**: the same input always produces the same hash. It is **one-way**: given a hash, you cannot reconstruct the input except by guessing and checking. And it has the **avalanche effect**: changing one bit of the input changes roughly half the output bits, so tampering is obvious. Finding two different inputs with the same hash is, for a well-designed function, computationally infeasible.
+
+You can try this yourself in any terminal:
+
+```bash
+echo -n "hello" | sha256sum
+# 2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824
+
+echo -n "hello!" | sha256sum
+# ce06092fb948d9a541a7136238da9365821e6f5a7d33c48c5e73c467b06cce3a
+```
+
+One added character, a completely different fingerprint. That sensitivity is what makes hash-linked records tamper-evident.
+
+## Blocks and the chain
+
+Transactions waiting to be recorded are gathered into a **block**. A block typically contains a batch of transactions, a timestamp, a reference to the previous block, and some consensus-specific data. The transactions inside are themselves hashed together in a tree structure called a Merkle tree, so that a single root hash summarizes the entire batch, and any one transaction can be proven included with a short chain of hashes rather than the whole block.
+
+The crucial step: each block includes the **hash of the previous block**. Block 100 contains the fingerprint of block 99, which contains the fingerprint of block 98, back to the first "genesis" block. Now try to alter an old transaction. Changing it changes its block's hash, which breaks the reference stored in the next block, whose hash therefore changes, breaking the next reference, and so on to the present. To rewrite history you must redo every subsequent block — and, as the next section shows, redoing blocks is deliberately expensive, while thousands of other computers hold copies of the original chain and will reject yours. The chain structure turns a ledger into a one-way ratchet: appending is easy, editing is evident and costly.
+
+<Callout title="The one-sentence summary" tone="green">
+A blockchain is an append-only ledger replicated across many independent computers: transactions are batched into blocks, each block embeds the hash of the previous one so history cannot be quietly edited, and a consensus mechanism decides who may append the next block and makes rewriting the past prohibitively expensive.
+</Callout>
+
+## Consensus: who gets to add the next block?
+
+If anyone could append blocks freely, an attacker would simply append a rewritten history. Consensus mechanisms make appending costly or restricted, so that honest participants collectively outpace attackers. Two designs dominate.
+
+**Proof of work**, used by Bitcoin, turns block creation into a computational lottery. Miners repeatedly hash the block's data with a varying number called a nonce, searching for a hash below a target value — effectively, a hash starting with many zeros. Finding one takes, on average, an enormous number of attempts; verifying one takes a single hash. The network adjusts the target so blocks arrive at a steady average rate (about every ten minutes for Bitcoin) regardless of how much computing power joins. The winner broadcasts the block, everyone verifies it cheaply, and the winner collects a reward. Rewriting history means redoing all that work for every block since, faster than the entire honest network combined — the famous "51 percent attack" threshold. The cost is equally famous: proof of work consumes electricity on the scale of a medium-sized country, spent deliberately, because the expense is the security.
+
+**Proof of stake**, used by Ethereum since 2022 and by most newer networks, replaces computation with collateral. Validators lock up ("stake") a quantity of the network's currency; the protocol selects block proposers in proportion to stake, other validators attest to the block, and anyone caught cheating — signing conflicting histories, for example — has part of their stake destroyed, a penalty called slashing. Security comes from the economic cost of acquiring and risking a majority of the staked value rather than from electricity, so energy use drops by orders of magnitude. The trade-offs move elsewhere: wealth concentration, the complexity of the protocol, and subtler attack models that researchers continue to study.
+
+Older permissioned systems use classical voting protocols in the Byzantine fault tolerance family: a known set of validators vote, and a block is final once a supermajority agrees. These are fast and energy-cheap but require knowing and trusting the validator set — reasonable inside a consortium of companies, meaningless for an open network of strangers.
+
+| Mechanism | Who may add blocks | Security comes from | Energy use | Typical finality |
+| --- | --- | --- | --- | --- |
+| Proof of work | Anyone with computing power | Cost of redoing the work | Very high | Probabilistic; safer with each confirmation |
+| Proof of stake | Validators who lock collateral | Value at risk of slashing | Low | Fast, often explicit finality |
+| Byzantine voting | A known, approved validator set | Supermajority honesty | Low | Immediate once voted |
+
+## Nodes, replication, and why it is slow
+
+Every full participant — a **node** — downloads, verifies, and stores the entire chain, checking every transaction's signatures and every block's validity against the protocol rules. There is no master copy; the ledger is the one the network's consensus converges on, and any node can audit the whole history from genesis. This radical replication is the source of both the resilience (no single server to seize, censor, or crash) and the inefficiency (thousands of machines doing identical work, a database that only grows, and throughput measured in tens of transactions per second for the most decentralized networks, against tens of thousands for a payment card network).
+
+Scaling workarounds layer on top: payment channels and "layer 2" rollups process transactions off the main chain and settle summaries onto it, trading some trustlessness for speed. The pattern to notice is that the base layer's job is not speed; it is being a neutral, hard-to-censor settlement record that faster systems can anchor to.
+
+## Wallets, keys, and what "owning" means
+
+Ownership on a blockchain is control of a private key. Each account is a key pair from public-key cryptography: a public key, from which an address is derived and which anyone may know, and a private key, which signs transactions and must stay secret. To spend, you sign a transaction with your private key; every node verifies the signature against your public key. There is no password reset, no support desk, no reversing a mistaken transfer — if the key is lost, the assets are stranded forever, and if it is stolen, the thief is indistinguishable from you. A "wallet" is software (or a hardware device) that stores keys and signs transactions; the assets themselves never leave the ledger. The seed phrase wallets ask you to write down is a human-readable encoding of the master key, which is why it must never be typed into a website or photographed into cloud storage.
+
+## Smart contracts
+
+Some blockchains, Ethereum foremost, go beyond payments: they run programs. A **smart contract** is code deployed to the chain, executed identically by every node when called, with its state stored on the ledger. Because execution is replicated and deterministic, a contract can hold assets and release them according to rules no single party can bend afterward — an escrow that pays out when conditions are met, a token with fixed issuance, a lending pool, a registry. The power is real and so are the hazards: contract code is effectively immutable once deployed, bugs have drained hundreds of millions of dollars with no administrator able to intervene, and every computation costs a fee ("gas") because thousands of machines are redundantly performing it. "Code is law" is a description of the mechanism, not a guarantee that the code says what its authors intended.
+
+## What blockchains are actually good for
+
+The honest test is a checklist. A blockchain earns its overhead when several parties who do not fully trust each other need to write to a shared record, no acceptable central operator exists, and the record's integrity matters more than its speed or privacy. Cryptocurrency is the original fit: a bearer asset with no issuer. Settlement between institutions that would rather not trust one another's databases is a plausible fit. Tamper-evident timestamping — proving a document existed at a time, by anchoring its hash — works well and cheaply. Some supply-chain and provenance systems fit when competitors must share data none of them should control.
+
+Where the checklist fails, a conventional database is better in every measurable way: faster, cheaper, private, correctable, and simpler. A single company's internal records, a loyalty program, a medical database with a responsible operator, a voting system that needs secrecy and coercion-resistance — these gain nothing from replication among strangers and lose a great deal. Much of the disappointment around enterprise blockchain projects came from applying the technology where a signed, append-only log run by a known operator would have done the job. The mature question is never "can this use a blockchain?" but "who is the referee we are trying to eliminate, and is eliminating them worth the cost?"
+
+<Callout title="Immutability cuts both ways" tone="orange">
+An append-only ledger cannot quietly fix mistakes. Erroneous, fraudulent, or illegal data written to a public chain stays there; corrections must be appended as new entries, and lost keys and mistaken transfers have no undo. Design for that before writing anything permanent.
+</Callout>
+
+## Risks and common failure modes
+
+Beyond the design trade-offs, practical risks cluster in predictable places. Key theft and phishing dwarf protocol attacks: most losses come from users signing malicious transactions or surrendering seed phrases. Smart-contract bugs are the second great category. Centralization creeps back in through exchanges, a handful of large validators or mining pools, and the few companies running the infrastructure most wallets query — the ledger is decentralized while the experience around it often is not. Privacy is weaker than newcomers expect: public chains are pseudonymous, not anonymous, and transaction-graph analysis routinely links addresses to identities. And regulation varies sharply by country and continues to evolve, which matters for anyone building a business on top.
+
+## Conclusion
+
+A blockchain is a replicated, append-only ledger in which blocks of transactions are chained together by hashes, so editing history breaks every subsequent link, and a consensus mechanism — proof of work, proof of stake, or validator voting — decides who may append next and makes rewriting the past expensive. Keys define ownership, smart contracts add programmable rules, and the whole apparatus trades speed, privacy, and convenience for one property: a shared record no single party controls. Where that property is truly needed, the design is a genuine breakthrough. Where a trusted referee already exists, it is an expensive way to build a worse database. Knowing which situation you are in is most of what there is to understand.
+
+## Frequently asked questions
+
+### Is a blockchain the same thing as Bitcoin?
+
+No. Bitcoin is one application — a cryptocurrency — built on one blockchain. The underlying design (hash-linked blocks, replicated ledger, consensus) is used by many other networks, some with smart contracts, some permissioned and private. Blockchain is the data structure and agreement mechanism; Bitcoin is a specific system using it.
+
+### Can data on a blockchain ever be changed or deleted?
+
+In practice, no — that is the point. Altering an old block changes its hash and breaks every later block's reference, and the network's consensus will reject the altered chain unless an attacker can outpace all honest participants. Corrections are made by appending new transactions, not by editing old ones. Small or abandoned networks with little security have occasionally been reorganized, which is exactly the risk consensus is meant to price out.
+
+### What is the difference between proof of work and proof of stake?
+
+Proof of work lets anyone compete to add blocks by performing costly computation; security comes from the expense of redoing that work, paid in electricity. Proof of stake lets validators who lock up collateral propose and attest to blocks, with cheating punished by destroying part of the stake; security comes from value at risk, and energy use is far lower.
+
+### Why are blockchains so much slower than normal databases?
+
+Because every node independently verifies and stores everything, and consensus among strangers takes time and deliberate cost. A normal database trusts its operator and optimizes for speed; a blockchain assumes participants may be hostile and optimizes for agreement without trust. Layer-2 systems recover much of the speed by settling summaries to the base chain.
+
+### Do I need a blockchain for my project?
+
+Ask who the referee would otherwise be. If several mutually distrustful parties must share a record and no acceptable central operator exists, a blockchain may earn its overhead. If one organization can run the database and be held accountable for it, a conventional database with good backups, access control, and audit logs will be faster, cheaper, and easier to fix when something goes wrong.
+
+## Try these free tools
+
+Put this article into practice with free tools from Meridian Paragon — no sign-up needed, just open one and start:
+
+- [SHA Hash Generator](https://meridianparagon.com/sha-hash-generator) — hash any text and watch the fingerprint change completely when you alter a single character.
+- [UUID Generator](https://meridianparagon.com/uuid-generator) — generate unique identifiers, the everyday cousin of the hashes and addresses blockchains use to name things.
+- [Random String Generator](https://meridianparagon.com/random-string-generator) — create unpredictable strings and see why randomness quality matters for keys and nonces.
+- [Password Generator](https://meridianparagon.com/password-generator) — make strong credentials for the accounts and wallets whose keys you cannot afford to lose.
+- [QR Code Scanner](https://meridianparagon.com/qr-code-scanner) — decode the QR codes commonly used to share wallet addresses without typing them by hand.
+
+Start with the hash generator: hash a sentence, change one letter, and hash it again — that avalanche effect is the foundation the entire chain stands on.

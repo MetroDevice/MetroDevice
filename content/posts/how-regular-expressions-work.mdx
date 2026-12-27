@@ -1,0 +1,146 @@
+import { Callout } from '@/components/Callout';
+
+A regular expression is a tiny program for describing patterns in text. With a handful of characters you can say "find every date written as four digits, a dash, two digits, a dash, two digits" or "extract the part of this log line after the word ERROR" — tasks that would take a page of loops and conditionals to write by hand. Regexes appear everywhere: in editors' find-and-replace, in form validation, in log analysis, in data cleaning, in nearly every programming language ever shipped. They also have a reputation for being unreadable, and a famous joke says that if you solve a problem with a regular expression, you now have two problems. Both things are true, and both come from the same source: regex is a dense notation with real power and real traps. This guide explains how regular expressions actually work — the pattern language, groups and captures, greedy versus lazy matching, how the matching engine searches, and the practical rules that separate a regex you can maintain from one you fear.
+
+![Illustration of a dark code editor with glowing pattern-matching symbols, highlighted matched text, and a magnifying glass over character strings](/images/how-regular-expressions-work.jpg)
+
+## The core idea: a pattern, not a string
+
+Ordinary text search looks for an exact string: find "error". A regular expression describes a *set* of strings: find any sequence that fits this shape. The pattern `error` happens to describe exactly one string, but add special characters — metacharacters — and the set grows. The pattern `err.r` matches "error", "errer", or "err9r", because the dot means "any single character." The pattern `errors?` matches "error" and "errors", because the question mark makes the preceding element optional.
+
+That is the whole concept: a regex is a small grammar. Most characters match themselves literally. A special set — `. ^ $ * + ? { } [ ] ( ) | \` — carries instructions. Everything else in this article is detail about those instructions and how the engine carries them out.
+
+Regexes descend from formal language theory in the 1950s, where "regular expressions" described exactly the patterns a finite-state machine can recognize. Modern engines, found in Python, JavaScript, Java, Go, Rust, and everywhere else, add conveniences far beyond the original theory — capture groups, backreferences, lookarounds — which is why programmers say "regex" while theorists wince. The practical consequences of that history show up later, in performance.
+
+<Callout title="The one-sentence summary" tone="green">
+A regular expression is a pattern language for text: literal characters match themselves, metacharacters express choice, repetition, and position, parentheses capture the pieces you want to keep, and the engine searches the string for any substring that fits the pattern.
+</Callout>
+
+## The building blocks
+
+### Character classes: matching one character from a set
+
+Square brackets define a set: `[aeiou]` matches any single vowel, `[0-9]` any digit, `[a-zA-Z]` any ASCII letter. A caret as the first character negates the set: `[^0-9]` matches any single character that is not a digit. Common sets have shorthands: `\d` for a digit, `\w` for a "word character" (letters, digits, underscore), `\s` for whitespace, and their capitalized opposites `\D`, `\W`, `\S` for everything else. The dot `.` matches any character except, usually, a newline.
+
+A subtlety that bites international text: in many engines `\w` and `\d` match only ASCII by default, so a name with accented or non-Latin letters may not match `\w+` the way you expect. Modern engines offer Unicode-aware modes and property classes such as `\p{L}` for "any letter in any script." If your text is not plain English, check which mode your engine is in before trusting a pattern.
+
+### Quantifiers: how many times
+
+Quantifiers apply to the element before them. `*` means zero or more, `+` means one or more, `?` means zero or one, and braces give exact bounds: `{3}` exactly three, `{2,5}` between two and five, `{4,}` four or more. So `\d{4}` is exactly four digits, `\d+` is one or more digits, and `colou?r` matches both "color" and "colour."
+
+### Anchors: matching positions, not characters
+
+Some elements match a position rather than consuming a character. `^` matches the start of the string (or of a line, in multiline mode), `$` the end, and `\b` a word boundary — the invisible edge between a word character and a non-word character. Anchors are how you say "the whole string must fit this pattern" instead of "this pattern appears somewhere inside." For validation, forgetting anchors is the classic bug: the pattern `\d{4}` happily matches inside "abc12345xyz", while `^\d{4}$` matches only a string that is exactly four digits.
+
+### Alternation and groups
+
+The pipe `|` means "or": `cat|dog` matches either word. Parentheses group elements so quantifiers and alternation apply to the whole group: `(ab)+` matches "ab", "abab", "ababab". Parentheses also *capture*: the engine remembers the exact text each group matched, and your code can retrieve it. That is how you pull fields out of a line — match the whole shape, keep the pieces. When you need grouping without capturing, most engines offer `(?:...)`, which is slightly faster and keeps capture numbering clean. Named groups, written `(?P<year>\d{4})` in Python or `(?<year>\d{4})` in JavaScript, make extracted data self-documenting and are worth using in any pattern longer than a few characters.
+
+## Greedy, lazy, and how the engine searches
+
+Quantifiers are **greedy** by default: they consume as much as possible while still allowing the overall pattern to match. Consider matching `<.+>` against the text `<b>bold</b>`. The `.+` grabs everything it can, so the match is the entire string from the first `<` to the last `>`, not the `<b>` you probably wanted. Adding a question mark after the quantifier makes it **lazy**: `<.+?>` consumes as little as possible, matching `<b>` and stopping. Neither is "correct" in general; the skill is knowing which behavior your pattern needs. A common alternative to lazy matching is a negated class: `<[^>]+>` says "a `<`, then one or more characters that are not `>`, then a `>`" — often clearer and faster than the lazy version, because it states the real constraint directly.
+
+How does the engine find a match at all? Most engines used in programming languages (PCRE, Python's `re`, JavaScript, Java) are **backtracking** engines. They try to match the pattern starting at each position in the string. When a choice point is reached — a quantifier deciding how much to consume, an alternation picking a branch — the engine tries one option, proceeds, and if the rest of the pattern fails, it *backtracks* and tries the next option. This is what makes features like backreferences possible, and it is also the source of regex's famous performance trap, covered below.
+
+A smaller family of engines (RE2, used in Go and Rust's regex crate) compiles the pattern into a finite-state machine and simulates all possibilities in parallel. These guarantee linear-time matching — no input can make them explode — at the cost of dropping backreferences and lookarounds. For untrusted patterns or untrusted input, that guarantee is valuable.
+
+## A practical example: parsing a log line
+
+Suppose log lines look like this: `2026-12-28 09:41:07 ERROR database connection failed`. You want the date, time, level, and message as separate fields. A pattern with named groups does it in one step:
+
+```python
+import re
+
+pattern = re.compile(
+    r"^(?P<date>\d{4}-\d{2}-\d{2})\s+"
+    r"(?P<time>\d{2}:\d{2}:\d{2})\s+"
+    r"(?P<level>DEBUG|INFO|WARN|ERROR)\s+"
+    r"(?P<message>.+)$"
+)
+
+line = "2026-12-28 09:41:07 ERROR database connection failed"
+m = pattern.match(line)
+print(m.group("level"))    # ERROR
+print(m.group("message"))  # database connection failed
+```
+
+Read it left to right and it is almost documentation: four digits, dash, two digits, dash, two digits, whitespace, a time, whitespace, one of four levels, whitespace, then the rest of the line. Anchored at both ends, so a malformed line fails cleanly instead of matching partially. The same pattern drives search-and-replace through backreferences: replacing `(\d{4})-(\d{2})-(\d{2})` with `$3/$2/$1` (or `\3/\2/\1` in Python) reformats every ISO date in a document in one operation — the kind of edit that makes regex worth learning for writers and data cleaners, not just programmers.
+
+| Element | Meaning | Example |
+| --- | --- | --- |
+| `.` | Any character except newline | `a.c` matches "abc", "a c" |
+| `\d`, `\w`, `\s` | Digit, word character, whitespace | `\d+` matches "2026" |
+| `[abc]`, `[^abc]` | One character in / not in the set | `[aeiou]` matches a vowel |
+| `*`, `+`, `?` | Zero or more, one or more, optional | `errors?` matches "error", "errors" |
+| `{n,m}` | Between n and m repetitions | `\d{2,4}` matches 2–4 digits |
+| `^`, `$`, `\b` | Start, end, word boundary | `^\d+$` matches a pure number |
+| `(...)` | Group and capture | `(\d{4})-(\d{2})` captures year, month |
+| `(?:...)` | Group without capturing | `(?:ab)+` matches "abab" |
+| `a\|b` | Alternation: a or b | `cat\|dog` |
+| `*?`, `+?` | Lazy (minimal) repetition | `<.+?>` matches the shortest tag |
+
+## Lookarounds and backreferences: the advanced tools
+
+Two features lift regex beyond simple pattern description. **Lookarounds** assert what surrounds a position without consuming it. `(?=...)` is a positive lookahead: `\d+(?= dollars)` matches digits only when followed by " dollars", but the words are not part of the match. `(?<=...)` looks backward, and the `!` variants negate. Lookarounds are how you express rules like "a password containing at least one digit and one uppercase letter" as a single pattern, or find a number that is not preceded by a currency symbol.
+
+**Backreferences** refer to text a group already captured: `(\w+) \1` matches a doubled word like "the the", because `\1` must match the same text the group captured. This is genuinely powerful — and it is exactly the feature that makes a pattern impossible to compile into a simple finite-state machine, which is why RE2-style engines refuse it.
+
+Use both sparingly. They are the features most likely to make a pattern unreadable, unsupported in some engine you later port to, or slow. Often two simpler steps — match broadly, then filter in code — beat one heroic pattern.
+
+## The trap: catastrophic backtracking
+
+Backtracking engines can be forced into exponential work by patterns with nested quantifiers over overlapping choices, such as `(a+)+$` matched against a long string of a's ending in a character that makes it fail. The engine tries every way of dividing the a's among the inner and outer quantifiers — a number of combinations that doubles with each character — and effectively hangs. This is not theoretical: catastrophic backtracking has caused real outages at large companies, and when the input is attacker-controlled it becomes a denial-of-service vulnerability with its own name, ReDoS.
+
+The defenses are straightforward. Avoid nesting quantifiers over the same characters. Make alternation branches mutually exclusive where possible. Prefer negated character classes and possessive quantifiers or atomic groups (where supported) to cut off useless backtracking. Bound your input length before matching. And when a pattern must run against untrusted text at scale, prefer a linear-time engine. If a regex takes noticeably long on a short string, it is not "a bit slow" — it is a time bomb with a specific trigger length.
+
+<Callout title="Validate with a parser, not just a pattern" tone="orange">
+Regex is excellent for extracting fields from well-shaped text and poor at validating complex formats. Email addresses, URLs, and HTML all have grammars with nesting and edge cases that patterns handle badly. The famous "correct" email regex is pages long and still incomplete. Match the rough shape with regex if you must, then confirm with a real parser or a confirmation message.
+</Callout>
+
+## Writing regexes other people can read
+
+The unreadability complaint is mostly about style, and style is fixable. Build patterns from named groups so the extraction reads like a schema. Use verbose mode — `re.VERBOSE` in Python, the `x` flag elsewhere — which ignores whitespace in the pattern and lets you comment each part. Anchor validation patterns at both ends. Test against examples that should match *and* examples that should not; the second list is where bugs hide. Keep patterns as simple as the job allows: if you only need to know whether a string contains "error", a plain substring search is faster, clearer, and cannot backtrack. And when a pattern grows past the point where you can explain it in a sentence, split the job: match the outer structure with regex, then process the pieces with ordinary code.
+
+Flags adjust the engine's behavior globally: `i` for case-insensitive matching, `m` so `^` and `$` match at line boundaries, `s` so `.` also matches newlines, `g` in JavaScript to find all matches rather than the first. Half of all "my regex doesn't work" reports are a missing flag — usually `m` or `s` — rather than a wrong pattern.
+
+## Where regex is the wrong tool
+
+Regular expressions describe flat patterns. Anything with balanced nesting — HTML tags inside tags, parentheses inside parentheses, JSON objects inside objects — is beyond them in principle, not just in practice; that is what parsers are for. Regex is also the wrong tool for fuzzy matching ("find words similar to this one"), for natural-language understanding, and for anything where the rules change often enough that the pattern becomes a maintenance liability. Knowing the boundary is part of knowing the tool: reach for regex when the shape of the text is regular, stable, and describable in a line or two, and reach for a parser or plain code when it is not.
+
+## Conclusion
+
+A regular expression is a compact grammar for text: character classes say what one character may be, quantifiers say how many, anchors say where, groups capture the pieces, and alternation offers choices. Greedy quantifiers take as much as they can, lazy ones as little, and backtracking engines explore possibilities until the whole pattern fits — which gives regex its power and its one dangerous failure mode. Used on well-shaped text, with anchors, named groups, and tests, regex turns a page of string-handling code into a line you can read. Used as a substitute for a parser, it becomes the joke everyone quotes. The difference is not talent; it is knowing how the engine works.
+
+## Frequently asked questions
+
+### What is the difference between `*` and `+` in a regular expression?
+
+`*` means zero or more of the preceding element, so it can match an empty string; `+` means one or more, so at least one occurrence is required. `\d*` matches "" and "123", while `\d+` matches "123" but not "". Choosing wrongly is a common cause of patterns that match empty strings unexpectedly.
+
+### Why did my pattern match more text than I expected?
+
+Almost always greediness: `.*` or `.+` consumed as much as possible while still letting the rest of the pattern match. Make the quantifier lazy with `*?` or `+?`, or replace the dot with a negated class such as `[^"]*` that cannot cross the boundary you care about.
+
+### Can a regular expression validate an email address?
+
+It can check the rough shape — something, an `@`, something, a dot, something — and reject obvious nonsense. It cannot reliably implement the full email grammar, and even a perfect pattern cannot tell you whether the mailbox exists. Use a simple shape check plus a confirmation email.
+
+### What is catastrophic backtracking?
+
+It is exponential slowdown in backtracking engines when a pattern with nested or overlapping quantifiers fails to match: the engine tries an exploding number of combinations before giving up. It has caused production outages and can be exploited as a denial-of-service attack. Avoid nested quantifiers over the same characters and test patterns against near-miss inputs.
+
+### Are regular expressions the same in every programming language?
+
+The core syntax is very similar everywhere, but details differ: named-group syntax, lookbehind support, Unicode handling of `\w`, and available flags all vary. Python, JavaScript, Java, and .NET use backtracking engines with rich features; Go and Rust use linear-time engines that reject backreferences and lookarounds in exchange for guaranteed performance.
+
+## Try these free tools
+
+Put this article into practice with free tools from Meridian Paragon — no sign-up needed, just open one and start:
+
+- [Regex Tester](https://meridianparagon.com/regex-tester) — build a pattern, test it against sample text, and see matches and capture groups highlighted live.
+- [JSON Formatter](https://meridianparagon.com/json-formatter) — clean up structured data before extracting fields from it, instead of regexing raw JSON.
+- [Case Converter](https://meridianparagon.com/case-converter) — normalize text casing quickly when a pattern needs consistent input to match against.
+- [URL Encoder](https://meridianparagon.com/url-encoder) — encode special characters safely when a pattern or query string has to travel inside a URL.
+- [Base64 Encoder](https://meridianparagon.com/base64-encoder) — encode or decode Base64 text, a common shape you will meet when cleaning logs and data exports.
+
+Start with the log-line pattern from this article in the regex tester, then break it on purpose — remove an anchor, make a quantifier greedy — and watch how the matches change.
