@@ -14,6 +14,22 @@ import HowDatabaseIndexesWork from './posts/how-database-indexes-work.mdx';
 import HowCpusExecute from './posts/how-cpus-execute-instructions.mdx';
 import DataStructuresExplained from './posts/data-structures-explained.mdx';
 import HowApisWork from './posts/how-apis-work.mdx';
+import HowCompilersWork from './posts/how-compilers-work.mdx';
+import HowDnsWorks from './posts/how-dns-works.mdx';
+import BigONotation from './posts/big-o-notation-explained.mdx';
+import HowSsdsWork from './posts/how-ssds-work.mdx';
+import HowHttpsTlsWorks from './posts/how-https-tls-works.mdx';
+import RecursionExplained from './posts/recursion-explained.mdx';
+import HowGpusWork from './posts/how-gpus-work.mdx';
+import LinuxCommandLine from './posts/linux-command-line-guide.mdx';
+import HowMachineLearningWorks from './posts/how-machine-learning-works.mdx';
+import ObjectOrientedProgramming from './posts/object-oriented-programming-explained.mdx';
+import HowCachingWorks from './posts/how-caching-works.mdx';
+import HowPhishingAttacksWork from './posts/how-phishing-attacks-work.mdx';
+import HowCloudComputingWorks from './posts/how-cloud-computing-works.mdx';
+import HowRegularExpressionsWork from './posts/how-regular-expressions-work.mdx';
+import HowWifiWorks from './posts/how-wifi-works.mdx';
+import HowBlockchainWorks from './posts/how-blockchain-works.mdx';
 
 export type Category =
   | 'Artificial Intelligence'
@@ -171,6 +187,134 @@ export const posts: Post[] = [
     description: 'APIs from the ground up: HTTP requests and responses, REST, JSON, status codes, authentication, rate limits and your first real API call.',
     category: 'Web Development', date: '2026-12-28', readTime: 13, author: AUTHOR,
     authorInitials: INITIALS, image: '/images/how-apis-work.jpg', popular: 92, Content: HowApisWork,
+  },
+  {
+    slug: 'how-compilers-work',
+    tags: ['compilers', 'lexing', 'parsing', 'LLVM'],
+    title: 'How Compilers Work: Lexing, Parsing, Optimization and Code Generation Explained',
+    description: 'From source code to machine code: lexing, parsing, semantic analysis, optimization passes and code generation explained step by step.',
+    category: 'Programming', date: '2026-12-28', readTime: 13, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-compilers-work.jpg', popular: 88, Content: HowCompilersWork,
+  },
+  {
+    slug: 'how-dns-works',
+    tags: ['DNS', 'domains', 'resolvers', 'TTL'],
+    title: 'How DNS Works: Records, Resolvers, Caching and Why Domains Sometimes Break',
+    description: 'DNS records, recursive resolvers, TTL caching and propagation — how domain names become IP addresses and why lookups fail.',
+    category: 'Web Development', date: '2026-12-28', readTime: 12, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-dns-works.jpg', popular: 90, Content: HowDnsWorks,
+  },
+  {
+    slug: 'big-o-notation-explained',
+    tags: ['Big O', 'algorithms', 'complexity'],
+    title: 'Big O Notation Explained: Time Complexity, Space Complexity and Reading Algorithm Costs',
+    description: 'Big O from first principles: common complexity classes, analyzing loops and recursion, and why constants still matter in practice.',
+    category: 'Programming', date: '2026-12-28', readTime: 11, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/big-o-notation-explained.jpg', popular: 86, Content: BigONotation,
+  },
+  {
+    slug: 'how-ssds-work',
+    tags: ['SSD', 'NAND', 'NVMe', 'storage'],
+    title: 'How SSDs Work: NAND Flash, Controllers, Wear Leveling and Why They Slow Down',
+    description: 'NAND flash cells, SSD controllers, wear leveling, TRIM and write amplification — and why nearly full SSDs get slower.',
+    category: 'Systems & Hardware', date: '2026-12-28', readTime: 12, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-ssds-work.jpg', popular: 84, Content: HowSsdsWork,
+  },
+  {
+    slug: 'how-https-tls-works',
+    tags: ['HTTPS', 'TLS', 'certificates', 'encryption'],
+    title: 'How HTTPS and TLS Work: Certificates, Handshakes and Secure Connections Explained',
+    description: 'TLS handshakes, certificates, certificate authorities and symmetric session keys — how HTTPS keeps web traffic private and authentic.',
+    category: 'Cybersecurity', date: '2026-12-28', readTime: 11, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-https-tls-works.jpg', popular: 91, Content: HowHttpsTlsWorks,
+  },
+  {
+    slug: 'recursion-explained',
+    tags: ['recursion', 'call stack', 'algorithms'],
+    title: 'Recursion Explained: Base Cases, Call Stacks and When to Use Loops Instead',
+    description: 'Base cases, the call stack, tail recursion and memoization — how to think recursively and when iteration is the better tool.',
+    category: 'Programming', date: '2026-12-28', readTime: 11, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/recursion-explained.jpg', popular: 83, Content: RecursionExplained,
+  },
+  {
+    slug: 'how-gpus-work',
+    tags: ['GPU', 'VRAM', 'AI hardware', 'gaming'],
+    title: 'How GPUs Work: Parallel Cores, VRAM and Why They Power AI and Gaming',
+    description: 'Thousands of parallel cores, VRAM bandwidth, shaders and tensor cores — why GPUs dominate graphics and AI workloads.',
+    category: 'Systems & Hardware', date: '2026-12-28', readTime: 10, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-gpus-work.jpg', popular: 89, Content: HowGpusWork,
+  },
+  {
+    slug: 'linux-command-line-guide',
+    tags: ['Linux', 'command line', 'shell', 'terminal'],
+    title: 'Linux Command Line Guide: Essential Commands, Pipes, Permissions and Shell Basics',
+    description: 'Essential Linux commands, pipes and redirection, file permissions and shell basics — a practical guide for new terminal users.',
+    category: 'Programming', date: '2026-12-28', readTime: 10, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/linux-command-line-guide.jpg', popular: 87, Content: LinuxCommandLine,
+  },
+  {
+    slug: 'how-machine-learning-works',
+    tags: ['machine learning', 'training data', 'overfitting', 'AI'],
+    title: 'How Machine Learning Works: Training Data, Models, Overfitting and Prediction Explained',
+    description: 'Training data, features, loss functions and overfitting — how machines learn patterns from examples and make predictions.',
+    category: 'Artificial Intelligence', date: '2026-12-28', readTime: 15, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-machine-learning-works.jpg', popular: 93, Content: HowMachineLearningWorks,
+  },
+  {
+    slug: 'object-oriented-programming-explained',
+    tags: ['OOP', 'classes', 'inheritance', 'polymorphism'],
+    title: 'Object-Oriented Programming Explained: Classes, Objects, Inheritance and Polymorphism',
+    description: 'Classes, objects, encapsulation, inheritance and polymorphism — the core ideas of OOP with practical examples.',
+    category: 'Programming', date: '2026-12-28', readTime: 12, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/object-oriented-programming-explained.jpg', popular: 85, Content: ObjectOrientedProgramming,
+  },
+  {
+    slug: 'how-caching-works',
+    tags: ['caching', 'CDN', 'Redis', 'web performance'],
+    title: 'How Caching Works: Browser Cache, CDN, Redis and Why Stale Data Happens',
+    description: 'Browser cache, CDNs, Redis and cache invalidation — why caching makes sites fast and occasionally serves stale data.',
+    category: 'Web Development', date: '2026-12-28', readTime: 12, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-caching-works.jpg', popular: 88, Content: HowCachingWorks,
+  },
+  {
+    slug: 'how-phishing-attacks-work',
+    tags: ['phishing', 'scams', 'email security', 'fake login'],
+    title: 'How Phishing Attacks Work: Red Flags, Fake Login Pages and How to Protect Yourself',
+    description: 'Fake login pages, spoofed emails and urgency tricks — how phishing works and the habits that stop it.',
+    category: 'Cybersecurity', date: '2026-12-28', readTime: 12, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-phishing-attacks-work.jpg', popular: 94, Content: HowPhishingAttacksWork,
+  },
+  {
+    slug: 'how-cloud-computing-works',
+    tags: ['cloud', 'virtual machines', 'containers', 'scaling'],
+    title: 'How Cloud Computing Works: Virtual Machines, Containers, Regions and Scaling Explained',
+    description: 'Virtual machines, containers, regions and autoscaling — what cloud computing really is under the marketing.',
+    category: 'Systems & Hardware', date: '2026-12-28', readTime: 13, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-cloud-computing-works.jpg', popular: 90, Content: HowCloudComputingWorks,
+  },
+  {
+    slug: 'how-regular-expressions-work',
+    tags: ['regex', 'patterns', 'text processing'],
+    title: 'How Regular Expressions Work: Patterns, Groups, Greedy Matching and Practical Examples',
+    description: 'Character classes, quantifiers, groups and greedy matching — a practical guide to regular expressions.',
+    category: 'Programming', date: '2026-12-28', readTime: 12, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-regular-expressions-work.jpg', popular: 82, Content: HowRegularExpressionsWork,
+  },
+  {
+    slug: 'how-wifi-works',
+    tags: ['Wi-Fi', 'routers', 'radio waves', 'networking'],
+    title: 'How Wi-Fi Works: Radio Waves, Channels, Routers and Why Your Signal Drops',
+    description: 'Radio waves, channels, bands and interference — how Wi-Fi works and why your signal drops in some rooms.',
+    category: 'Systems & Hardware', date: '2026-12-28', readTime: 12, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-wifi-works.jpg', popular: 91, Content: HowWifiWorks,
+  },
+  {
+    slug: 'how-blockchain-works',
+    tags: ['blockchain', 'hashes', 'consensus', 'distributed systems'],
+    title: 'How Blockchain Works: Blocks, Hashes, Consensus and What It Is Actually Good For',
+    description: 'Blocks, cryptographic hashes and consensus — how blockchains work and where they genuinely help.',
+    category: 'Data & Databases', date: '2026-12-28', readTime: 12, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-blockchain-works.jpg', popular: 86, Content: HowBlockchainWorks,
   },
 ];
 
