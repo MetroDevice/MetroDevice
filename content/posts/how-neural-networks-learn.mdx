@@ -1,0 +1,160 @@
+import { Callout } from '@/components/Callout';
+
+A neural network can recognize a handwritten digit, translate a sentence, flag a fraudulent transaction, or predict the next word you are about to type — yet nobody writes explicit rules telling it how. Instead, the network starts out knowing essentially nothing and improves by looking at examples, making mistakes, and adjusting itself millions or billions of times. That adjustment process is called learning, and it rests on three ideas that are surprisingly approachable once you strip away the jargon: neurons that combine numbers, a loss function that measures how wrong the network is, and a method — backpropagation combined with gradient descent — for deciding how each internal number should change to become a little less wrong. This guide walks through each idea in plain language, with a small worked example and real code, so that by the end you can explain not just that neural networks learn from data, but exactly how.
+
+![Illustration of a glowing layered neural network above a curved loss valley with a descending path of light showing gradient descent](/images/how-neural-networks-learn.jpg)
+
+## The big picture: learning means adjusting numbers
+
+Strip away the biological metaphor and a neural network is a mathematical function with a huge number of adjustable knobs. You feed in numbers — pixel values from an image, word embeddings from text, measurements from a sensor — and the function produces numbers out: probabilities for each possible label, a predicted price, the next token in a sentence. The knobs are called parameters, and they come in two flavors: weights, which scale how strongly one neuron influences another, and biases, which shift a neuron's output up or down.
+
+At the start of training, those parameters are set to small random values, so the network's predictions are essentially guesses. Learning is the iterative process of nudging every parameter in the direction that makes the predictions better on the training examples. Nothing else changes: the architecture stays fixed, no new rules are written, and the network never "understands" in a human sense. All of its apparent intelligence is encoded in the final values of those numbers. A network with a million parameters has learned a million numbers; a large language model has learned hundreds of billions of them. The learning algorithm, remarkably, is the same in both cases.
+
+<Callout title="The one-sentence summary" tone="green">
+A neural network learns by repeatedly measuring its prediction error, computing how each parameter contributed to that error with backpropagation, and nudging every parameter a small step downhill with gradient descent.
+</Callout>
+
+## Neurons: the building block
+
+An artificial neuron does something very simple. It takes several input numbers, multiplies each by a weight, adds the results together along with a bias, and passes the total through an activation function. In symbols, for inputs x1, x2, x3 with weights w1, w2, w3 and bias b, the neuron computes z = w1*x1 + w2*x2 + w3*x3 + b, then outputs a = f(z), where f is the activation function.
+
+Each weight expresses how much that input matters and in which direction. A large positive weight means "when this input is high, fire strongly"; a negative weight means the opposite; a weight near zero means the input is ignored. The bias sets the neuron's baseline tendency to activate. You can think of the weighted sum as the neuron collecting evidence, and the activation function as deciding how to respond to that evidence.
+
+### Why activation functions matter
+
+If neurons only computed weighted sums, stacking them in layers would accomplish nothing: a sum of sums is still just a sum, and the whole network would collapse into a single linear function that can only draw straight-line boundaries through data. Activation functions introduce nonlinearity — a bend — which is what lets networks model curved, complex relationships. The most common choices today are:
+
+- **ReLU (rectified linear unit):** outputs the input if it is positive, otherwise zero. Simple, fast, and the default workhorse of modern deep learning.
+- **Sigmoid:** squashes any input into a value between 0 and 1, useful for probabilities, but prone to vanishing gradients in deep networks.
+- **Tanh:** squashes into the range -1 to 1, centered at zero.
+- **Softmax:** used in the final layer for classification, converting raw scores into probabilities that sum to 1.
+- **GELU and SiLU/Swish:** smooth variants of ReLU favored in transformer models.
+
+The choice of activation shapes how gradients flow during training, which is why ReLU's simplicity — its gradient is either 1 or 0 — helped make very deep networks practical.
+
+## Layers: from features to decisions
+
+Neurons are organized into layers. The input layer simply holds your data. Hidden layers transform it step by step, and the output layer produces the prediction. In a fully connected (dense) layer, every neuron connects to every neuron in the previous layer. Other architectures use different connection patterns for different data: convolutional layers slide small filters across images to detect edges and textures, recurrent layers process sequences step by step, and transformer layers let every position attend to every other position.
+
+The magic of depth is hierarchical representation. In an image classifier, early layers tend to detect edges and color contrasts, middle layers combine those into textures, eyes, wheels, and other parts, and later layers assemble parts into objects. Nobody programs this hierarchy; it emerges because it is an efficient way to reduce prediction error. Each layer's output becomes the next layer's input, so representations grow more abstract as data flows forward — a process called the forward pass.
+
+| Concept | What it is | Analogy |
+| --- | --- | --- |
+| Weight | A number scaling one neuron's influence on another | Volume knob on a mixing console |
+| Bias | A number shifting a neuron's activation threshold | Baseline sensitivity of a microphone |
+| Activation function | A nonlinearity applied after the weighted sum | A gate that decides how strongly to respond |
+| Forward pass | Computing predictions from inputs | Playing a song through the console |
+| Loss function | A score measuring prediction error | A judge rating how bad the performance was |
+| Gradient | Direction and size of each parameter's effect on loss | Slope of the ground under each knob |
+| Learning rate | Step size for each parameter update | How far you turn every knob at once |
+
+## The loss function: measuring wrongness
+
+Learning needs a precise definition of "wrong". That is the loss function (also called the cost or objective function): a single number that summarizes how far the network's predictions are from the correct answers across the training examples. Lower is better; zero would mean perfect predictions.
+
+For classification, the standard choice is cross-entropy loss, which heavily penalizes confident wrong answers. If the correct label is "cat" and the network assigns it 90% probability, the loss is small; if it assigns 1%, the loss is large. For regression — predicting a continuous value such as a house price — mean squared error averages the squared differences between predictions and actual values. The specific formula matters less than the property that loss is a smooth, differentiable function of the parameters: change a weight slightly, and the loss changes slightly and predictably. That smoothness is what makes gradient-based learning possible.
+
+## Gradient descent: walking downhill in the dark
+
+Imagine the loss as a landscape. Each parameter is a dimension, so a network with a million parameters has a loss landscape in a million-dimensional space — impossible to visualize, but the intuition from a simple valley still works. Training starts at a random point on that landscape, high up where loss is large. The goal is to walk downhill to a valley where loss is low.
+
+Gradient descent is the walking strategy. The gradient is a vector that points in the direction of steepest increase of the loss, with one component per parameter telling you how sensitive the loss is to that parameter. To reduce loss, you step in the opposite direction: each parameter moves by a small amount proportional to its gradient component. The proportionality constant is the learning rate, one of the most important settings in all of deep learning.
+
+- If the learning rate is **too small**, training crawls and may take forever to reach a good valley.
+- If it is **too large**, steps overshoot, loss bounces around or explodes, and training diverges.
+- Well-chosen schedules start larger for fast progress and shrink over time for fine settling, like taking big strides across a field and small steps when threading a needle.
+
+Computing the loss over the entire training set before each step is slow, so in practice networks use stochastic gradient descent (SGD) and its descendants: estimate the gradient from a small random batch of examples (say 32 to 512), take a step, then repeat with the next batch. The noise from batch sampling turns out to be helpful, jostling the network out of shallow, poor minima. Modern optimizers such as Adam and AdamW improve on plain SGD by keeping running averages of gradients and their squares, effectively giving each parameter its own adaptive step size. AdamW is the default choice for training most large models today.
+
+## Backpropagation: assigning blame efficiently
+
+Gradient descent needs the gradient — the effect of every one of possibly billions of parameters on the loss. Computing that naively, by perturbing each parameter one at a time, would be hopeless. Backpropagation solves this elegantly using the chain rule from calculus.
+
+The idea is credit assignment. The loss depends on the output layer's activations; those depend on the previous layer's activations and weights; those depend on the layer before, and so on back to the inputs. The chain rule says the sensitivity of the loss to an early parameter can be computed by multiplying sensitivities along the path connecting them. Backpropagation organizes this computation efficiently: after a forward pass, it sweeps backward through the network once, reusing intermediate results, and produces the gradient for every parameter in roughly the same time the forward pass took. This algorithm, popularized for neural networks in a famous 1986 paper by Rumelhart, Hinton, and Williams, is the engine under essentially all modern deep learning.
+
+A useful mental model: the forward pass asks "what do we predict?", the loss asks "how wrong are we?", and the backward pass asks "which knobs, turned which way, would have made us less wrong?" Then the optimizer turns all the knobs slightly, and the cycle repeats — for thousands or millions of batches.
+
+<Callout title="Backpropagation is not learning by itself" tone="orange">
+Backpropagation only computes gradients; it does not decide the step. The optimizer (SGD, Adam, AdamW) uses those gradients to update parameters. Confusing the two is common, but they are separate pieces of the training loop.
+</Callout>
+
+## A tiny worked example
+
+Suppose a single neuron predicts y from one input x, with weight w and bias b, no activation function: y = w*x + b. The training example is x = 2, correct answer t = 5. Start with w = 1, b = 0, so the prediction is 2. Using squared error loss L = (y - t)^2, the loss is (2 - 5)^2 = 9.
+
+Now the gradients. The derivative of L with respect to y is 2(y - t) = -6. Since y = w*x + b, the derivative with respect to w is -6 * x = -12, and with respect to b is -6 * 1 = -6. With a learning rate of 0.1, gradient descent updates w to 1 - 0.1*(-12) = 2.2 and b to 0 - 0.1*(-6) = 0.6. The new prediction is 2.2*2 + 0.6 = 5.0 — exactly right for this example. Real training is this same arithmetic, scaled up: millions of examples, billions of parameters, and gradients computed by backpropagation through many layers, but the principle never changes.
+
+Here is the full training loop in a few lines of PyTorch-style code:
+
+```python
+import torch
+import torch.nn as nn
+
+model = nn.Sequential(
+    nn.Linear(784, 128), nn.ReLU(),
+    nn.Linear(128, 10)          # scores for 10 digit classes
+)
+optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3)
+loss_fn = nn.CrossEntropyLoss()
+
+for images, labels in train_loader:      # batches of examples
+    predictions = model(images)          # forward pass
+    loss = loss_fn(predictions, labels)  # how wrong are we?
+    optimizer.zero_grad()
+    loss.backward()                      # backpropagation: gradients
+    optimizer.step()                     # gradient descent update
+```
+
+Every framework — PyTorch, TensorFlow, JAX — automates the backward pass through automatic differentiation, so practitioners rarely derive gradients by hand. But understanding what `loss.backward()` computes is what separates using a library from understanding learning.
+
+## Epochs, batches, and generalization
+
+One full pass over the training data is an epoch. Networks typically train for many epochs, seeing each example repeatedly, with loss generally trending down. But the real goal is not to memorize the training set — it is to generalize: to perform well on new, unseen examples. A network that memorizes, including the noise and quirks of its training data, is overfitting, and its performance on fresh data suffers.
+
+Practitioners fight overfitting with several tools. They hold out a validation set to monitor generalization and stop training when validation loss starts rising (early stopping). They add regularization that penalizes overly large weights, such as weight decay. They use dropout, randomly switching off neurons during training so the network cannot rely too heavily on any single pathway. They augment data — rotating, cropping, or noising examples — to teach invariance. And above all, they gather more and better data, because data quality and quantity are usually the strongest levers on final performance.
+
+The opposite problem, underfitting, happens when the network is too small, training is too short, or the learning rate is badly tuned, leaving both training and validation loss high. Diagnosing which regime you are in — by comparing training and validation curves — is a core skill in applied machine learning.
+
+## Why deep learning works so well
+
+Several ingredients came together in the 2010s. Large labeled datasets and, later, vast unlabeled corpora gave networks enough examples to learn from. Graphics processors (GPUs), designed for the matrix arithmetic of video games, turned out to be ideal for the matrix arithmetic of neural networks, accelerating training by orders of magnitude. Algorithmic improvements — ReLU activations, better weight initialization, batch and layer normalization, residual connections that let gradients flow through very deep networks, and adaptive optimizers — made training deep models stable and reliable. And self-supervised objectives, such as predicting the next token in text or masked patches in images, unlocked training data at internet scale without manual labeling.
+
+It is also worth knowing the limitations. Neural networks are hungry for data and compute, their decisions can be hard to interpret, they can absorb biases present in training data, and they can fail in surprising ways on inputs unlike anything they trained on. Learning by gradient descent finds a good valley in the loss landscape, not a guaranteed global optimum, and "good on the training distribution" is not the same as "correct in the world". Responsible use means testing on representative data, monitoring after deployment, and keeping humans in the loop where errors are costly.
+
+## Conclusion
+
+Neural networks learn through a simple, repeatable loop: predict with the forward pass, measure error with a loss function, assign credit with backpropagation, and improve with a gradient-descent step, repeated over batches and epochs until validation performance stops improving. Neurons and activation functions give the network expressive power; depth gives it hierarchical representations; data and compute give it the raw material. Once you see learning as "adjusting numbers downhill", the rest of deep learning — convolutional networks for vision, transformers for language, diffusion models for images — becomes variations on a theme you already understand.
+
+## Frequently asked questions
+
+### Do neural networks learn like the human brain?
+
+Only in the loosest metaphorical sense. Artificial neurons borrow the idea of units connected by adjustable strengths, but real brains use spikes, chemistry, and learning rules that differ substantially from backpropagation. Neural networks are better understood as flexible function approximators trained by calculus and optimization.
+
+### What is the difference between backpropagation and gradient descent?
+
+Backpropagation computes the gradient — how much each parameter contributed to the loss — using the chain rule. Gradient descent (or an optimizer like Adam) uses that gradient to update the parameters. One measures, the other moves.
+
+### Why does training need so much data?
+
+Because the network has so many parameters to determine. Each example provides a small amount of information about good parameter values, and generalization requires seeing the variety the network will face in the real world. Self-supervised learning helps by turning raw text, images, and audio into training signals without manual labels.
+
+### What happens if the learning rate is wrong?
+
+Too high and training becomes unstable or diverges, with loss exploding instead of falling. Too low and training is painfully slow or gets stuck. Learning-rate schedules and adaptive optimizers exist largely to make this setting more forgiving.
+
+### Can a neural network keep learning after deployment?
+
+It can if engineers design it to, through continued training or fine-tuning on new data, but most deployed models have fixed parameters. Updating them requires care, because training on unfiltered new data can degrade performance or introduce new biases.
+
+## Try these free tools
+
+Put the ideas in this article to work with free tools from Meridian Paragon — no sign-up needed, just open one and start:
+
+- [Word Counter](https://meridianparagon.com/word-counter) — count words, characters, and sentences, and estimate reading time for your study notes instantly.
+- [Text Summarizer](https://meridianparagon.com/text-summarizer) — condense long research articles and documentation into clear, readable summaries.
+- [Markdown Editor](https://meridianparagon.com/markdown-editor) — write and preview Markdown notes with a clean live editor, ideal for documenting experiments.
+- [Typing Speed Test](https://meridianparagon.com/typing-speed-test) — measure and improve your typing speed and accuracy while you code.
+- [Random String Generator](https://meridianparagon.com/random-string-generator) — generate random strings for test data, tokens, and experiment identifiers.
+
+Try summarizing this article, drafting your own explanation of backpropagation in Markdown, or timing your typing as you write your first training loop — hands-on practice is the fastest way to make these concepts stick.

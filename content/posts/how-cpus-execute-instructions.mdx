@@ -1,0 +1,144 @@
+import { Callout } from '@/components/Callout';
+
+Every program you have ever run — every game, browser tab, spreadsheet, and chat app — ultimately becomes a stream of tiny, brutally simple instructions executed by a central processing unit. A CPU does not know what a photograph is, what a web page means, or why you clicked a button. It knows how to fetch an instruction from memory, figure out what it asks for, carry it out, and move to the next one, billions of times per second. That loop, refined over seven decades into one of the most sophisticated artifacts humans manufacture, is the engine under all of modern computing. This guide explains how CPUs execute instructions: the fetch-decode-execute cycle, registers and the arithmetic logic unit, why clock speed stopped being the whole story, how pipelining overlaps work like an assembly line, and how branch prediction, caches, superscalar design, and multiple cores squeeze out the performance you feel every day.
+
+![Illustration of a CPU chip with glowing pipeline stages and clock signal waves flowing through it](/images/how-cpus-execute-instructions.jpg)
+
+## The basic contract: instructions and memory
+
+A CPU works with two things: instructions and data, both stored in memory as numbers. An instruction is a binary pattern that encodes an operation — add these two values, load a value from memory, jump to a different part of the program if a comparison came out equal — along with where its operands come from. The set of instructions a processor understands, and their exact encodings, is its instruction set architecture, or ISA. x86-64 (used in most Windows PCs and servers) and ARM (used in phones, tablets, and Apple's newer Macs) are the two dominant families today. Programs are compiled into the ISA of the machine they will run on, which is why a binary built for one architecture generally cannot run natively on the other.
+
+Inside the processor, the fastest storage is a small set of registers: named slots, each holding one value — 64 bits on modern machines — that operations can use directly. A handful of registers have special jobs. The program counter (also called the instruction pointer) holds the memory address of the next instruction to execute. The stack pointer tracks the top of the call stack. Status flags record facts about the most recent arithmetic result — whether it was zero, negative, or overflowed — so that later instructions can make decisions. Everything the CPU does is, in the end, moving values between memory and registers and transforming them there.
+
+<Callout title="The one-sentence summary" tone="green">
+A CPU repeatedly fetches the instruction at the program counter, decodes what it means, executes it using registers and functional units, and advances — billions of times per second, with many instructions in flight at once.
+</Callout>
+
+## The fetch-decode-execute cycle
+
+The classic description of CPU operation has three stages, repeated endlessly.
+
+### Fetch
+
+The CPU reads the instruction stored at the address in the program counter. In practice it does not go all the way to main memory for this; instructions are pulled from a small, fast instruction cache close to the core, which itself is refilled from larger caches and ultimately RAM. The program counter then advances to point at the next instruction — unless the current instruction turns out to be a jump, in which case it will be redirected.
+
+### Decode
+
+The fetched bits are interpreted: which operation is this, which registers or memory addresses does it involve, how long is the instruction? On x86, instructions vary in length from one to fifteen bytes, which makes decoding genuinely intricate. On ARM, instructions are fixed-width, which simplifies the decoder. Many modern high-performance CPUs translate decoded instructions into simpler internal micro-operations (micro-ops) that the rest of the machine actually executes. A single complex x86 instruction might become several micro-ops; a simple one maps to a single micro-op that can flow through the pipeline quickly.
+
+### Execute
+
+The operation is carried out by the appropriate functional unit. Integer arithmetic and logic happen in the arithmetic logic unit (ALU): addition, subtraction, bitwise AND/OR/XOR, shifts, and comparisons. Floating-point math happens in dedicated floating-point units. Loads and stores move data between registers and the memory hierarchy. Branch instructions compare flags and possibly change the program counter, which is how loops and if-statements exist at the hardware level. Results are written back to registers or memory, flags are updated, and the cycle begins again with the next instruction.
+
+A tiny example makes this concrete. The following assembly-like snippet adds two numbers and stores the result:
+
+```asm
+LOAD  R1, [a]      ; copy the value at address a into register R1
+LOAD  R2, [b]      ; copy the value at address b into register R2
+ADD   R3, R1, R2   ; R3 = R1 + R2
+STORE [c], R3      ; write R3 back to memory at address c
+```
+
+Four instructions, each fetched, decoded, and executed in turn. A real program is this pattern scaled to billions of instructions, with branches weaving the path through them based on the data.
+
+## Clock speed: the heartbeat, and its limits
+
+The CPU's work is synchronized by a clock: an electrical signal that ticks at a steady rate, measured in gigahertz. A 3 GHz processor ticks three billion times per second, and each tick is an opportunity for pipeline stages to advance. For decades, progress meant raising the clock: from megahertz in the 1980s to gigahertz in the 2000s. Then physics intervened. Higher frequencies require higher voltages, and power consumption rises roughly with the cube of frequency once voltage scaling is included. Chips began to hit thermal walls — they could not shed heat fast enough — and the industry's famous "power wall" ended the era of effortless clock-speed growth around the mid-2000s.
+
+This is why a modern 3 GHz CPU is vastly faster than a 3 GHz CPU from 2005, and why comparing gigahertz across different designs tells you almost nothing. Performance per clock — how much useful work each tick accomplishes — became the real battleground. A useful mental formula is:
+
+**Performance ≈ clock speed × instructions per cycle (IPC) × number of cores used**
+
+Modern designs attack the second and third terms relentlessly. The rest of this article is mostly about how.
+
+## Pipelining: the assembly line inside the chip
+
+If fetch, decode, and execute each took a full cycle and happened strictly one instruction at a time, a CPU would waste most of its hardware most of the time: while one instruction executes, the fetch and decode units sit idle. Pipelining overlaps the stages like an assembly line. While instruction one executes, instruction two is decoded and instruction three is fetched. In the ideal case, one instruction completes every clock cycle even though each individual instruction takes several cycles to pass through.
+
+Real pipelines are deeper than three stages — modern cores may have 15 to 20 or more stages, splitting the work into finer steps so each step is quicker and the clock can tick faster. But depth has a price: when something goes wrong mid-pipeline, more in-flight work is thrown away. The classic pipeline hazards are:
+
+- **Data hazards:** an instruction needs a result that an earlier instruction has not finished computing yet. Hardware forwarding paths pass results directly between stages to reduce waiting, but some stalls are unavoidable — a load from memory followed immediately by use of the loaded value is the classic case.
+- **Control hazards:** a branch instruction decides where execution goes next, but the pipeline has already fetched the following instructions on a guess. If the guess was wrong, those instructions must be flushed.
+- **Structural hazards:** two instructions want the same hardware resource in the same cycle, so one must wait.
+
+Managing these hazards well is a large part of what separates a fast core design from a slow one.
+
+## Branch prediction: guessing the future, accurately
+
+Branches are everywhere — every if, loop, and function call creates one — and a deep pipeline cannot afford to wait for each branch to resolve before fetching what comes next. So the CPU predicts. Modern branch predictors are sophisticated pattern-recognition machines that track the history of each branch and of recent branch outcomes globally, and they routinely predict correctly well over 95 percent of the time on typical code. When the prediction is right, the pipeline flows without interruption. When it is wrong, the wrongly fetched instructions are discarded and the pipeline refills from the correct path, costing perhaps 15 to 20 cycles.
+
+This has a visible effect on real programs. Code with predictable branches — loops that run a consistent number of times, conditions that are almost always true — runs fast. Code with data-dependent, essentially random branches runs slower, sometimes dramatically. It is one reason why sorting data before processing it can make a program faster even though the same number of operations occur: sorted data makes branches predictable. Programmers rarely write assembly anymore, but understanding prediction explains many otherwise mysterious performance cliffs.
+
+<Callout title="Why sorted data runs faster" tone="orange">
+A famous performance puzzle: processing an array with an if-statement is much faster when the array is sorted first. The operations are identical — but sorted data lets the branch predictor guess correctly almost every time, so the pipeline rarely flushes.
+</Callout>
+
+## Superscalar and out-of-order execution
+
+Pipelining completes at most one instruction per cycle. Superscalar designs break that ceiling by providing multiple parallel pipelines — several ALUs, load/store units, and floating-point units — and issuing multiple instructions per cycle. A modern high-performance core can fetch, decode, and retire four to eight or more instructions per clock when the code allows it. The catch is finding enough independent instructions: if every instruction depends on the previous result, the extra hardware idles.
+
+Out-of-order execution attacks exactly that problem. Instead of executing instructions strictly in program order, the core looks ahead across a window of hundreds of instructions, identifies which ones have their operands ready, and executes those first, while carefully preserving the illusion that everything happened in order. Results are held in a reorder buffer and committed ("retired") in the original sequence, so exceptions and memory behavior remain correct. Combined with register renaming — which removes false dependencies caused by reusing register names — out-of-order execution is the single biggest reason modern cores achieve high IPC on ordinary, messy code. It is also enormously complex: much of a modern core's area and power budget goes to the machinery that finds parallelism, not to the arithmetic itself.
+
+## The memory hierarchy: why caches decide real speed
+
+A CPU core can perform arithmetic far faster than main memory can supply data. A register access takes a fraction of a cycle; a trip to RAM takes roughly 80 to 100 nanoseconds — hundreds of clock cycles during which the core could have executed hundreds of instructions. Caches bridge this gap: small, fast SRAM memories layered between the core and RAM.
+
+| Level | Typical size (per core) | Typical latency | Role |
+| --- | --- | --- | --- |
+| Registers | A few hundred bytes | Under 1 cycle | Operands for immediate operations |
+| L1 cache | 32–64 KB | ~4 cycles | Hottest instructions and data, split into I and D caches |
+| L2 cache | 256 KB – 2 MB | ~12–15 cycles | Private buffer for the core |
+| L3 cache | Several MB to tens of MB | ~40–50 cycles | Shared across cores on the chip |
+| Main memory (RAM) | Gigabytes | ~200+ cycles | Everything else |
+
+Caches work because programs exhibit locality: they tend to reuse recently touched data (temporal locality) and to access nearby addresses together (spatial locality — arrays being the classic example). When the CPU needs data, it checks L1, then L2, then L3, then RAM, pulling in a whole cache line — typically 64 bytes — at once, on the bet that neighbors will be needed soon. That bet is usually right, and it is why data layout matters so much: iterating an array sequentially is fast, while chasing pointers scattered across memory can be ten times slower doing nominally the same work. Many "the CPU is slow" problems are really "the data is not in cache" problems.
+
+## Multiple cores, threads, and SIMD
+
+When single-core speed gains slowed, the industry multiplied cores. A modern chip contains several independent cores, each with its own pipeline and caches, sharing an L3 cache and memory controller. Multiple cores help only when software can split work into parallel threads; a single-threaded program runs on one core no matter how many the chip has. Simultaneous multithreading (Intel calls it Hyper-Threading) lets one physical core present two logical threads, sharing execution units so that when one thread stalls on memory, the other can use the idle hardware. It typically adds a modest throughput gain, not a doubling.
+
+A different kind of parallelism is SIMD — single instruction, multiple data. Vector instructions such as AVX on x86 or NEON on ARM perform the same operation on many values at once: eight or sixteen floating-point numbers added in one instruction. Media processing, scientific computing, cryptography, and machine learning all lean heavily on SIMD, often through libraries that hide the details. Between wider vectors, more cores, and specialized accelerators, modern chips are less a single processor than a small fleet of cooperating engines.
+
+## Putting it together: what actually determines speed
+
+For a buyer or a curious user, the practical lessons are these. Clock speed matters only when comparing chips of the same design. Instructions per cycle — driven by pipeline width, out-of-order windows, branch prediction, and cache sizes — is where generations actually improve. Core count matters for parallel workloads like video rendering, compiling, and multitasking, and much less for a single browser tab. Cache size quietly influences everything, especially games and data-heavy work. And the memory system — RAM speed, capacity, and whether your data fits in cache at all — can dominate all of the above.
+
+For programmers, the lessons rhyme: write code with predictable branches, lay data out so it streams through cache, avoid pointer-chasing where arrays will do, and parallelize where the work genuinely divides. Compilers handle the instruction-level details, but they cannot fix a data layout that fights the hardware.
+
+## Conclusion
+
+A CPU is a machine for turning a stream of simple instructions into useful work, and its history is a story of overlapping that work ever more cleverly: pipelining to keep every stage busy, prediction to keep the pipeline fed, superscalar and out-of-order execution to find parallelism the programmer never explicitly wrote, caches to hide the slowness of memory, and multiple cores to run independent streams at once. The fetch-decode-execute cycle from the textbook is still in there, ticking billions of times per second — it is just surrounded by an extraordinary amount of machinery whose entire purpose is to never let it wait. Understanding that machinery will not just satisfy curiosity; it explains why some programs fly and others crawl on the very same hardware.
+
+## Frequently asked questions
+
+### Is a higher clock speed always better?
+
+Only within the same design family. A newer CPU at 3 GHz usually outperforms an older one at 4 GHz because it completes more instructions per cycle and has better caches and prediction. Compare benchmarks for your actual workload rather than gigahertz alone.
+
+### What is the difference between a core and a thread?
+
+A core is a physical execution unit with its own pipeline. A thread is a stream of instructions; with simultaneous multithreading, one core can juggle two threads by sharing its hardware. More threads help throughput but do not equal more cores.
+
+### Why does my CPU get hot under load?
+
+Every clock tick switches billions of transistors, and switching consumes power that becomes heat. Higher frequencies need higher voltage, which increases power sharply. Cooling systems exist to move that heat away fast enough to sustain high clocks.
+
+### What does 64-bit actually mean?
+
+It primarily means registers and memory addresses are 64 bits wide, allowing programs to address vastly more memory than 32-bit systems could, and to process 64-bit integers natively. Modern x86-64 and ARM64 processors are 64-bit designs.
+
+### Why do some programs use only one core?
+
+Because they were written as a single thread of execution, or because their work is inherently sequential — each step depends on the previous one. Parallelizing requires restructuring the algorithm, which is not always possible or worthwhile.
+
+## Try these free tools
+
+Put the ideas in this article to work with free tools from Meridian Paragon — no sign-up needed, just open one and start:
+
+- [Stopwatch](https://meridianparagon.com/stopwatch) — time tasks precisely with laps, perfect for benchmarking how long operations really take.
+- [Countdown Timer](https://meridianparagon.com/countdown-timer) — set a countdown for focused work sessions, tests, and timed challenges.
+- [Typing Speed Test](https://meridianparagon.com/typing-speed-test) — measure your words per minute and accuracy, then watch both improve with practice.
+- [Keyboard Tester](https://meridianparagon.com/keyboard-tester) — check every key on your keyboard for dead spots, ghosting, and responsiveness.
+- [Focus Timer](https://meridianparagon.com/focus-timer) — use structured focus intervals to study technical topics without burning out.
+
+Try timing a task with the stopwatch, then run a typing test — measuring is the first step to understanding performance, whether the machine is silicon or you.

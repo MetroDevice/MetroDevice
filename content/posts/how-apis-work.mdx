@@ -1,0 +1,175 @@
+import { Callout } from '@/components/Callout';
+
+Check the weather on your phone, and within a second you see a forecast that was computed on a server possibly thousands of kilometers away. Pay for something in an app, and money moves between banks you never directly talk to. Log in with a social account, embed a map, translate a sentence, track a delivery — behind nearly every one of these moments sits an API, an application programming interface, quietly carrying requests and responses between programs. APIs are the connective tissue of modern software, yet for many beginners they remain a black box of jargon: endpoints, REST, JSON, tokens, status codes. This guide opens the box. You will learn what an API actually is, how a request and response are structured, what REST means and why it won, how JSON carries data, how authentication keeps APIs safe, and how to make your first real API call with confidence.
+
+![Illustration of a smartphone app sending a request to a server and receiving a response through a secured connection](/images/how-apis-work.jpg)
+
+## What is an API, really?
+
+An API is a defined way for one program to ask another program for something: data, an action, or both. The word "interface" is the key. Just as a restaurant menu is an interface between you and the kitchen — you do not walk in and cook; you order from a list of defined options and receive a defined result — an API is a menu of operations a service offers to other software, with agreed formats for asking and answering. The program making the request is the client; the program answering is the server. Your weather app is a client of a weather service's API. That weather service, in turn, may be a client of other APIs for radar data, geocoding, and alerts. Modern applications are often less a single program than a choreography of API calls.
+
+The most common kind today is the web API, where client and server communicate over the internet using HTTP, the same protocol browsers use to fetch pages. The difference is what comes back: instead of an HTML page meant for human eyes, a web API returns structured data meant for programs. Everything that follows — requests, methods, status codes, JSON — is about that exchange.
+
+<Callout title="The one-sentence summary" tone="green">
+An API lets programs talk to each other through defined requests and responses: the client asks for data or an action in an agreed format, and the server replies with structured data and a status saying how it went.
+</Callout>
+
+## Anatomy of a request
+
+Every HTTP API request has the same basic anatomy. Understanding these parts demystifies almost everything you will see in API documentation.
+
+### The URL and endpoint
+
+The request goes to a URL, and the specific path identifies the resource you want. A weather API might offer `https://api.example.com/v1/forecast?city=Dhaka&days=3`. The domain locates the server; the path `/v1/forecast` is the endpoint, the particular operation or resource; the query string after the question mark carries parameters. The `v1` segment is a version marker, letting the provider evolve the API later without breaking existing clients. Well-designed URLs read like nouns — `/users`, `/orders/123`, `/products/45/reviews` — naming things rather than actions, because the action is supplied separately by the method.
+
+### The method: what you want to do
+
+HTTP methods (also called verbs) state the intent of the request:
+
+| Method | Meaning | Typical use | Example |
+| --- | --- | --- | --- |
+| GET | Retrieve data | Fetch a resource or list | GET /users/123 |
+| POST | Create something | Submit a new resource | POST /orders |
+| PUT | Replace something | Update a resource entirely | PUT /users/123 |
+| PATCH | Modify partially | Change one or two fields | PATCH /users/123 |
+| DELETE | Remove something | Delete a resource | DELETE /orders/123 |
+
+Two properties matter. Safe methods like GET should never change server state, so they can be retried and cached freely. Idempotent methods (GET, PUT, DELETE) produce the same result if repeated, which makes them safe to retry after a network hiccup; POST is generally not idempotent, which is why payment APIs add special idempotency keys so a retried charge does not bill you twice.
+
+### Headers and body
+
+Headers are metadata lines attached to the request: what format you accept (`Accept: application/json`), what format you are sending (`Content-Type: application/json`), and your credentials. The body carries the actual data for POST, PUT, and PATCH requests — typically JSON describing the new or updated resource. A GET request normally has no body; its parameters ride in the URL.
+
+## Anatomy of a response
+
+The server replies with a status code, headers, and usually a body. The status code is a three-digit number whose first digit tells the story:
+
+- **2xx — success.** 200 OK for a successful fetch, 201 Created after a POST creates a resource, 204 No Content when there is nothing to return, such as after a delete.
+- **3xx — redirection.** The resource moved; 301 and 302 point to its new location.
+- **4xx — client error.** You asked wrongly: 400 Bad Request for malformed input, 401 Unauthorized when credentials are missing or invalid, 403 Forbidden when you are authenticated but not allowed, 404 Not Found, 409 Conflict, and 429 Too Many Requests when you exceed the rate limit.
+- **5xx — server error.** The server failed: 500 Internal Server Error, 502 Bad Gateway, 503 Service Unavailable. These are not your fault, and retrying later often works.
+
+Response headers carry metadata such as content type, caching instructions, and rate-limit information — how many requests you have left and when the allowance resets. The body, for most modern APIs, is JSON.
+
+## JSON: the language APIs speak
+
+JSON (JavaScript Object Notation) is a text format for structured data, and it has become the default language of web APIs because it is readable by humans, trivial for programs to parse in every language, and maps naturally onto the objects, arrays, strings, numbers, and booleans programmers already use. A weather response might look like this:
+
+```json
+{
+  "city": "Dhaka",
+  "temperature_c": 31.5,
+  "condition": "Partly cloudy",
+  "humidity_percent": 68,
+  "forecast": [
+    { "day": "Monday", "high_c": 33, "low_c": 26, "rain_chance": 0.4 },
+    { "day": "Tuesday", "high_c": 32, "low_c": 25, "rain_chance": 0.7 }
+  ],
+  "alerts": []
+}
+```
+
+Curly braces define objects of key-value pairs; square brackets define arrays; strings are double-quoted; numbers, booleans (`true` and `false`), and `null` appear bare. That is nearly the whole format. Your program parses this text into native data structures and then does whatever it likes — display it, store it, compute with it. Older APIs used XML, which carries the same information with far more verbosity, and some specialized systems use binary formats like Protocol Buffers for speed. But if you learn one format, learn JSON: it is the lingua franca.
+
+## REST: the style that won the web
+
+REST — Representational State Transfer — is not a protocol or a library but an architectural style, described by Roy Fielding in his 2000 doctoral dissertation, for designing networked APIs. RESTful APIs share a set of principles that make them predictable and scalable:
+
+1. **Resources, identified by URLs.** Everything important is a resource — a user, an order, a photo — addressed by a URL.
+2. **Standard methods.** The HTTP verbs above express operations, so the same conventions work across every API.
+3. **Statelessness.** Each request carries everything the server needs to understand it; the server keeps no memory of previous requests from that client. This makes scaling easy, because any server can handle any request.
+4. **Representations.** The client receives a representation of the resource — usually JSON — not the resource itself, and can request different formats via headers.
+5. **Cacheability.** Responses declare whether they may be cached, letting browsers, proxies, and CDNs serve repeated requests without bothering the origin server.
+
+The practical payoff is uniformity. Once you understand one REST API, you can guess your way around the next: list with `GET /things`, fetch one with `GET /things/123`, create with `POST /things`, update with `PATCH /things/123`, delete with `DELETE /things/123`. That predictability is a large part of why REST dominates public APIs.
+
+REST is not the only style. GraphQL, developed at Facebook, lets clients specify exactly which fields they want in a single query, avoiding both over-fetching (getting fields you do not need) and under-fetching (needing several round trips). gRPC, from Google, uses binary messages and strict schemas for fast service-to-service communication inside companies. Webhooks invert the direction entirely: instead of you polling an API for changes, the server sends an HTTP request to your URL when something happens — a payment succeeds, a form is submitted. Each style suits different problems, but REST plus JSON remains the best first language to learn.
+
+## Authentication: proving who is calling
+
+Public data like weather forecasts might need no credentials, but most APIs must know who is calling — to bill usage, enforce limits, and protect private data. The common mechanisms, from simplest to most involved:
+
+- **API keys.** A long secret string issued to you, sent in a header such as `X-API-Key` or as a bearer token. Simple and effective for server-to-server calls, provided the key stays secret. A key embedded in a public web page or mobile app can be extracted by anyone, so such keys must be restricted by domain, app, or scope.
+- **Bearer tokens.** The header `Authorization: Bearer <token>` carries a token obtained through a login flow. Whoever bears the token is trusted, so tokens are short-lived and always sent over HTTPS.
+- **OAuth 2.0.** The standard behind "Sign in with Google" and "Connect your account" buttons. OAuth lets a user grant an application limited access to their data on another service without sharing their password. The application receives an access token scoped to specific permissions, plus usually a refresh token to obtain new access tokens as old ones expire.
+- **Signed requests.** Some APIs, notably in finance and cloud infrastructure, require each request to carry a cryptographic signature computed with a secret key, proving the request was not tampered with in transit.
+
+Two rules apply universally. Always use HTTPS, so credentials and data are encrypted in transit. And never commit secrets to source code repositories; keep them in environment variables or a secrets manager. Leaked API keys in public repositories are harvested by automated scanners within minutes.
+
+<Callout title="Keep your keys secret" tone="orange">
+An API key is a password for your application. Never publish it in code, screenshots, or client-side JavaScript. If a key leaks, revoke and regenerate it immediately — assume it has already been found.
+</Callout>
+
+## Rate limits, pagination, and errors
+
+Real APIs protect themselves and their other users with rate limits: a cap on requests per minute or per day, per key or per IP address. Exceed it and you receive 429 responses until the window resets. Good clients respect the `Retry-After` header and back off exponentially rather than hammering. Similarly, list endpoints rarely return everything at once; they paginate, returning one page of results with parameters like `?page=2&limit=50` or an opaque cursor for the next page. Forgetting pagination is a classic beginner bug — your code sees the first fifty items and silently misses the other ten thousand.
+
+Errors deserve the same respect. A well-designed API returns a useful error body explaining what went wrong, often with a machine-readable error code. Robust client code checks the status code before trusting the body, handles 4xx errors by fixing the request, retries 5xx errors and network failures with backoff (for idempotent operations), and logs enough detail to debug without leaking secrets. The difference between a demo and a production integration is mostly this defensive plumbing.
+
+## Making your first API call
+
+You do not need a framework to start; a terminal and `curl` will do. This example fetches a resource from a public test API and pretty-prints the JSON:
+
+```bash
+# A simple GET request
+curl https://jsonplaceholder.typicode.com/users/1
+
+# A POST request with a JSON body and an API key header
+curl -X POST https://api.example.com/v1/orders \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer YOUR_TOKEN_HERE" \
+  -d '{"product_id": 45, "quantity": 2}'
+```
+
+In code, every language has an HTTP client. In JavaScript, the built-in `fetch` function is enough:
+
+```javascript
+const response = await fetch("https://api.example.com/v1/forecast?city=Dhaka");
+if (!response.ok) {
+  throw new Error(`Request failed with status ${response.status}`);
+}
+const data = await response.json();
+console.log(data.temperature_c, data.condition);
+```
+
+Notice the pattern: send the request, check the status, parse the JSON, use the data. SDKs — official client libraries provided by API owners — wrap this pattern with convenience methods and handle authentication and retries for you, and they are usually the fastest path in production. But understanding the raw HTTP underneath means you can debug anything the SDK does and use APIs that have no SDK at all.
+
+A few habits will serve you well from the start. Read the documentation's authentication and rate-limit sections before writing code. Test in a sandbox environment with test keys when one is offered, especially for payments. Log status codes and response bodies during development. And design your code so the API base URL and credentials come from configuration, not hard-coded strings, so moving from test to production is a settings change rather than a rewrite.
+
+## Conclusion
+
+An API is a contract between programs: defined endpoints, standard methods, structured JSON data, status codes that tell the truth about what happened, and authentication that proves who is calling. REST's conventions make those contracts predictable across the whole web, while GraphQL, gRPC, and webhooks cover the cases REST fits less well. Once you can read a request and response fluently — method, URL, headers, body, status — the documentation of any API becomes approachable, and the invisible machinery behind the apps you use every day becomes something you can build with yourself. Start with a public API and a few curl commands; the first successful JSON response is a genuinely satisfying moment.
+
+## Frequently asked questions
+
+### What is the difference between an API and a website?
+
+A website returns HTML designed for humans to view in a browser. A web API returns structured data, usually JSON, designed for programs to consume. Both travel over HTTP; they differ in audience and format.
+
+### Do I need to pay to use APIs?
+
+Many APIs offer free tiers generous enough for learning and small projects, with paid plans for higher rate limits or premium data. Always check the pricing and terms before building a product on top of an API.
+
+### What does RESTful actually mean?
+
+It means the API follows REST principles: resources identified by URLs, operations expressed with standard HTTP methods, stateless requests, and cacheable responses. In practice, people use it loosely for any HTTP-plus-JSON API with resource-style URLs.
+
+### Why did I get a 401 or 403 error?
+
+A 401 means your credentials are missing, malformed, or expired — check your API key or token and how you are sending it. A 403 means you authenticated successfully but lack permission for that resource or action, which usually requires a different scope or plan.
+
+### What is the difference between an API key and OAuth?
+
+An API key identifies your application and is typically used for server-to-server access to data that is not tied to a specific user. OAuth lets a user grant your application limited access to their own account on another service, without sharing their password.
+
+## Try these free tools
+
+Put the ideas in this article to work with free tools from Meridian Paragon — no sign-up needed, just open one and start:
+
+- [URL Encoder](https://meridianparagon.com/url-encoder) — encode query parameters safely so special characters never break your API requests.
+- [Base64 Encoder](https://meridianparagon.com/base64-encoder) — encode and decode Base64, the format behind many tokens and embedded payloads.
+- [UUID Generator](https://meridianparagon.com/uuid-generator) — generate unique IDs for idempotency keys, request tracing, and test resources.
+- [Random String Generator](https://meridianparagon.com/random-string-generator) — create random strings for test API keys, secrets, and sample data.
+- [SHA Hash Generator](https://meridianparagon.com/sha-hash-generator) — compute SHA hashes to understand how request signing and integrity checks work.
+
+Try encoding a query string, decoding a Base64 token, and hashing a sample payload — these small experiments make the mechanics behind API security concrete.

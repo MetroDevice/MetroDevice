@@ -1,0 +1,131 @@
+import { Callout } from '@/components/Callout';
+
+Every time you check your bank balance, send a private message, or pay for something online, encryption is working silently on your behalf. It scrambles readable information into apparent gibberish that only the intended recipient can unscramble, even though the data travels across networks controlled by strangers. Yet encryption is widely misunderstood: people confuse it with hashing, assume a padlock icon means a website is trustworthy in every sense, or imagine that longer passwords automatically mean stronger protection. This guide explains how encryption actually works — symmetric keys, public-key cryptography, hashing, and digital signatures — how these pieces combine in protocols like HTTPS, and what encryption can and cannot protect you from. No advanced mathematics is required, just careful attention to a few elegant ideas.
+
+![Illustration of a glowing padlock with two golden keys protecting scrambled cipher blocks and a sealed signed envelope against a fingerprint pattern](/images/how-encryption-works.jpg)
+
+## The core idea: keys, plaintext, and ciphertext
+
+Encryption transforms plaintext — readable data — into ciphertext, which looks random, using an algorithm and a key. Decryption reverses the transformation with the appropriate key. The algorithm itself is usually public and standardized; the secrecy lives entirely in the key. This principle, known as Kerckhoffs's principle, is fundamental: a system should remain secure even if everything about it except the key is public knowledge. Security through obscurity — hoping attackers never learn how your system works — fails in practice, which is why serious cryptography uses openly analyzed algorithms such as AES, ChaCha20, RSA, and the elliptic-curve schemes behind modern TLS.
+
+Two families of encryption dominate practice, distinguished by how keys are shared. Symmetric encryption uses one secret key for both encryption and decryption. Asymmetric, or public-key, encryption uses a mathematically linked pair: a public key anyone may know, and a private key kept secret. Real systems combine both, plus hashing and signatures, because each tool solves a different problem.
+
+<Callout title="The one-sentence summary" tone="green">
+Symmetric encryption protects bulk data fast with a shared secret key; public-key cryptography solves the problem of agreeing on that secret and proving identity; hashing verifies integrity; and digital signatures prove who sent something and that it was not altered.
+</Callout>
+
+## Symmetric encryption: one key, very fast
+
+In symmetric encryption, sender and recipient share the same secret key. The sender encrypts with it; the recipient decrypts with it. The dominant algorithm is AES (the Advanced Encryption Standard), used with 128-, 192-, or 256-bit keys in everything from Wi-Fi and disk encryption to messaging apps and banking. ChaCha20 is a popular alternative, especially on mobile devices without AES hardware acceleration.
+
+Block ciphers like AES operate on fixed-size chunks of data, so they are used in modes of operation that define how chunks are chained together. Modern modes such as AES-GCM and ChaCha20-Poly1305 are authenticated encryption modes: they not only scramble data but also produce an authentication tag that detects any tampering. This matters because encryption alone does not guarantee integrity — an attacker who cannot read a message might still flip bits in it and cause predictable changes in the plaintext. Authenticated encryption closes that hole, and it is the default in current protocols.
+
+Symmetric encryption's weakness is key distribution: how do two parties who have never met agree on a shared secret over a network an attacker can watch? Mailing the key defeats the purpose, and using the same key with everyone means one leak compromises all. That problem is exactly what public-key cryptography was invented to solve.
+
+## Public-key cryptography: the key pair
+
+In 1976, Whitfield Diffie and Martin Hellman published the idea that still underpins internet security: a key pair in which one key can be published freely. Data encrypted with the public key can only be decrypted with the matching private key. Conversely, data signed with the private key can be verified by anyone holding the public key. The security rests on mathematical problems that are easy in one direction and infeasible to reverse: factoring the product of two large primes (RSA), or computing discrete logarithms on elliptic curves (ECDSA, Ed25519, X25519).
+
+Public-key operations are comparatively slow and limited in data size, so they are not used to encrypt whole files or web pages. Instead, they do two jobs superbly. First, key exchange: two parties use public-key mathematics — classically Diffie-Hellman, today usually its elliptic-curve form ECDHE — to agree on a fresh symmetric session key without ever transmitting it, even with an eavesdropper recording everything. Second, authentication: a server proves it owns the private key matching the public key in its certificate, so you know you are talking to the real site and not an impostor.
+
+Forward secrecy is a crucial property of modern key exchange. Because session keys are ephemeral — generated per connection and discarded — stealing a server's long-term private key later does not let an attacker decrypt previously recorded traffic. TLS 1.3, the current version of the protocol behind HTTPS, mandates ephemeral key exchange for exactly this reason.
+
+| Tool | Keys involved | Main purpose | Examples |
+| --- | --- | --- | --- |
+| Symmetric encryption | One shared secret key | Fast confidentiality for bulk data | AES-GCM, ChaCha20-Poly1305 |
+| Public-key encryption | Public/private key pair | Key exchange, encrypting small secrets | RSA, ECIES |
+| Key exchange | Ephemeral key pairs | Agreeing on a session key in public | ECDHE with X25519 |
+| Hashing | No key | Integrity fingerprints, password storage | SHA-256, SHA-3, bcrypt, Argon2 |
+| Digital signatures | Private key signs, public verifies | Authenticity and non-repudiation | ECDSA, Ed25519, RSA-PSS |
+
+## Hashing: fingerprints, not encryption
+
+Hashing is constantly confused with encryption, but it is a different tool. A cryptographic hash function takes input of any size and produces a fixed-size fingerprint — for SHA-256, a 256-bit value usually shown as 64 hexadecimal characters. Hashing is one-way: given the fingerprint, you cannot reconstruct the input. It is also avalanche-prone: changing a single bit of input produces a completely different fingerprint, and finding two inputs with the same fingerprint (a collision) is computationally infeasible for a good hash function.
+
+These properties make hashes ideal for integrity checks. Software downloads publish SHA-256 checksums so you can verify the file you received matches the file the publisher released. Git identifies commits and files by hash. Digital signatures, as we will see, sign a hash rather than the whole document.
+
+Password storage is hashing's most familiar job, with an important twist. Websites should never store your actual password; they store a hash of it, and at login they hash what you typed and compare. But ordinary fast hashes like SHA-256 are wrong for this purpose, because attackers with a stolen database can guess billions of passwords per second. Password hashing algorithms — bcrypt, scrypt, and Argon2 — are deliberately slow and memory-hard, and each password is combined with a unique random salt so identical passwords produce different stored values and precomputed rainbow tables are useless. When a breach report says passwords were stored with unsalted MD5, that is a serious failure; MD5 and SHA-1 are broken for security purposes and should not be used.
+
+<Callout title="Encoding is not encryption" tone="orange">
+Base64, hexadecimal, and URL encoding merely repackage data in a different alphabet; anyone can decode them with no key. If a system claims to "encrypt" passwords with Base64, it is storing them effectively in plain sight.
+</Callout>
+
+## Digital signatures: proving who and what
+
+A digital signature answers two questions at once: did this really come from the claimed sender, and has it been altered since? The sender hashes the message, then signs that hash with their private key using a signature algorithm such as Ed25519 or ECDSA. Anyone with the sender's public key can verify the signature: if verification succeeds, the message is unchanged and was signed by whoever holds the private key. Unlike a handwritten signature, a digital signature is bound to the exact content — change one character and verification fails — and it cannot be copied onto a different document.
+
+Signatures are everywhere once you look: TLS certificates are signed by certificate authorities, software updates are signed by their vendors, secure boot verifies firmware signatures before running it, and messaging protocols sign key exchanges to prevent man-in-the-middle attacks. Note the asymmetry with encryption: encryption with a public key provides confidentiality toward the key's owner, while signing with a private key provides authenticity from the key's owner. Confusing the two directions is a classic beginner error.
+
+## Putting it together: how HTTPS uses everything
+
+A single HTTPS connection to your bank exercises every tool in this article. Your browser and the server perform a TLS handshake: they agree on algorithms, exchange ephemeral elliptic-curve public keys to derive shared session keys (key exchange), and the server presents a certificate — its public key and identity, digitally signed by a certificate authority your browser trusts — then proves possession of the matching private key by signing the handshake transcript. From that point, all application data is encrypted and authenticated with symmetric authenticated encryption, typically AES-GCM or ChaCha20-Poly1305, using the negotiated session keys. Hash functions run throughout: in the key derivation, in the handshake transcript hash, and inside the signature schemes.
+
+The padlock icon therefore means something specific and limited: the connection is encrypted and the server presented a valid certificate for that domain. It does not mean the site is honest, competent, or safe to give your money to — phishing sites routinely have valid certificates too, because certificates attest to domain control, not virtue. Encryption protects data in transit; it says nothing about what the recipient does with it afterward.
+
+End-to-end encrypted messaging, as in Signal and WhatsApp, goes further: messages are encrypted on the sender's device with keys only the recipient's device holds, so even the service provider cannot read them. The Signal Protocol combines ephemeral key exchange with a ratcheting mechanism that continually refreshes keys, giving both forward secrecy and recovery after compromise. This is the same toolbox — symmetric encryption, key exchange, hashing, signatures — arranged so that trust is placed in endpoints rather than intermediaries.
+
+Here is a small illustration of hashing and password verification in Python, using the standard library:
+
+```python
+import hashlib
+import hmac
+import os
+
+# Hashing a file or message for integrity (fast hash is fine here)
+digest = hashlib.sha256(b"transfer 100 to Ava").hexdigest()
+print(digest)  # 64 hex characters; change one bit and it changes completely
+
+# Storing a password: salt + slow key derivation, never plain SHA-256
+salt = os.urandom(16)
+stored = hashlib.pbkdf2_hmac("sha256", b"correct horse battery staple", salt, 600_000)
+
+# Verifying a login attempt in constant time
+candidate = hashlib.pbkdf2_hmac("sha256", b"correct horse battery staple", salt, 600_000)
+print(hmac.compare_digest(stored, candidate))  # True
+```
+
+Production systems should prefer Argon2id for password storage and use established libraries rather than assembling primitives by hand — cryptography is a field where small implementation mistakes, such as reusing a nonce or comparing secrets with early-exit equality, quietly destroy security.
+
+## What encryption cannot do
+
+Encryption is powerful but bounded. It does not protect data on a compromised device: malware reading your screen or keystrokes sees plaintext before encryption and after decryption. It does not hide metadata by itself — who communicated with whom, when, and how much can be revealing even when content is sealed. It does not make weak passwords strong: an attacker with an encrypted file can guess passwords offline at whatever speed the key derivation allows, which is why strong, unique passwords and slow password hashing matter. And it depends on correct implementation and key management; more real-world systems fall to stolen keys, reused nonces, missing authentication, and downgrade attacks than to broken mathematics.
+
+Quantum computing deserves a mention. A sufficiently large quantum computer running Shor's algorithm would break RSA and elliptic-curve cryptography, which is why standards bodies have selected post-quantum algorithms — notably ML-KEM for key exchange — and why browsers and servers are already deploying hybrid handshakes combining classical and post-quantum methods. Symmetric encryption and hashing are far less affected; doubling key sizes is an adequate response there. The transition is underway precisely because recorded encrypted traffic could be decrypted later, a threat known as harvest now, decrypt later.
+
+## Conclusion
+
+Encryption works by combining a small set of well-understood tools: symmetric ciphers for fast confidentiality, public-key mathematics for key agreement and identity, hash functions for integrity and password storage, and digital signatures for authenticity. HTTPS, secure messaging, disk encryption, and software updates are all arrangements of these pieces. Understand which tool solves which problem — and remember that encoding is not encryption, hashing is not encryption, and a padlock is not a character reference — and you will read security claims with the skepticism they deserve and make better decisions about your own data.
+
+## Frequently asked questions
+
+### What is the difference between encryption and hashing?
+
+Encryption is reversible with the right key and protects confidentiality. Hashing is a one-way fingerprint used for integrity checks and password storage; there is no key and no way to recover the original input from the hash.
+
+### Why do websites use both public-key and symmetric encryption?
+
+Public-key operations are slow and size-limited, but they solve key exchange and authentication between strangers. Once a shared session key is established, fast symmetric encryption protects the actual data. HTTPS is built on exactly this combination.
+
+### Is AES-256 meaningfully stronger than AES-128?
+
+Both are far beyond brute-force attack with any foreseeable technology; AES-128 already implies roughly 3.4 x 10^38 possible keys. AES-256 offers extra margin, including against theoretical quantum search, and is often chosen for long-term or regulatory reasons rather than immediate necessity.
+
+### What does the padlock in my browser actually guarantee?
+
+That your connection to that domain is encrypted and the server presented a valid certificate for the domain. It does not guarantee the site is honest or secure in other respects, so you should still check the domain carefully and be wary of phishing.
+
+### Can encrypted messages be read by the service provider?
+
+With transport encryption like standard email or HTTPS to a website, the provider's servers can read the content. With end-to-end encryption, as in Signal, only the communicating devices hold the keys, so the provider cannot read message content, though metadata may still be visible.
+
+## Try these free tools
+
+Put the ideas in this article to work with free tools from Meridian Paragon — no sign-up needed, just open one and start:
+
+- [SHA Hash Generator](https://meridianparagon.com/sha-hash-generator) — generate SHA hashes of text and see how a tiny change transforms the fingerprint.
+- [Password Generator](https://meridianparagon.com/password-generator) — create strong, random passwords that resist guessing and brute force.
+- [Password Strength Checker](https://meridianparagon.com/password-strength-checker) — test how strong a password really is before you rely on it.
+- [Base64 Encoder](https://meridianparagon.com/base64-encoder) — encode and decode Base64 to see why encoding is not encryption.
+- [QR Code Scanner](https://meridianparagon.com/qr-code-scanner) — scan QR codes safely and inspect what they contain before opening links.
+
+Try hashing the same sentence with one letter changed, generating a fresh strong password, or decoding a Base64 string to prove it hides nothing — hands-on practice is the fastest way to make these concepts stick.
