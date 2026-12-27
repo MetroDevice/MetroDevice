@@ -1,0 +1,149 @@
+import { Callout } from '@/components/Callout';
+
+You point your phone at a scuffed sticker on a restaurant table, a torn shipping label, or a poster that has spent a winter outdoors, and the link opens instantly — even though part of the code is scratched, faded, or covered by a logo. That resilience is not luck. A QR code is a carefully engineered two-dimensional barcode that carries its own map for finding itself, instructions for reading itself, and mathematical redundancy that lets a scanner rebuild data it cannot even see. Invented in 1994 by Masahiro Hara and his team at Denso Wave in Japan to track automotive parts faster than one-dimensional barcodes allowed, the Quick Response code has become the universal bridge between the physical world and the digital one: menus, payments, boarding passes, Wi-Fi logins, product packaging, and two-factor authentication setup all rely on it. This guide explains what each part of that black-and-white square actually does, how your camera turns a blurry photo into exact text, why error correction lets damaged codes still scan, and how to create codes that work reliably in the real world.
+
+![Illustration of a giant QR code being scanned by a smartphone camera beam with highlighted modules being repaired](/images/how-qr-codes-work.jpg)
+
+## Anatomy of a QR code
+
+A QR code is a grid of square cells called modules. Each module is either dark or light, representing one bit. The grid size depends on the version: Version 1 is 21 by 21 modules, and each higher version adds four modules per side, up to Version 40 at 177 by 177 modules. More modules means more capacity — a Version 40 code with low error correction can hold over 4,000 alphanumeric characters — but also smaller modules that demand better printing and cameras. Most codes you meet daily sit somewhere in the middle versions, sized for a URL or a short text payload.
+
+Not every module carries your data. A significant share of the grid is fixed scaffolding that helps the scanner locate, orient, and interpret the code:
+
+- **Finder patterns.** The three large squares in the top-left, top-right, and bottom-left corners. Each is a 7 by 7 pattern: a dark border, a light ring, and a dark 3 by 3 center. Scanned along any line through the center, the dark-light-dark-light-dark run lengths follow a distinctive 1:1:3:1:1 ratio that almost never occurs by accident in natural images. That ratio is how your camera finds a QR code in a cluttered scene within milliseconds.
+- **Separators and quiet zone.** A one-module light border around each finder pattern, plus a four-module blank margin (the quiet zone) around the whole code. Without that margin, scanners struggle to tell where the code ends and the background begins — the most common reason a printed code fails.
+- **Timing patterns.** Alternating dark and light modules along row 6 and column 6, connecting the finder patterns. They tell the scanner the module size and the exact grid coordinates, correcting for perspective distortion when you photograph the code at an angle.
+- **Alignment patterns.** Smaller 5 by 5 squares scattered through larger codes. They act as survey markers so the decoder can model how the flat grid has been warped by camera angle or a curved surface, such as a bottle label, and sample each module correctly.
+- **Format and version information.** Strips of modules near the finder patterns that encode the error-correction level, the mask pattern in use, and (for Version 7 and above) the version number. This metadata is itself protected by error correction and duplicated, so the scanner can read the instructions even if one copy is damaged.
+- **Data and error-correction modules.** Everything else: the encoded payload, broken into codewords of eight bits, interleaved with Reed-Solomon parity codewords, placed in a zigzag path starting at the bottom-right corner.
+
+<Callout title="Why three corners, not four" tone="green">
+Three finder patterns are enough to determine a square's position, size, and rotation unambiguously — and the missing fourth corner tells the scanner which way is up. A QR code therefore scans correctly at any rotation, even upside down.
+</Callout>
+
+## From text to modules: encoding step by step
+
+Creating a QR code is a small pipeline of well-defined steps, and understanding it explains many practical limits.
+
+First, the encoder analyzes your text and chooses an encoding mode. Numeric mode packs digits efficiently (three digits into ten bits). Alphanumeric mode covers uppercase letters, digits, and a few symbols such as `$`, `%`, `*`, `+`, `-`, `.`, `/`, `:`, and space. Byte mode stores arbitrary bytes, typically UTF-8 text, at eight bits per character. Kanji mode handles Japanese characters compactly. A smart encoder can even split a string into segments, using numeric mode for a long number inside a URL and byte mode elsewhere, to squeeze the payload into a smaller version. This is why an all-uppercase short URL can produce a visibly simpler code than the same URL in lowercase, which forces byte mode.
+
+Second, the encoder adds a mode indicator and a character-count field, appends a terminator, pads to a byte boundary, and fills remaining space with alternating pad bytes. Third, it computes Reed-Solomon error-correction codewords over the data — the redundancy discussed below. Fourth, data and parity are interleaved in blocks so that a localized scratch destroys a little of many blocks rather than all of one. Fifth, the bits are placed into the grid in the standard zigzag, skipping function patterns. Finally, a mask is applied: one of eight predefined patterns XORed with the data area to break up large same-color regions and avoid patterns that resemble finder patterns. The encoder tries all eight masks, scores each result for balance and scannability, and keeps the best. The chosen mask is recorded in the format information so the decoder can undo it.
+
+| Encoding mode | Characters covered | Bits per character (approx.) | Typical use |
+| --- | --- | --- | --- |
+| Numeric | 0-9 | 3.33 | Phone numbers, IDs, long numbers |
+| Alphanumeric | A-Z, 0-9, 9 symbols | 5.5 | Uppercase URLs, codes, tickets |
+| Byte | Any bytes (usually UTF-8) | 8 | Lowercase URLs, general text |
+| Kanji | Shift JIS kanji | 13 | Japanese text |
+
+## Error correction: the mathematics of surviving damage
+
+The reason a QR code with a logo in the middle still works is Reed-Solomon error correction, the same family of mathematics used on CDs, in RAID storage, and in deep-space communications. The idea: treat the data as coefficients of a polynomial over a finite field (GF(256), arithmetic on bytes), evaluate that polynomial at extra points, and store those evaluations as parity codewords. If some codewords are later lost or corrupted, the decoder can reconstruct the original polynomial from the survivors, as long as enough of them remain.
+
+QR codes offer four error-correction levels, trading capacity for resilience:
+
+| Level | Approx. damage it can survive | Typical use |
+| --- | --- | --- |
+| L (Low) | About 7% of codewords | Clean screens, maximum capacity |
+| M (Medium) | About 15% | General-purpose printing |
+| Q (Quartile) | About 25% | Codes with a small logo, outdoor use |
+| H (High) | About 30% | Heavy wear, larger logos, industrial labels |
+
+Two kinds of damage matter. An erasure is a module whose location is known to be unreadable; an error is a module read incorrectly with no indication. Reed-Solomon can correct roughly twice as many erasures as errors, because knowing where the damage is halves the unknowns. Practical decoders exploit this: when image processing flags a region as unreliable — a glare spot, a fold, a coffee stain — they can mark those codewords as erasures and recover more than the headline percentage suggests.
+
+There is a catch that designers often miss. The percentage refers to codewords, not surface area, and damage concentrated on function patterns hurts more than the same area elsewhere. Cover a finder pattern and the scanner may never locate the code at all, no matter how much parity the data carries. Cover the format information in both its locations and the scanner cannot learn the mask or error level. A centered logo is the safest decoration precisely because it avoids the corners and edges where the scaffolding lives — and even then, level Q or H and a test scan with several phones are essential.
+
+<Callout title="A logo is just controlled damage" tone="orange">
+Placing a logo over a QR code spends your error-correction budget on decoration. Use level Q or H, keep the logo near the center and modest in size, and always test the final printed size — a code that scans on a bright monitor may fail on matte paper under dim light.
+</Callout>
+
+## How your phone decodes a code
+
+Decoding runs the encoding pipeline in reverse, but the hard part is computer vision, not mathematics. When you open the camera, it processes each frame roughly as follows. It converts the image to grayscale and applies adaptive thresholding, deciding for each region what counts as dark versus light even under uneven lighting or shadows. It searches scan lines for the 1:1:3:1:1 finder ratio, clusters candidate points into three finder centers, and from their geometry estimates the code's corners, size, and rotation. Using the timing and alignment patterns, it builds a perspective transform that maps the photographed, skewed quadrilateral back onto a perfect square grid. It then samples the center of each module, reads the format information to learn the error level and mask, unmasks the data area, reads codewords in the zigzag order, de-interleaves the blocks, and runs Reed-Solomon correction. Only after the data checks out does it interpret the payload: a URL, Wi-Fi credentials, a vCard, plain text, or one of the other standardized content types your phone knows how to act on.
+
+This pipeline explains everyday scanning behavior. Glossy lamination creates glare that wipes out a region — survivable if parity covers it, fatal if it hits a finder pattern. A code printed too small relative to viewing distance leaves each module spanning less than a camera pixel, and sampling becomes guesswork. Low contrast — light gray modules on white, or a colored code on a colored background — breaks thresholding. Inverted codes (light on dark) work on many modern scanners but are not guaranteed by the original specification, so dark-on-light remains the safe default.
+
+## QR codes versus traditional barcodes
+
+A one-dimensional barcode such as UPC encodes data in the widths of vertical bars and holds only a short number, read by a laser sweeping a single line. A QR code encodes in two dimensions, holds hundreds of times more data, includes real error correction, and is read by a camera as an image — which is why any phone can scan it without special hardware. The trade-off is that a barcode can be read from farther away relative to its size and tolerates certain kinds of print defects along the bar direction. For inventory systems, newer two-dimensional codes such as Data Matrix (common on small parts and circuit boards) and Aztec (used on many transport tickets) make different trade-offs in size and robustness, but QR's combination of capacity, open licensing — Denso Wave holds the patent but does not exercise it — and universal phone support made it the default for consumer use.
+
+Security deserves a clear-eyed note. A QR code is just text; the danger is what the text asks your phone to do. A sticker placed over a legitimate code on a parking meter or restaurant table can send you to a look-alike payment page. Modern phones mitigate this by showing the destination URL before opening it — read it. Treat an unexpected code the way you would treat an unexpected link in a message: check where it goes before you act, especially if it asks for payment or credentials. On the creation side, remember that a static QR code cannot be edited or tracked after printing; dynamic codes solve that by encoding a short redirect URL you control, at the cost of depending on that service staying online.
+
+## Creating codes that scan every time
+
+A few practical rules cover nearly every failure. Keep the payload short: use a concise URL rather than a long tracking-laden one, because fewer characters means a lower version, larger modules, and easier scanning at a distance. Choose error level M for ordinary print, Q or H for logos or harsh environments, and accept the denser grid that comes with it. Print at a size where each module is comfortably resolvable — a common rule of thumb is that the code width should be at least one-tenth of the intended scanning distance. Preserve the quiet zone; do not crop it or place busy artwork inside it. Use strong contrast, ideally black on white, and avoid red modules, which many cameras and thresholding algorithms handle poorly. Finally, test the actual artifact: print a proof, scan it with more than one phone, at the real distance, in the real lighting.
+
+Here is how simple generation and decoding are in Python, using the popular `qrcode` and `pyzbar`-style approach — the same Reed-Solomon machinery runs inside these few lines:
+
+```python
+import qrcode
+from qrcode.constants import ERROR_CORRECT_Q
+
+# Encode a URL with quartile error correction (survives ~25% damage)
+qr = qrcode.QRCode(
+    version=None,                 # auto-size to fit the data
+    error_correction=ERROR_CORRECT_Q,
+    box_size=12,                  # pixels per module
+    border=4,                     # the quiet zone: do not shrink this
+)
+qr.add_data("https://example.com/menu")
+qr.make(fit=True)
+
+img = qr.make_image(fill_color="black", back_color="white")
+img.save("menu-qr.png")
+print("Version:", qr.version, "| modules per side:", qr.modules_count)
+```
+
+And on the scanning side, OpenCV can detect and decode a code from an image in a few lines, returning the payload plus the corner points it found:
+
+```python
+import cv2
+
+image = cv2.imread("photo-of-code.jpg")
+detector = cv2.QRCodeDetector()
+data, points, _ = detector.detectAndDecode(image)
+
+if data:
+    print("Decoded:", data)
+    print("Corners:", points.reshape(-1, 2).tolist())
+else:
+    print("No QR code found - check lighting, focus, and quiet zone.")
+```
+
+## Conclusion
+
+A QR code is three inventions stacked into one square: finder patterns that let a camera locate it instantly at any angle, a compact encoding scheme that packs text efficiently into a grid, and Reed-Solomon error correction that rebuilds data from partial remains. That combination is why a torn label, a logo-covered sticker, and a code photographed at a steep angle all still work — and why the failures that do occur usually trace back to a missing quiet zone, weak contrast, an over-long payload, or damage to the corner scaffolding rather than the data itself. Respect those mechanics when you create codes, glance at the destination when you scan them, and the humble square will keep doing its quiet magic.
+
+## Frequently asked questions
+
+### How much damage can a QR code survive?
+
+It depends on the error-correction level chosen when the code was created: roughly 7% of codewords at level L, 15% at M, 25% at Q, and 30% at H. Damage to the finder patterns or format information is far more harmful than the same area lost in the middle, because the scanner needs that scaffolding to locate and interpret the code at all.
+
+### Why do QR codes with logos in the center still scan?
+
+The logo simply covers some data modules, and Reed-Solomon parity reconstructs the missing codewords — the same mechanism that repairs scratches. It works best with error level Q or H and a modest, centered logo. An oversized logo, or one reaching the corners, can exceed the correction budget and make the code unreadable.
+
+### What is the quiet zone, and why does it matter?
+
+It is the blank margin, four modules wide, surrounding the code. Scanners use it to separate the code from its background. Cropping it, or placing text and artwork inside it, is one of the most common causes of codes that look fine but refuse to scan.
+
+### Are QR codes safe to scan?
+
+Scanning itself only reads text; the risk is acting on it blindly. Check the destination URL your phone shows before opening it, be wary of stickers placed over printed codes, and never enter payment details or passwords on a page you reached from an unexpected code without verifying the address.
+
+### How small can a QR code be printed?
+
+It depends on the version (module count), print quality, and scanning distance. Fewer characters produce a lower version with larger modules that scan from farther away. A useful rule of thumb is a code width of at least one-tenth of the scanning distance, followed by a real-world test print scanned with more than one phone.
+
+## Try these free tools
+
+Create, test, and prepare your own codes with these free tools from Meridian Paragon — no sign-up needed, just open one and start:
+
+- [QR Code Generator](https://meridianparagon.com/qr-code-generator) — create a QR code for a link or text and download it ready to print or share.
+- [QR Code Scanner](https://meridianparagon.com/qr-code-scanner) — decode a QR code from an image to verify exactly what it contains before you publish it.
+- [Barcode Generator](https://meridianparagon.com/barcode-generator) — generate traditional one-dimensional barcodes for products and inventory labels.
+- [Image Resizer](https://meridianparagon.com/image-resizer) — resize your QR code image to the exact dimensions your document or label needs.
+- [Image Compressor](https://meridianparagon.com/image-compressor) — shrink image file sizes for faster-loading pages while keeping codes crisp.
+
+Try generating a code, scanning it back to verify the contents, and printing a test at final size — that small loop is the difference between a code that works in theory and one that works on the table.

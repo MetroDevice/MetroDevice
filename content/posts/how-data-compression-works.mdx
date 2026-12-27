@@ -1,0 +1,138 @@
+import { Callout } from '@/components/Callout';
+
+A photograph that should occupy 36 megabytes arrives as a 3-megabyte JPEG. A folder of documents shrinks to a tenth of its size inside a ZIP archive, then expands back byte-for-byte identical. A song that would fill a shelf of early hard drives streams to your phone in seconds. Compression is so woven into daily computing that we notice it only when it fails — the blurry image, the muffled call, the archive that will not shrink any further. Yet underneath sit some of the most elegant ideas in computer science: information theory, probability, dictionaries, transforms, and the deep fact that most data contains far less genuine information than its size suggests. This guide explains how data compression works, from the mathematics of entropy to the practical engineering of ZIP, PNG, JPEG, and MP3. We will distinguish lossless from lossy compression, see how Huffman coding and dictionary methods squeeze out redundancy, understand why some files refuse to shrink, and learn how to choose the right format for the job. By the end, file sizes will stop looking arbitrary and start looking inevitable.
+
+![Illustration of large colorful files being squeezed through a funnel compressor into a small archive box](/images/how-data-compression-works.jpg)
+
+## Why files can shrink at all: redundancy
+
+Compression is possible because real data is redundant: it contains patterns, repetitions, and predictability that a clever encoding can describe more briefly than the raw bytes. English text uses the letter e far more often than z, and the sequence "the" appears constantly. A photograph of a blue sky has thousands of neighboring pixels that are nearly identical. A spreadsheet column repeats the same city names. Raw formats store all of this naively, spending the same number of bits on the predictable and the surprising alike. Compression spends fewer bits on the predictable and reserves longer codes for the rare.
+
+The theoretical foundation is Claude Shannon's information theory, published in 1948. Shannon defined the entropy of a source as the average number of bits genuinely needed to represent each symbol, given how predictable the symbols are. A fair coin flip carries one bit of information. A coin that lands heads 99 percent of the time carries far less, because the outcome is mostly known in advance. Entropy sets a hard floor: no lossless method can compress below it on average, and good methods approach it. Every compressor you use is, at heart, a machine for estimating probabilities and encoding data near that floor.
+
+A crucial consequence follows immediately. Truly random data cannot be compressed, because randomness is maximal entropy — every bit is surprising. Encrypted data looks random by design, and already-compressed data has had its redundancy removed, so both resist further shrinking. When a ZIP archive of JPEG photos barely gets smaller, that is not a defective tool; it is mathematics asserting itself. The redundancy was already spent.
+
+<Callout title="The one-sentence summary" tone="green">
+Compression works because real data is predictable: encoders describe repeated patterns and probable symbols with fewer bits, approaching the entropy floor set by information theory, and random or already-compressed data has no redundancy left to remove.
+</Callout>
+
+## Lossless versus lossy: the great divide
+
+All compression splits into two families, and confusing them causes real-world damage, such as repeatedly re-saving a JPEG until it dissolves into blocks.
+
+**Lossless compression** reconstructs the original exactly, bit for bit. It is mandatory where every byte matters: program code, documents, spreadsheets, databases, and archival masters. ZIP, PNG, FLAC, and the gzip and zstd formats are lossless. Their ratios depend entirely on how much redundancy the data contains — text often shrinks to a third or less, while already-compressed media hardly shrinks at all.
+
+**Lossy compression** deliberately discards information judged least important to human perception, achieving ratios lossless methods cannot approach. JPEG throws away fine color detail your eye barely registers. MP3 and AAC discard sounds masked by louder neighboring sounds. H.264 and its successors discard enormous amounts of video detail. The result is not the original, but a perceptually convincing approximation. The trade is irreversible: once detail is discarded, no decompression can invent it back, and re-encoding a lossy file discards still more. Lossy formats are for final delivery to eyes and ears; lossless formats are for everything that must remain exact or be edited further.
+
+| Format | Type | Best for | Core idea |
+| --- | --- | --- | --- |
+| ZIP / gzip / zstd | Lossless | Documents, code, archives | Dictionary references plus entropy coding |
+| PNG | Lossless | Screenshots, graphics, transparency | Per-row prediction filters plus DEFLATE |
+| JPEG | Lossy | Photographs | Frequency transform, quantize detail, entropy coding |
+| MP3 / AAC | Lossy | Music and speech delivery | Psychoacoustic masking model |
+| FLAC | Lossless | Music archives | Prediction of samples plus entropy coding |
+| H.264 / AV1 | Lossy | Video delivery | Motion prediction between frames plus transforms |
+
+## Entropy coding: shorter codes for common symbols
+
+The oldest and still fundamental technique assigns variable-length codes to symbols according to their frequency: common symbols get short codes, rare symbols get long ones, and the average length drops below the fixed eight bits per byte. Morse code applied this intuition to letters long before computers, giving the frequent letter e a single dot.
+
+Huffman coding, devised by David Huffman in 1952, builds an optimal prefix code from symbol frequencies: repeatedly combine the two least frequent symbols into a group until a tree forms, then read each symbol's code from its path down the tree. Because no code is a prefix of another, the encoded stream can be decoded unambiguously without separators. Huffman coding is simple and fast, and it appears inside JPEG, MP3, DEFLATE, and many other formats.
+
+Its limitation is granularity: codes must be whole numbers of bits, so a symbol with probability 0.9, which ideally deserves a fraction of a bit, still costs a full bit. Arithmetic coding overcomes this by encoding an entire message as a single fractional number within an interval that narrows with each symbol, effectively spending fractional bits and approaching the entropy floor closely. Modern formats use refined descendants of this idea, such as asymmetric numeral systems (ANS), which achieve arithmetic-coding efficiency at Huffman-like speed and power formats including zstd and JPEG XL. The progression is a recurring theme in compression: better probability models plus better entropy coders equal smaller files.
+
+## Dictionary methods: say it once, reference it later
+
+Entropy coding exploits symbol frequencies but ignores context — it does not notice that "compression" has appeared forty times. Dictionary methods exploit repetition directly: when a sequence repeats, emit a short reference to its earlier occurrence instead of the sequence itself. The LZ77 algorithm, published by Abraham Lempel and Jacob Ziv in 1977, scans the data with a sliding window of recent history and replaces matches with a pair of numbers: how far back, and how long. LZ78 and its famous descendant LZW instead build an explicit dictionary of phrases seen so far. GIF used LZW; nearly everything else uses LZ77 variants.
+
+DEFLATE, the algorithm inside ZIP and PNG, combines both worlds: LZ77 finds repeated strings, then Huffman coding encodes the resulting literals and references efficiently. The widely used gzip format is DEFLATE with a small wrapper; zlib is the same core for streams. Newer general-purpose compressors such as zstd and Brotli push the same ideas much further with larger windows, smarter match finding, and ANS entropy coding, which is why zstd typically compresses both faster and smaller than gzip, and Brotli excels at web text. The lesson generalizes: the better a compressor models the structure of your data, the closer it gets to the entropy floor.
+
+You can feel these ideas with a tiny experiment. The following Python script compresses a repetitive text and a random text with the standard library and compares the results — the repetitive text collapses, the random text does not:
+
+```python
+import gzip
+import os
+
+repetitive = ("data compression removes redundancy. " * 500).encode()
+random_data = os.urandom(len(repetitive))
+
+for name, data in [("repetitive", repetitive), ("random", random_data)]:
+    compressed = gzip.compress(data)
+    ratio = len(compressed) / len(data)
+    print(f"{name}: {len(data)} bytes -> {len(compressed)} bytes ({ratio:.1%})")
+    assert gzip.decompress(compressed) == data  # lossless: exact round trip
+
+# Repetitive text shrinks to a few percent of its size.
+# Random data stays essentially the same size, sometimes slightly larger,
+# because it has no redundancy for the compressor to exploit.
+```
+
+Try modifying the script: compress English prose, then compress the compressed output a second time. The second pass gains almost nothing, demonstrating in one minute why zipping a ZIP is pointless.
+
+## Inside ZIP: an archive, not just a compressor
+
+ZIP is a container format as much as a compression method. Each file inside a ZIP archive is compressed individually, usually with DEFLATE, and stored with its own local header recording its name, sizes, and a CRC-32 checksum. A central directory at the end of the archive lists every entry and where it sits, which is why tools can show you a ZIP's contents instantly without decompressing anything, and why a damaged archive can sometimes be partially recovered file by file. The checksum lets extraction verify integrity, detecting corruption even though it cannot repair it.
+
+Because each file is compressed separately, ZIP cannot exploit redundancy between files. Solid archives, as offered by 7-Zip and RAR, compress all files as one stream, so repeated content across files is captured too — often a meaningful saving for source code or document collections, at the cost of slower random access to individual files. Modern ZIP tools may also use stronger algorithms than DEFLATE, such as bzip2, LZMA, or zstd, trading speed for ratio. For everyday use, the practical guidance is simple: ZIP for compatibility, solid 7z or zstd-based formats when size matters most, and never expect an archive of photos or videos to shrink much, because those files are already compressed.
+
+## Inside PNG: prediction before compression
+
+PNG is lossless, yet photographs saved as PNG are far larger than the same image as JPEG — while screenshots and diagrams often compress beautifully. The reason lies in PNG's design. Before DEFLATE ever sees the pixels, PNG applies a filter to each row: instead of storing raw pixel values, it stores differences from a prediction based on neighboring pixels — the pixel to the left, above, or an average. In graphics with flat colors, sharp edges, and text, those differences are mostly zero or tiny, and DEFLATE crushes them. In a photograph, sensor noise makes neighboring pixels differ unpredictably, the differences stay large and random-looking, and lossless compression stalls.
+
+This prediction-then-entropy pattern appears everywhere. FLAC predicts each audio sample from previous samples and encodes only the error. Lossless video codecs predict from previous frames. Even general compressors can be seen as predictors: a dictionary reference is a prediction that the upcoming bytes equal earlier ones. The better the prediction, the smaller the surprises, and the fewer bits needed to record them. Compression, viewed this way, is applied prediction.
+
+## Inside JPEG and MP3: discarding what you will not miss
+
+JPEG's pipeline shows lossy design at its most influential. The image is converted from RGB to a brightness channel and two color channels, and the color channels are typically downsampled, because human vision is far more sensitive to brightness detail than color detail. The image is divided into 8-by-8 blocks, and each block is transformed with the discrete cosine transform (DCT) into frequency coefficients: how much slow variation, how much rapid detail. Then comes the lossy step, quantization: coefficients are divided by values from a quantization table and rounded, so fine detail — high frequencies — is coarsely represented or zeroed entirely. Finally, the surviving coefficients are entropy-coded losslessly. The quality slider in your image editor scales the quantization table: higher quality, finer steps, larger files. The familiar blocky artifacts at low quality are the 8-by-8 grid showing through, and re-saving a JPEG re-quantizes already-quantized data, compounding the loss each time.
+
+MP3 applies the same philosophy to sound with a psychoacoustic model. Human hearing has masking effects: a loud tone makes nearby frequencies, and sounds just before and after it in time, inaudible. The encoder analyzes the audio in frequency bands, estimates what a listener cannot perceive, and spends its bit budget only on the audible remainder, entropy-coding the result with Huffman codes. AAC, Opus, and modern successors refine the model and the coding, delivering better quality at the same bitrate, but the principle is unchanged: model the perceiver, discard the imperceptible, encode the rest efficiently.
+
+Video codecs extend the idea across time. Most frames resemble their neighbors, so codecs store occasional complete keyframes and, for other frames, motion vectors describing how blocks moved plus a compressed correction for what prediction got wrong. That is why a static talking-head video compresses to a trickle while confetti, water, and camera shake — unpredictable in space and time — demand far more bits at the same quality.
+
+<Callout title="Never re-save a JPEG to edit it" tone="orange">
+Each JPEG save re-quantizes the image and discards more detail, and the losses accumulate visibly. Keep a lossless master (PNG, TIFF, or your editor's native format), edit that, and export a JPEG only as the final delivery copy.
+</Callout>
+
+## Why some files will not shrink, and other practical rules
+
+Armed with the model, the practical rules derive themselves. Text, code, logs, and uncompressed data compress dramatically; photos, videos, music, encrypted files, and existing archives barely move. Compress before encrypting, never after, because encryption destroys the patterns compression needs — this ordering matters in backups and secure transfers. Choose lossy formats only for final delivery to humans, and keep lossless masters for anything you will edit, print, or archive. For web delivery, modern formats such as WebP and AVIF for images, Opus for audio, and AV1 or H.265 for video generally beat their predecessors at equal quality, with compatibility as the deciding factor. And when a file refuses to shrink, believe it: the redundancy is already gone, and the only remaining lever is accepting lossy quality reduction or smaller dimensions.
+
+There is also a speed dimension. Compression level settings trade processor time for ratio: higher levels search harder for matches and model probabilities more carefully. Decompression is usually fast regardless, which is why formats are often designed asymmetrically — compress once, decompress a million times. zstd's appeal is precisely that it improves both sides of this trade over gzip for many workloads, which is why it has spread through databases, file systems, and package managers.
+
+## Conclusion
+
+Data compression is the art of describing data by its patterns rather than its bytes. Shannon's entropy tells us how small a lossless description can be; Huffman and arithmetic coding approach that floor for individual symbols; dictionary methods capture repetition across distance; prediction turns smooth data into small surprises; and lossy codecs add a model of human perception to discard what no one will miss. ZIP, PNG, JPEG, and MP3 are not arbitrary file extensions but different answers to the same question — what structure does this data have, and what may we safely throw away? Once you see that, you can predict which files will shrink, choose formats deliberately, and never again wonder why zipping a photo accomplished nothing.
+
+## Frequently asked questions
+
+### Why does zipping photos or videos barely reduce their size?
+
+Because JPEG, MP4, and similar formats are already compressed, with their redundancy removed and, in lossy formats, imperceptible detail already discarded. What remains looks close to random to a general-purpose compressor, and random data cannot be made smaller. To shrink such files further, you must re-encode them at lower quality or smaller dimensions.
+
+### What is the difference between lossless and lossy compression?
+
+Lossless compression reconstructs the original exactly, bit for bit, and suits documents, code, and archives. Lossy compression discards information judged imperceptible — fine color detail in JPEG, masked sounds in MP3 — achieving much smaller files that approximate the original. Lossy losses are permanent and accumulate if you re-encode.
+
+### How does Huffman coding save space?
+
+It assigns shorter bit codes to frequent symbols and longer codes to rare ones, based on their probabilities, instead of spending eight bits on every byte. Because the codes form a prefix-free tree, the stream decodes unambiguously. Modern formats refine the idea with arithmetic coding and asymmetric numeral systems to spend fractional bits per symbol.
+
+### Should I compress before or after encrypting a file?
+
+Always compress first, then encrypt. Compression needs visible patterns and redundancy, while good encryption makes data indistinguishable from random, leaving nothing for a compressor to exploit. Compressing an encrypted file typically gains nothing and can even make it slightly larger.
+
+### Which image format should I use: PNG or JPEG?
+
+Use JPEG (or WebP/AVIF where supported) for photographs, where lossy compression gives dramatically smaller files at indistinguishable quality. Use PNG for screenshots, diagrams, logos, and anything with text, sharp edges, or transparency, where its lossless prediction filters excel and JPEG artifacts would be obvious. Keep a lossless master if you plan to edit later.
+
+## Try these free tools
+
+Put the ideas in this article to work with free tools from Meridian Paragon — no sign-up needed, just open one and start:
+
+- [Image Compressor](https://meridianparagon.com/image-compressor) — shrink photographs and graphics for the web while keeping them sharp.
+- [Video Compressor](https://meridianparagon.com/video-compressor) — reduce video file size for easier sharing and uploading.
+- [Audio Compressor](https://meridianparagon.com/audio-compressor) — compress music and voice recordings to a fraction of their original size.
+- [Base64 Encoder](https://meridianparagon.com/base64-encoder) — encode binary data as text and see how representation choices change size.
+- [SHA Hash Generator](https://meridianparagon.com/sha-hash-generator) — generate checksums to verify that a decompressed file matches the original.
+
+Try compressing a photo and a screenshot and compare the savings — hands-on practice is the fastest way to make these concepts stick.

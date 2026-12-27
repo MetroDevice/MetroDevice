@@ -1,0 +1,125 @@
+import { Callout } from '@/components/Callout';
+
+Connect to coffee-shop Wi-Fi, tap one button in a VPN app, and suddenly websites think you are in another city, your internet provider can no longer see which sites you visit, and your traffic crosses the public internet inside an encrypted tunnel. Virtual private networks have moved from corporate IT departments into everyday consumer life, marketed with promises of privacy, security, and access to content from other regions. Some of those promises are real, some are exaggerated, and a few are flatly misleading. This guide explains how VPNs actually work — the tunnel, the encryption, the IP address change — what they genuinely protect you from, and just as importantly, what a VPN cannot do, so you can judge the marketing against the mechanism.
+
+![Illustration of a laptop sending glowing data through an encrypted tunnel across a world map to a distant server](/images/how-vpns-work.jpg)
+
+## First, what happens without a VPN
+
+To understand what a VPN changes, start with an ordinary connection. When your laptop loads a website, it asks a DNS server to translate the site's name into an IP address, then opens a connection directly to that address. Your internet service provider (ISP) carries every packet and can observe the destination IP addresses you contact, the DNS names you look up (if you use its resolver), the timing and volume of your traffic, and — for the shrinking minority of sites still using plain HTTP — the actual content. On public Wi-Fi, the local network operator and potentially other users nearby occupy a similar vantage point. Meanwhile, the website sees your public IP address, which reveals your approximate location and identifies your ISP, and can use it for geo-restrictions, pricing, or tracking alongside cookies.
+
+Modern HTTPS already encrypts the content of your connection to a website, so your ISP generally cannot read your messages, passwords, or page contents on a properly secured site. What remains visible is metadata: which services you connect to, when, and how much data flows. A VPN is best understood as a tool that relocates and narrows that metadata visibility — not as a cloak of total invisibility.
+
+## The tunnel: encapsulation explained
+
+A VPN creates an encrypted tunnel between your device and a VPN server operated by your provider (or your employer). Technically, this is encapsulation: your original packets — destined for a website, a mail server, or a game — are wrapped inside new packets addressed to the VPN server, encrypted, and sent across the internet. The VPN server unwraps them, forwards them to their real destinations from its own IP address, receives the replies, re-encrypts them, and sends them back through the tunnel to you.
+
+From the outside, your ISP sees only a single encrypted stream between you and the VPN server: it knows you are using a VPN, how much data you move, and when, but not which sites are inside the tunnel or what the traffic contains. From the website's perspective, the visitor is the VPN server, with its IP address and location. Your device behaves as if it were plugged into the VPN server's network — which is precisely the original corporate use case: an employee at home appears, to company systems, as if sitting in the office, able to reach internal servers that are not exposed to the public internet at all.
+
+## Encryption and the protocols that provide it
+
+The tunnel's protection comes from encryption negotiated when the connection is established. Your device and the server authenticate each other, agree on session keys, and then encrypt every packet with a fast symmetric cipher, typically AES-256 or ChaCha20, while integrity checks ensure packets are not altered in transit. If someone intercepts the tunnel traffic — on public Wi-Fi, for instance — they get ciphertext they cannot read or undetectably modify.
+
+Several protocols implement this idea, and the differences matter:
+
+| Protocol | Typical basis | Strengths | Notes |
+| --- | --- | --- | --- |
+| WireGuard | Modern cryptography, small codebase | Very fast, simple, strong security design | The modern default in many consumer VPNs |
+| OpenVPN | TLS with configurable ciphers | Battle-tested, flexible, widely supported | Slower than WireGuard, larger codebase |
+| IKEv2/IPsec | IPsec standard | Stable on mobile, reconnects quickly when networks change | Built into many operating systems |
+| L2TP/IPsec | Older tunneling plus IPsec | Broad legacy compatibility | Slower; largely superseded |
+| PPTP | Legacy protocol from the 1990s | Fast because security is weak | Considered insecure; avoid |
+
+WireGuard's appeal is instructive: a lean design with a small, auditable codebase and modern primitives, which translates into high throughput and quick connections. OpenVPN remains respected for its maturity and configurability. The practical advice is simple: use WireGuard or OpenVPN (or IKEv2 on mobile), and treat any service still pushing PPTP as a red flag.
+
+<Callout title="The one-sentence summary" tone="green">
+A VPN encrypts your traffic to a server run by the VPN provider and forwards it from there, so your local network and ISP see only the tunnel, websites see the server's IP address, and your trust shifts from your ISP to the VPN provider.
+</Callout>
+
+## The IP address change, and its limits
+
+Because websites see the VPN server's IP address, a VPN changes your apparent location to wherever that server sits. This is why VPNs can access region-locked streaming catalogs or services while traveling, and why they can bypass some network-level blocks. It is also why the effect is fragile: streaming platforms actively identify and block IP ranges belonging to known VPN providers, and a website can still identify you through account logins, cookies, browser fingerprinting, and payment details. Changing your IP address changes one signal among many.
+
+The same mechanism explains a common disappointment: a VPN does not make you anonymous. The VPN provider knows your real IP address and can, in principle, observe your destinations just as your ISP could. You have not eliminated the observer; you have chosen a different one. That is why provider trustworthiness — jurisdiction, business model, independently audited no-logs claims, and a track record under legal pressure — is the real product being sold. A free VPN that cannot explain how it pays for servers is likely monetizing something else, and your traffic data is the obvious candidate.
+
+## DNS, leaks, and the kill switch
+
+A VPN is only as complete as its handling of the details. DNS lookups are the classic weak point: if your device keeps asking your ISP's resolver to translate site names while the rest of your traffic goes through the tunnel, your ISP still learns every site you visit — a DNS leak. Well-built VPN clients route DNS through the tunnel to the provider's resolvers. Similar leaks can occur with IPv6 traffic if the tunnel only handles IPv4, or with WebRTC in browsers revealing local addresses in some configurations.
+
+A kill switch addresses a different failure: if the tunnel drops unexpectedly — Wi-Fi hiccup, server restart — your device would normally fall back to the direct connection, exposing traffic you intended to protect. A kill switch blocks network traffic entirely until the tunnel is re-established. For anyone whose reason for using a VPN is safety rather than convenience, the kill switch and leak protection are not optional extras; they are the difference between the promise and the reality.
+
+You can sanity-check your own setup from the command line and the browser. The commands below show your public IP address and test how a name resolves; run them with the VPN off and on, and the answers should change completely.
+
+```bash
+# What public IP address do websites see?
+curl https://api.ipify.org
+echo
+
+# Which DNS server answers, and what address does a name resolve to?
+nslookup example.com
+
+# Trace the first hops of the route (the first hop should be the tunnel)
+traceroute -m 3 example.com
+```
+
+If the IP address does not change when the VPN connects, or the DNS server still belongs to your ISP, the tunnel is not doing what the app's green icon claims.
+
+## What a VPN genuinely protects against
+
+Used with realistic expectations, a VPN provides real benefits. On untrusted networks — hotel, airport, and café Wi-Fi — it prevents local eavesdropping and tampering with your traffic beyond what HTTPS already covers, including metadata and any non-HTTPS stragglers. It prevents your ISP from building a profile of the sites you visit for advertising or resale, a practice that is legal in some jurisdictions. It can circumvent censorship and network filtering that blocks sites by destination, which is a lifeline in restrictive environments. For remote work, a corporate VPN remains a standard way to reach internal systems safely. And it lets travelers reach home-region services that would otherwise refuse foreign IP addresses.
+
+Notice the pattern: in each case, the VPN protects the path between you and the VPN server, or changes which network you appear to be on. Those are meaningful, bounded guarantees.
+
+## What a VPN cannot do
+
+The limits are equally concrete. A VPN does not protect you from the websites you log into: if you sign into your email or social account, the service knows exactly who you are regardless of IP address. It does not stop tracking cookies, browser fingerprinting, or the data collection built into apps. It does not make malware safe, phishing pages honest, or weak passwords strong; downloading a malicious file through an encrypted tunnel delivers the malware securely. It does not hide you from a determined adversary who can observe both ends of the tunnel and correlate timing and volume — a capability attributed to well-resourced state actors, against which tools like Tor are designed instead. And it does not guarantee anonymity from the provider itself, whose logging practices you must take on trust and audit reports.
+
+Performance is the everyday cost. Routing traffic through an extra server adds latency, and encryption adds processing overhead; a nearby, uncongested server on a modern protocol minimizes both, while a distant, overloaded one can make video calls and gaming noticeably worse. A VPN can occasionally improve speeds when an ISP throttles specific services, since the ISP can no longer identify the traffic — but the general rule is a modest speed tax in exchange for the tunnel's benefits.
+
+<Callout title="The trust shift nobody advertises" tone="orange">
+A VPN does not remove the party who can see your destinations; it replaces your ISP with the VPN provider. Choose that provider as carefully as you would choose anyone you hand your browsing metadata to — and be skeptical of "military-grade anonymity" claims that no tunnel alone can deliver.
+</Callout>
+
+## Choosing and using a VPN wisely
+
+Start with your actual goal. For public Wi-Fi safety and ISP privacy, any reputable provider with WireGuard, a kill switch, leak protection, and an audited no-logs policy suffices. For streaming or travel access, server locations and reliability against platform blocks matter more. For corporate access, use exactly what your employer provides. Prefer providers that accept scrutiny: published audits, transparent ownership, open-source clients, and a jurisdiction whose laws you understand. Enable the kill switch, verify DNS behavior with the checks above, keep the client updated, and remember that HTTPS, strong unique passwords, and two-factor authentication protect the things a VPN never touches.
+
+Also consider whether you need a VPN at all for a given task. Reading news at home over HTTPS on a trusted connection gains little from a tunnel. The same reading on airport Wi-Fi, or from a network that blocks the publication, gains a great deal. Context, not habit, should drive the switch.
+
+## Conclusion
+
+A VPN is an encrypted tunnel to someone else's network: it hides your destinations and content from your local network and ISP, presents the VPN server's IP address to websites, and shifts your trust to the provider operating that server. Within those bounds it is a genuinely useful tool for untrusted Wi-Fi, ISP profiling, censorship circumvention, remote work, and region access. Beyond them — anonymity, malware, tracking by the sites you log into — it does nothing, and marketing that suggests otherwise is selling a feeling rather than a mechanism. Understand the tunnel, verify it with simple checks, choose the provider deliberately, and a VPN becomes what it should be: one well-understood layer in a broader security practice.
+
+## Frequently asked questions
+
+### Does a VPN make me anonymous online?
+
+No. It hides your IP address from websites and your destinations from your ISP, but the VPN provider can see both your real address and your traffic's destinations, and websites can still identify you through logins, cookies, and fingerprinting. For stronger anonymity, tools designed for that purpose, such as Tor, are the appropriate category — with their own trade-offs.
+
+### Will a VPN slow down my internet connection?
+
+Usually somewhat, because traffic takes a detour through the VPN server and encryption adds overhead. With a nearby server and a modern protocol such as WireGuard, the difference is often small enough to ignore for browsing and streaming. Distant or overloaded servers, and older protocols, produce noticeably higher latency.
+
+### Is a free VPN safe to use?
+
+Treat free VPNs with suspicion. Servers and bandwidth cost money, so a free service is funded somehow — advertising, data collection, or worse. A few reputable providers offer limited free tiers as a funnel to paid plans, which is a comprehensible model. An unknown free VPN asking for broad permissions is a risk, not a bargain.
+
+### What is a DNS leak and why does it matter?
+
+A DNS leak occurs when your device resolves website names through your ISP's DNS servers instead of through the VPN tunnel, revealing every site you visit even though the traffic itself is encrypted. Good VPN clients route DNS inside the tunnel; you can verify with a DNS leak test or the nslookup command shown earlier.
+
+### Do I still need HTTPS if I use a VPN?
+
+Yes. The VPN encrypts traffic between you and the VPN server; HTTPS encrypts it between you and the website, including the leg beyond the VPN server. Without HTTPS, the VPN provider and networks beyond it could read or alter your traffic. The two protections cover different segments and complement each other.
+
+## Try these free tools
+
+Put the ideas in this article to work with free tools from Meridian Paragon — no sign-up needed, just open one and start:
+
+- [What Is My IP](https://meridianparagon.com/what-is-my-ip) — see the public IP address websites see, with your VPN off and on.
+- [IP Lookup](https://meridianparagon.com/ip-lookup) — look up details about any IP address, including its network and approximate location.
+- [DNS Lookup](https://meridianparagon.com/dns-lookup) — check DNS records and see how domain names resolve to addresses.
+- [Password Generator](https://meridianparagon.com/password-generator) — create strong, unique passwords for the accounts a VPN cannot protect.
+- [Password Strength Checker](https://meridianparagon.com/password-strength-checker) — test how resistant your passwords are to guessing and cracking.
+
+Try checking your IP address before and after connecting to a VPN — hands-on practice is the fastest way to make these concepts stick.

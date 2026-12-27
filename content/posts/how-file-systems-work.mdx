@@ -1,0 +1,151 @@
+import { Callout } from '@/components/Callout';
+
+You delete a file, empty the trash, and a recovery tool still brings it back. You copy a tiny text file onto a huge drive and the free space drops by far more than the file size. You rename a 4-gigabyte video instantly, yet moving that same video to another drive takes minutes. None of this is magic, and none of it is a bug. It is the visible surface of a file system: the layer of software that turns a raw storage device — millions or billions of identically sized blocks with no names, no folders, and no meaning — into the tidy world of files, directories, permissions, and timestamps you use every day. This guide explains how file systems really work underneath that tidy surface. We will look at blocks and allocation, inodes and directories, hard links and symbolic links, journaling and copy-on-write, fragmentation, and the exact reason deleted data so often survives. By the end, everyday mysteries like instant renames, wasted space, and recoverable deletions will read as obvious consequences of a design you understand.
+
+![Illustration of a cutaway hard drive, a folder tree, and index cards pointing to scattered data blocks](/images/how-file-systems-work.jpg)
+
+## The problem: a disk is just numbered blocks
+
+Strip away the operating system and a storage device is brutally simple. A solid-state drive or hard disk exposes a long sequence of fixed-size blocks, each identified only by a number. There is no concept of a name, a folder, a photograph, or a document. There is only block 0, block 1, block 2, and so on, each holding a few hundred or a few thousand bytes. Something has to impose order on that sequence, remember which blocks belong together, give that collection a human name, record who may read it, and keep all of that bookkeeping consistent even if power fails halfway through a write. That something is the file system.
+
+A useful mental model is a vast warehouse divided into identical storage bins. The bins themselves carry no labels about what belongs together. Instead, a meticulous clerk keeps a ledger: this collection of bins forms one item, that collection forms another, here is who owns each collection, and here is a directory of names pointing to ledger entries. Reading a file means consulting the ledger, finding the bin numbers, and fetching them in order. Writing means finding free bins, storing the data, and updating the ledger. Deleting, crucially, usually means only crossing out the ledger entry — a detail that explains data recovery, as we will see.
+
+Every mainstream file system — ext4 and Btrfs and XFS on Linux, APFS on macOS, NTFS on Windows — implements some version of this clerk-and-ledger idea, differing in details, performance trade-offs, and safety guarantees. Learning the shared model once lets you reason about all of them.
+
+## Blocks, clusters, and allocation
+
+File systems do not allocate space byte by byte. They allocate in units called blocks (on Windows, clusters), commonly 4 kilobytes on modern systems. A file that is one byte long still occupies a full block, because the block is the smallest unit the ledger tracks. This explains the familiar gap between a file's size and its size on disk: thousands of small files waste, on average, half a block each in internal fragmentation. It also explains why copying many tiny files can feel slower and consume more space than copying one large file of the same total bytes.
+
+To find free blocks quickly, the file system maintains an allocation map — classically a bitmap, one bit per block, marking free or used. When you save a file, the allocator scans for free bits, chooses blocks, marks them used, and records them in the file's ledger entry. Good allocators try to place a file's blocks contiguously and near related files, because sequential access is faster, especially on spinning disks where a read head must physically move. On solid-state drives there is no moving head, but contiguity still helps through larger, more efficient transfers and better readahead.
+
+How the ledger records block locations matters for large files. Older designs listed block pointers directly in the ledger entry, with indirect blocks — blocks full of pointers to other blocks — for files too big to list directly. Modern systems such as ext4 and XFS instead use extents: compact records saying, in effect, this file occupies blocks 500,000 through 501,999. One extent can describe a huge contiguous run, so metadata stays small and lookup stays fast. When a file is fragmented into many scattered runs, it needs many extents, and reading it involves more bookkeeping and more seeks.
+
+<Callout title="The one-sentence summary" tone="green">
+A file system is a ledger over numbered blocks: directories map names to ledger entries, ledger entries map files to blocks, and most surprising file behavior follows from the fact that names, metadata, and data are stored separately.
+</Callout>
+
+## Inodes: the ledger entry for every file
+
+On Unix-like systems the ledger entry is called an inode, short for index node. Every file, directory, and symbolic link has exactly one inode, identified by an inode number unique within that file system. The inode stores nearly everything about a file except its name and its contents: the file type, permissions, owner and group, size, timestamps, link count, and the pointers or extents locating the data blocks. NTFS uses a similar structure, the Master File Table record; APFS uses its own object model, but the principle — one metadata record per file — is universal.
+
+The most important consequence is that a file's name does not live in its inode. Names live in directories. A directory is itself a file whose contents are a table mapping names to inode numbers. When you open a path such as `/home/you/notes.txt`, the kernel walks the tree: it reads the root directory to find `home`, reads that directory to find `you`, and reads that directory to find `notes.txt`, arriving finally at an inode number. Only then does it read the inode and follow its extents to the data.
+
+This separation explains several everyday facts. Renaming a file within the same file system is instant regardless of size, because only a directory entry changes; no data moves. Moving a file within the same drive is equally instant for the same reason, while moving across drives is a copy followed by a delete, because the destination has its own blocks and its own ledger. And two different names can point to the very same inode — which brings us to links.
+
+## Hard links, symbolic links, and the link count
+
+A hard link is simply an additional directory entry pointing to an existing inode. Both names are equal citizens; neither is the original. The inode's link count records how many directory entries reference it. Deleting one name decrements the count, and the file's data is only freed when the count reaches zero and no process still has the file open. Hard links cannot span file systems, because inode numbers are only meaningful within one, and they are generally not allowed for directories, to keep the tree from developing cycles.
+
+A symbolic link, or symlink, is different: it is a tiny file whose contents are a path. Following a symlink means reading that path and starting the lookup again. Symlinks can point anywhere, including to files that do not exist, which is why a broken symlink is possible while a broken hard link is not. The distinction matters in practice for backups, deployments, and disk-usage accounting: a tool that follows symlinks may count the same data twice or wander outside the tree you intended, while hard-linked files share storage so completely that deleting one name frees no space at all.
+
+You can see inodes, link counts, and block usage directly from a terminal. The following commands are safe, read-only ways to explore your own system:
+
+```bash
+# Show inode numbers alongside names
+ls -li
+
+# Full metadata for one file: inode, links, size, blocks, timestamps
+stat notes.txt
+
+# Create a hard link and a symbolic link, then compare them
+ln notes.txt notes-hardlink.txt
+ln -s notes.txt notes-symlink.txt
+ls -li notes.txt notes-hardlink.txt notes-symlink.txt
+
+# File system type, block size, and free inode count
+df -T .
+df -i .
+```
+
+Notice in the output that the hard link shares the original's inode number and raises its link count, while the symlink has its own inode and a size equal to the length of the path it stores. That single experiment teaches more about file systems than pages of description.
+
+## Permissions, ownership, and timestamps
+
+Because metadata lives in the inode, so do access rules. Unix permissions grant read, write, and execute rights to three audiences: the owner, the owning group, and everyone else. For a regular file, execute means the file may be run as a program. For a directory, the meanings shift: read lets you list names, execute lets you traverse into it and access files whose names you know, and write lets you create, delete, or rename entries. This is why deleting a file depends on write permission for its directory, not for the file itself — deletion edits the directory's table.
+
+Timestamps also live in the inode: modification time records when contents last changed, access time when contents were last read (many systems update this lazily for performance, using relatime or noatime mount options), and change time when metadata itself changed. Extended attributes add further named metadata, used for things like security labels and, on some systems, checksums or stored thumbnails. When you copy a file, tools must work deliberately to preserve these details, because a plain copy creates a brand-new inode with fresh metadata and copies only the bytes.
+
+| Concept | Where it lives | What it explains |
+| --- | --- | --- |
+| Data blocks | Storage device | File contents, allocated in fixed-size units |
+| Inode | File system metadata | Permissions, size, timestamps, block locations |
+| Directory | A special file | Mapping from names to inode numbers |
+| Allocation bitmap | File system metadata | Which blocks are free or used |
+| Journal | Reserved log area | Recovery after a crash without full scans |
+| Link count | Inode | When deleted data is actually freed |
+
+## Journaling: surviving a crash mid-write
+
+Updating a file is rarely a single write. Creating a file might require allocating blocks, writing data, creating an inode, adding a directory entry, and updating the bitmap and free-space counters. If power fails between those steps, the ledger can become inconsistent: blocks marked used but owned by nobody, a directory entry pointing to a half-written inode, or a file whose size claims data that never reached the disk. Early file systems responded with a full consistency check at boot — the infamous fsck that could take hours on large volumes — and even then, recent work could be lost or corrupted.
+
+Journaling solves this with a write-ahead log, the same idea databases use. Before changing metadata in place, the file system writes a description of the intended change into a dedicated journal area and ensures that record is safely on disk. Only then does it apply the change to the main structures. After a crash, recovery replays the journal: any transaction that made it into the log is completed, and any that did not is discarded, restoring consistency in seconds. ext4, NTFS, and XFS are all journaling file systems.
+
+There is a subtlety worth knowing. Most journaling systems journal metadata by default, not file contents, because journaling everything would roughly halve write throughput. That guarantees the file system structure survives a crash, but the last moments of file data may be missing or stale after an abrupt power loss. This is why serious applications — databases, editors with atomic save, package managers — write to a temporary file, flush it to disk with fsync, and then rename it over the original. The rename is a single metadata operation, so readers see either the complete old file or the complete new one, never a torn mixture. When you hear advice to save atomically, this journaling reality is the reason.
+
+<Callout title="Why your editor saves the way it does" tone="orange">
+Writing directly over a file risks a half-written result if power fails, because metadata journaling protects the file system's structure, not necessarily your latest bytes. Writing a temporary file, flushing it, and renaming it into place makes the update atomic: old or new, never in between.
+</Callout>
+
+## Copy-on-write: Btrfs, APFS, and snapshots
+
+A newer family of file systems takes a different approach to consistency and gains remarkable features in the process. In a copy-on-write design, data is never overwritten in place. Modifying a block writes the new version to a fresh location and updates the pointers above it, up to a new root. The old blocks remain untouched until nothing references them. Btrfs and ZFS on Linux and servers, and APFS on Apple devices, all work this way.
+
+Because old versions linger until freed, snapshots become nearly free: a snapshot is just a preserved root pointer, capturing the entire file system at an instant without copying data. Cloning a file can likewise share blocks until one copy changes, at which point only the changed blocks diverge. Checksums stored alongside data let these systems detect silent corruption — bit rot — and, when redundancy exists, repair it. The costs are real too: heavy random overwriting can fragment files, and metadata overhead is higher. But the direction of travel is clear, and understanding copy-on-write explains why modern systems offer instant snapshots and why free-space numbers sometimes behave unexpectedly until old snapshots are deleted.
+
+## Fragmentation, TRIM, and solid-state realities
+
+Fragmentation means a file's blocks are scattered rather than contiguous. On a spinning hard disk this was a serious performance problem, because the read head had to seek repeatedly; defragmentation tools rearranged blocks into contiguous runs. Modern allocators prevent most fragmentation by reserving space and choosing blocks intelligently, and on SSDs there is no seek penalty, so classic defragmentation is unnecessary and merely wears the drive.
+
+SSDs introduce their own conversation between file system and hardware. Flash memory cannot overwrite a page in place; it must erase a larger block first, and a controller manages this behind the scenes with wear leveling and garbage collection. The TRIM command lets the file system tell the SSD which blocks are no longer in use, so the controller can reclaim them efficiently instead of preserving dead data. This is another reason deleted files on a modern SSD are far harder to recover than on a hard disk: TRIM actively erases the evidence, often within moments.
+
+## Why deleted files can be recovered
+
+Now the opening mystery resolves itself. Deleting a file typically does three small metadata things: remove the directory entry, decrement the link count, and — when the count reaches zero — mark the inode and its blocks as free in the allocation map. The data blocks themselves are not wiped. They sit intact until the allocator hands them to a new file and they are overwritten. Recovery tools exploit exactly this: they scan for orphaned inodes and recognizable file signatures in free space, and reconstruct what they can. The longer the drive stays in use after deletion, the more likely the blocks have been reused and the recovery is partial or impossible.
+
+This has a security flip side. Deleting is not destroying. For genuinely sensitive data, the reliable answers are full-disk encryption from the start — so freed blocks contain only ciphertext — or a deliberate secure erase appropriate to the medium, recognizing that SSD wear leveling makes overwriting a specific file unreliable. For ordinary purposes, the practical lesson runs the other way: if you delete something precious, stop writing to that drive immediately and run recovery from another device, because every new write may claim the very blocks you hope to save.
+
+<Callout title="Deleted does not mean gone" tone="orange">
+Deletion removes the name and frees the blocks for reuse; it does not scrub the contents. That is why recovery works, why it works best immediately, and why encryption — not deletion — is the real protection for sensitive data on a drive you retire.
+</Callout>
+
+## Choosing and caring for a file system
+
+For most people the choice is made by the operating system, and the defaults are good: NTFS on Windows, APFS on Apple devices, ext4 or Btrfs on Linux. The decisions that remain yours are operational. Keep some free space — allocators fragment and slow down as a volume fills, and copy-on-write systems especially need breathing room. Let the operating system run its maintenance, including TRIM on SSDs. Back up with the understanding that a file system, however clever, is not a backup: journaling and checksums protect against crashes and corruption, not against deletion, theft, or ransomware. And when something behaves strangely — a rename that is instant, a delete that frees nothing, a copy that loses permissions — ask which of the three layers, name, inode, or blocks, your action actually touched. The answer is almost always there.
+
+## Conclusion
+
+A file system is a disciplined fiction layered over numbered blocks: directories map names to inodes, inodes describe files and locate their blocks, bitmaps track free space, journals and copy-on-write keep the whole structure consistent through crashes, and deletion merely strikes entries from the ledger while the data awaits reuse. Once you see the three separate layers — names, metadata, and contents — the everyday puzzles of computing stop being puzzles. Renames are instant because names are cheap. Recovery works because deletion is lazy. Permissions behave as they do because they guard the ledger, not the bytes. That mental model will serve you on every operating system you ever use.
+
+## Frequently asked questions
+
+### What is an inode, in simple terms?
+
+An inode is the file system's ledger record for one file: it stores the file's type, permissions, owner, size, timestamps, link count, and where its data blocks are. It does not store the file's name — names live in directories, which map each name to an inode number.
+
+### Why does renaming a huge file happen instantly?
+
+Because a rename only edits a directory entry, changing the name that points to the file's inode. The data blocks do not move at all, so the operation costs the same whether the file is a kilobyte or a hundred gigabytes. Moving a file to a different drive is slow because that requires copying every block to a new file system.
+
+### Can deleted files always be recovered?
+
+No. Recovery works only while the freed blocks have not been reused and overwritten. Continued use of the drive, and TRIM on solid-state drives, quickly destroy the leftover data. If you need recovery, stop writing to the drive at once; if you need deletion to be permanent, rely on encryption or a proper secure erase instead.
+
+### What is the difference between a hard link and a symbolic link?
+
+A hard link is another name for the same inode, so both names share the same data and metadata, and the file survives until the last name is removed. A symbolic link is a small file containing a path, which the system follows to find the target; it can point across drives and can break if the target moves or disappears.
+
+### What does journaling actually protect?
+
+Journaling protects the file system's own structure. By logging intended metadata changes before applying them, the system can replay or discard incomplete transactions after a crash and return to a consistent state in seconds. It does not guarantee that your most recent file contents survived, which is why careful applications save atomically with a temporary file, a flush, and a rename.
+
+## Try these free tools
+
+Put the ideas in this article to work with free tools from Meridian Paragon — no sign-up needed, just open one and start:
+
+- [Chmod Calculator](https://meridianparagon.com/chmod-calculator) — convert between symbolic and numeric Unix permissions and see exactly who can read, write, or execute a file.
+- [EXIF Viewer Remover](https://meridianparagon.com/exif-viewer-remover) — inspect and strip the metadata stored inside image files before you share them.
+- [Image Compressor](https://meridianparagon.com/image-compressor) — shrink image files so they occupy fewer blocks and transfer faster.
+- [Video Compressor](https://meridianparagon.com/video-compressor) — reduce large video files to a size that is easier to store and share.
+- [Audio Compressor](https://meridianparagon.com/audio-compressor) — compress audio files while keeping them clear and listenable.
+
+Try calculating permissions for a file you own, or checking what metadata one of your photos carries — hands-on practice is the fastest way to make these concepts stick.
