@@ -54,6 +54,14 @@ import HowVectorDatabasesWork from './posts/how-vector-databases-work.mdx';
 import HowConcurrencyWorks from './posts/how-concurrency-and-multithreading-work.mdx';
 import How5gNetworksWork from './posts/how-5g-networks-work.mdx';
 import HowComputationalPhotographyWorks from './posts/how-computational-photography-works.mdx';
+import MeridianParagonFreeToolsGuide from './posts/meridianparagon-free-online-tools-guide.mdx';
+import MeridianParagonPdfTools from './posts/meridianparagon-pdf-tools-guide.mdx';
+import MeridianParagonImageTools from './posts/meridianparagon-image-tools-guide.mdx';
+import MeridianParagonDeveloperTools from './posts/meridianparagon-developer-tools-guide.mdx';
+import MeridianParagonPrivacyTools from './posts/meridianparagon-privacy-browser-based-tools.mdx';
+import MeridianParagonVideoAudioTools from './posts/meridianparagon-video-audio-tools-guide.mdx';
+import MeridianParagonCalculators from './posts/meridianparagon-calculators-converters-guide.mdx';
+import MeridianParagonForStudentsTeams from './posts/meridianparagon-for-students-freelancers-teams.mdx';
 
 export type Category =
   | 'Artificial Intelligence'
@@ -531,6 +539,70 @@ export const posts: Post[] = [
     description: 'How phones merge many frames into one great photo: HDR, night mode, portrait depth, super-resolution and AI enhancement.',
     category: 'Systems & Hardware', date: '2026-12-28', readTime: 16, author: AUTHOR,
     authorInitials: INITIALS, image: '/images/how-computational-photography-works.jpg', popular: 86, Content: HowComputationalPhotographyWorks,
+  },
+  {
+    slug: 'meridianparagon-free-online-tools-guide',
+    tags: ['MeridianParagon', 'MeridianParagon tools', 'free online tools', 'online tools'],
+    title: 'MeridianParagon: 383 Free Online Tools in One Private Browser Workspace',
+    description: 'Meet MeridianParagon, the free online tools platform with 383 MeridianParagon tools across 18 categories — PDF, image, video, developer, calculator and AI tools that run privately in your browser with no sign-up.',
+    category: 'Web Development', date: '2026-12-28', readTime: 13, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/meridianparagon-free-online-tools-guide.jpg', popular: 99, Content: MeridianParagonFreeToolsGuide,
+  },
+  {
+    slug: 'meridianparagon-pdf-tools-guide',
+    tags: ['MeridianParagon', 'MeridianParagon tools', 'free online tools', 'PDF tools', 'merge PDF'],
+    title: 'MeridianParagon PDF Tools: Merge, Split, Compress, Convert and Sign PDFs Free in Your Browser',
+    description: 'The 34 MeridianParagon PDF tools explained: merge, split, compress, convert PDF to Word, OCR, sign, protect and watermark — free online tools with no uploads and no sign-up.',
+    category: 'Web Development', date: '2026-12-28', readTime: 13, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/meridianparagon-pdf-tools-guide.jpg', popular: 97, Content: MeridianParagonPdfTools,
+  },
+  {
+    slug: 'meridianparagon-image-tools-guide',
+    tags: ['MeridianParagon', 'MeridianParagon tools', 'free online tools', 'image tools', 'background remover'],
+    title: 'MeridianParagon Image Tools: Remove Backgrounds, Compress, Resize and Convert Photos Free Online',
+    description: 'Explore 43 MeridianParagon image tools: AI background remover, image compressor, resizer, HEIC to JPG, EXIF remover and more free online tools that never upload your photos.',
+    category: 'Web Development', date: '2026-12-28', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/meridianparagon-image-tools-guide.jpg', popular: 95, Content: MeridianParagonImageTools,
+  },
+  {
+    slug: 'meridianparagon-developer-tools-guide',
+    tags: ['MeridianParagon', 'MeridianParagon tools', 'free online tools', 'developer tools', 'JSON formatter'],
+    title: 'MeridianParagon Developer Tools: 52 Free Online Tools for JSON, Regex, JWT, APIs and More',
+    description: 'A tour of 52 MeridianParagon developer tools — JSON formatter, regex tester, JWT decoder, UUID generator, API tester and cron tools — free online tools that keep tokens and secrets in your browser.',
+    category: 'Programming', date: '2026-12-28', readTime: 12, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/meridianparagon-developer-tools-guide.jpg', popular: 98, Content: MeridianParagonDeveloperTools,
+  },
+  {
+    slug: 'meridianparagon-privacy-browser-based-tools',
+    tags: ['MeridianParagon', 'MeridianParagon tools', 'free online tools', 'privacy', 'browser-based tools'],
+    title: 'Why MeridianParagon Tools Run in Your Browser: Private Free Online Tools With No Uploads and No Sign-Up',
+    description: 'How MeridianParagon tools protect your privacy: WebAssembly, Canvas and in-browser AI process files on your own device, so these free online tools need no uploads, no account and no watermarks.',
+    category: 'Cybersecurity', date: '2026-12-28', readTime: 15, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/meridianparagon-privacy-browser-based-tools.jpg', popular: 96, Content: MeridianParagonPrivacyTools,
+  },
+  {
+    slug: 'meridianparagon-video-audio-tools-guide',
+    tags: ['MeridianParagon', 'MeridianParagon tools', 'free online tools', 'video tools', 'audio tools'],
+    title: 'MeridianParagon Video and Audio Tools: Compress, Convert, Trim and Record Free in Your Browser',
+    description: '35 video and 25 audio MeridianParagon tools: video compressor, converter, trimmer, screen recorder, audio converter and noise reducer — free online tools with no uploads or watermarks.',
+    category: 'Web Development', date: '2026-12-28', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/meridianparagon-video-audio-tools-guide.jpg', popular: 93, Content: MeridianParagonVideoAudioTools,
+  },
+  {
+    slug: 'meridianparagon-calculators-converters-guide',
+    tags: ['MeridianParagon', 'MeridianParagon tools', 'free online tools', 'calculators', 'converters'],
+    title: 'MeridianParagon Calculators and Converters: 95 Free Online Tools for Everyday Math, Health, Dates and Units',
+    description: '63 calculators and 32 converters among the MeridianParagon tools: age, percentage, BMI, currency, unit and time zone free online tools with instant results and transparent formulas.',
+    category: 'Programming', date: '2026-12-28', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/meridianparagon-calculators-converters-guide.jpg', popular: 91, Content: MeridianParagonCalculators,
+  },
+  {
+    slug: 'meridianparagon-for-students-freelancers-teams',
+    tags: ['MeridianParagon', 'MeridianParagon tools', 'free online tools', 'students', 'freelancers'],
+    title: 'MeridianParagon for Students, Freelancers and Small Teams: Free Online Tools That Replace a Dozen Subscriptions',
+    description: 'How students, freelancers and small teams use MeridianParagon tools every day — word counter, grammar checker, invoice generator, QR codes and PDF tools, all free online tools with no sign-up.',
+    category: 'Programming', date: '2026-12-28', readTime: 12, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/meridianparagon-for-students-freelancers-teams.jpg', popular: 94, Content: MeridianParagonForStudentsTeams,
   },
 ];
 
