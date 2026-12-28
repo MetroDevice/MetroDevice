@@ -38,6 +38,14 @@ import HowQrCodesWork from './posts/how-qr-codes-work.mdx';
 import HowRecommendationSystemsWork from './posts/how-recommendation-systems-work.mdx';
 import HowFileSystemsWork from './posts/how-file-systems-work.mdx';
 import HowDataCompressionWorks from './posts/how-data-compression-works.mdx';
+import HowTcpUdpWork from './posts/how-tcp-and-udp-work.mdx';
+import HowTwoFactorAuthWorks from './posts/how-two-factor-authentication-works.mdx';
+import HowAsyncAwaitWorks from './posts/how-async-await-works-in-javascript.mdx';
+import HowComputerVisionWorks from './posts/how-computer-vision-works.mdx';
+import HowRamWorks from './posts/how-ram-works.mdx';
+import RestVsGraphqlApis from './posts/rest-vs-graphql-apis.mdx';
+import HowDataBackupsWork from './posts/how-data-backups-work-3-2-1-rule.mdx';
+import HowMalwareWorks from './posts/how-malware-works.mdx';
 
 export type Category =
   | 'Artificial Intelligence'
@@ -387,6 +395,70 @@ export const posts: Post[] = [
     description: 'Lossless vs lossy compression, Huffman coding and dictionaries — how ZIP, PNG and MP3 make files smaller.',
     category: 'Data & Databases', date: '2026-12-28', readTime: 12, author: AUTHOR,
     authorInitials: INITIALS, image: '/images/how-data-compression-works.jpg', popular: 88, Content: HowDataCompressionWorks,
+  },
+  {
+    slug: 'how-tcp-and-udp-work',
+    tags: ['TCP', 'UDP', 'networking protocols', 'internet'],
+    title: 'How TCP and UDP Work: Reliable Streams, Fast Datagrams and Choosing the Right Protocol',
+    description: 'Handshakes, acknowledgements, congestion control and datagrams — how TCP guarantees delivery, why UDP is faster, and how to choose between them.',
+    category: 'Web Development', date: '2026-12-28', readTime: 15, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-tcp-and-udp-work.jpg', popular: 94, Content: HowTcpUdpWork,
+  },
+  {
+    slug: 'how-two-factor-authentication-works',
+    tags: ['two-factor authentication', 'TOTP', 'passkeys', 'account security'],
+    title: 'How Two-Factor Authentication Works: TOTP Codes, Passkeys and Stopping Account Takeovers',
+    description: 'TOTP codes, SMS, hardware keys and passkeys explained — how two-factor authentication works and which method protects you best.',
+    category: 'Cybersecurity', date: '2026-12-28', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-two-factor-authentication-works.jpg', popular: 96, Content: HowTwoFactorAuthWorks,
+  },
+  {
+    slug: 'how-async-await-works-in-javascript',
+    tags: ['JavaScript', 'async await', 'promises', 'event loop'],
+    title: 'How Async/Await Works in JavaScript: Promises, the Event Loop and Non-Blocking Code',
+    description: 'Promises, the event loop, microtasks and async/await syntax — how JavaScript handles asynchronous code without blocking.',
+    category: 'Programming', date: '2026-12-28', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-async-await-works-in-javascript.jpg', popular: 95, Content: HowAsyncAwaitWorks,
+  },
+  {
+    slug: 'how-computer-vision-works',
+    tags: ['computer vision', 'object detection', 'convolutional networks', 'AI'],
+    title: 'How Computer Vision Works: From Pixels and Convolutions to Object Detection',
+    description: 'Pixels, convolutions, feature maps and object detection — how computers learn to see, classify and locate objects in images.',
+    category: 'Artificial Intelligence', date: '2026-12-28', readTime: 13, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-computer-vision-works.jpg', popular: 92, Content: HowComputerVisionWorks,
+  },
+  {
+    slug: 'how-ram-works',
+    tags: ['RAM', 'DRAM', 'memory', 'computer hardware'],
+    title: 'How RAM Works: DRAM Cells, Memory Channels, Latency and How Much You Really Need',
+    description: 'DRAM cells, refresh cycles, channels, latency and capacity — how RAM works and how much memory your computer really needs.',
+    category: 'Systems & Hardware', date: '2026-12-28', readTime: 17, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-ram-works.jpg', popular: 91, Content: HowRamWorks,
+  },
+  {
+    slug: 'rest-vs-graphql-apis',
+    tags: ['REST', 'GraphQL', 'APIs', 'web development'],
+    title: 'REST vs GraphQL: Endpoints, Queries, Over-Fetching and Choosing an API Style',
+    description: 'Endpoints versus queries, over-fetching, caching and versioning — a practical comparison of REST and GraphQL for building APIs.',
+    category: 'Web Development', date: '2026-12-28', readTime: 15, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/rest-vs-graphql-apis.jpg', popular: 90, Content: RestVsGraphqlApis,
+  },
+  {
+    slug: 'how-data-backups-work-3-2-1-rule',
+    tags: ['backups', '3-2-1 rule', 'snapshots', 'data recovery'],
+    title: 'How Data Backups Work: The 3-2-1 Rule, Snapshots and Restoring After Disaster',
+    description: 'The 3-2-1 backup rule, snapshots, incremental backups and restore testing — how to protect data from loss, failure and ransomware.',
+    category: 'Data & Databases', date: '2026-12-28', readTime: 15, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-data-backups-work-3-2-1-rule.jpg', popular: 89, Content: HowDataBackupsWork,
+  },
+  {
+    slug: 'how-malware-works',
+    tags: ['malware', 'ransomware', 'viruses', 'cybersecurity'],
+    title: 'How Malware Works: Viruses, Ransomware, Trojans and How Modern Defenses Stop Them',
+    description: 'Viruses, worms, trojans and ransomware explained — how malware spreads, what it does, and how modern defenses stop it.',
+    category: 'Cybersecurity', date: '2026-12-28', readTime: 12, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-malware-works.jpg', popular: 93, Content: HowMalwareWorks,
   },
 ];
 
