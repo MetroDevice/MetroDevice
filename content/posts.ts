@@ -70,6 +70,14 @@ import HowLithiumIonBatteriesWork from './posts/how-lithium-ion-batteries-work.m
 import HowSatelliteInternetWorks from './posts/how-satellite-internet-works.mdx';
 import HowTypescriptTypeCheckingWorks from './posts/how-typescript-type-checking-works.mdx';
 import HowVideoCodecsWork from './posts/how-video-codecs-work.mdx';
+import HowQuantumComputingWorks from './posts/how-quantum-computing-works.mdx';
+import HowGpsWorks from './posts/how-gps-works.mdx';
+import HowFiberOpticInternetWorks from './posts/how-fiber-optic-internet-works.mdx';
+import HowMessageQueuesWork from './posts/how-message-queues-work.mdx';
+import HowLoadBalancersWork from './posts/how-load-balancers-work.mdx';
+import HowBluetoothWorks from './posts/how-bluetooth-works.mdx';
+import HowAiAgentsWork from './posts/how-ai-agents-work.mdx';
+import HowZeroTrustSecurityWorks from './posts/how-zero-trust-security-works.mdx';
 
 export type Category =
   | 'Artificial Intelligence'
@@ -675,6 +683,70 @@ export const posts: Post[] = [
     description: 'How a 4K stream fits through your connection: spatial and temporal compression, GOP structure, quantization, and H.264 vs H.265 vs VP9 vs AV1 compared.',
     category: 'Systems & Hardware', date: '2026-12-28', readTime: 17, author: AUTHOR,
     authorInitials: INITIALS, image: '/images/how-video-codecs-work.jpg', popular: 90, Content: HowVideoCodecsWork,
+  },
+  {
+    slug: 'how-quantum-computing-works',
+    tags: ['quantum computing', 'qubits', 'entanglement', 'error correction'],
+    title: 'How Quantum Computing Works: Qubits, Entanglement, Error Correction and Real Limits',
+    description: 'Inside quantum computers: superposition, entanglement, quantum gates, Shor and Grover algorithms, error correction, hardware types and what they cannot do yet.',
+    category: 'Systems & Hardware', date: '2026-12-29', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-quantum-computing-works.jpg', popular: 95, Content: HowQuantumComputingWorks,
+  },
+  {
+    slug: 'how-gps-works',
+    tags: ['GPS', 'satellites', 'trilateration', 'navigation', 'atomic clocks'],
+    title: 'How GPS Works: Satellites, Atomic Clocks, Trilateration and Relativity',
+    description: 'How your phone knows where it is: GPS satellite signals, trilateration, atomic clocks, relativity corrections, error sources and Galileo, GLONASS and BeiDou.',
+    category: 'Systems & Hardware', date: '2026-12-29', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-gps-works.jpg', popular: 94, Content: HowGpsWorks,
+  },
+  {
+    slug: 'how-fiber-optic-internet-works',
+    tags: ['fiber optic', 'FTTH', 'DWDM', 'undersea cables', 'broadband'],
+    title: 'How Fiber Optic Internet Works: Light in Glass, DWDM, Undersea Cables and FTTH',
+    description: 'How fiber carries the internet: total internal reflection, single-mode vs multimode, wavelength multiplexing, amplifiers, undersea cables and fiber to the home.',
+    category: 'Systems & Hardware', date: '2026-12-29', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-fiber-optic-internet-works.jpg', popular: 93, Content: HowFiberOpticInternetWorks,
+  },
+  {
+    slug: 'how-message-queues-work',
+    tags: ['message queues', 'Kafka', 'RabbitMQ', 'event-driven', 'microservices'],
+    title: 'How Message Queues Work: Kafka, RabbitMQ, Delivery Guarantees and Dead Letter Queues',
+    description: 'The backbone of event-driven systems: producers, consumers, pub/sub, delivery guarantees, idempotency, ordering, backpressure and Kafka vs RabbitMQ vs SQS.',
+    category: 'Data & Databases', date: '2026-12-29', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-message-queues-work.jpg', popular: 92, Content: HowMessageQueuesWork,
+  },
+  {
+    slug: 'how-load-balancers-work',
+    tags: ['load balancer', 'high availability', 'nginx', 'scaling', 'web architecture'],
+    title: 'How Load Balancers Work: L4 vs L7, Health Checks, Algorithms and Global Traffic',
+    description: 'How websites stay up under load: Layer 4 vs Layer 7 balancing, algorithms, health checks, sticky sessions, TLS termination and global load balancing.',
+    category: 'Web Development', date: '2026-12-29', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-load-balancers-work.jpg', popular: 93, Content: HowLoadBalancersWork,
+  },
+  {
+    slug: 'how-bluetooth-works',
+    tags: ['Bluetooth', 'BLE', 'wireless audio', 'pairing', 'codecs'],
+    title: 'How Bluetooth Works: Frequency Hopping, BLE, Pairing, Profiles and Audio Codecs',
+    description: 'The radio in your earbuds explained: 2.4 GHz frequency hopping, Bluetooth Low Energy vs Classic, secure pairing, profiles, SBC to LDAC codecs and range.',
+    category: 'Systems & Hardware', date: '2026-12-29', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-bluetooth-works.jpg', popular: 91, Content: HowBluetoothWorks,
+  },
+  {
+    slug: 'how-ai-agents-work',
+    tags: ['AI agents', 'LLM', 'tool use', 'ReAct', 'automation'],
+    title: 'How AI Agents Work: Tool Use, Planning Loops, Memory, Guardrails and Limits',
+    description: 'Beyond chatbots: how AI agents plan, call tools, remember context, work in multi-agent teams and stay safe with guardrails, evaluation and human approval.',
+    category: 'Artificial Intelligence', date: '2026-12-29', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-ai-agents-work.jpg', popular: 96, Content: HowAiAgentsWork,
+  },
+  {
+    slug: 'how-zero-trust-security-works',
+    tags: ['zero trust', 'ZTNA', 'microsegmentation', 'identity security', 'BeyondCorp'],
+    title: 'How Zero Trust Security Works: Never Trust, Always Verify, Explained',
+    description: 'Why the network perimeter died: identity as the perimeter, device trust, microsegmentation, ZTNA, BeyondCorp and a practical zero trust roadmap.',
+    category: 'Cybersecurity', date: '2026-12-29', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-zero-trust-security-works.jpg', popular: 94, Content: HowZeroTrustSecurityWorks,
   },
 ];
 
