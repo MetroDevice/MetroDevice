@@ -1,0 +1,118 @@
+import { Callout } from '@/components/Callout';
+
+A developer's day is quietly filled with tiny transformations. A minified JSON payload from an API needs to become readable before anyone can debug it. A regular expression has to be tested against real strings before it ships. A JWT from a failing login flow needs decoding to see whether it expired or was issued for the wrong audience. A cron schedule has to be translated into plain English before it is trusted with a nightly job. None of these tasks is the product you are building, yet each one can stall you for ten minutes if the right utility is not within reach, and that is precisely the territory MeridianParagon was designed for. MeridianParagon is a free online tools platform at meridianparagon.com offering 383 tools across 18 categories, and its developer category alone contains 52 MeridianParagon tools covering JSON, regex, encoding, tokens, identifiers, hashing, APIs, scheduling, permissions, SQL, timestamps, and code formatting. There is no sign-up, no paywall, and no watermark logic applied to your output. Most MeridianParagon tools run privately in your browser using client-side TypeScript and WebAssembly, which is not a cosmetic detail for developers: it means the tokens, payloads, and secrets you paste into these free online tools are processed on your own machine instead of being sent to an unknown server. The interface is responsive on phone, tablet, and desktop with light and dark themes, so the same toolbox is available during an incident on a laptop or a quick check from a phone. This guide tours the 52 developer tools in depth and shows how they fit into daily workflows.
+
+![Illustration of a code editor window with glowing JSON brackets, regex symbols and terminal elements on a dark background with cyan and green accents](/images/meridianparagon-developer-tools-guide.jpg)
+
+## Why browser-local matters more for developers than anyone
+
+Every profession pastes sensitive material into online tools, but developers paste the crown jewels: bearer tokens, API keys, session cookies, customer payloads, password hashes, and connection strings. Sending that material to a random website that processes it server-side is a genuine security incident waiting for a log file. The defining choice behind MeridianParagon tools is that most of them execute locally in your browser. The page and its code download to your device, and your input is transformed there by client-side TypeScript and WebAssembly. The token you decode never travels to MeridianParagon's servers, because the decoding mathematics happens in the tab you are looking at.
+
+This is also why MeridianParagon can be free with no sign-up and still be trustworthy for this category. There is no account database of your pasted payloads, no history feature quietly retaining secrets, and no server-side processing bill that needs to be recovered by locking features behind a plan. A small number of tools on the platform are inherently network-bound, such as the URL shortener, pastebin, dynamic QR codes, shopping list sync, and live DNS, SSL, ASN, and status checks, and those use edge APIs because the network is the point. Developer utilities like formatters, decoders, and generators are not in that group, and keeping them local is a deliberate part of the MeridianParagon design.
+
+<Callout title="Paste tokens like you mean it" tone="green">
+Because MeridianParagon developer tools run in your browser, decoding a JWT, formatting a payload, or hashing a test value does not send that material to a server. Still treat real production secrets with respect: prefer test tokens where you can, and rotate anything you have pasted into tools you do not trust.
+</Callout>
+
+## JSON tools: format, validate, diff, schema, and convert
+
+JSON is the default language of APIs, configuration, and structured logs, and it is miserable to read in its raw transported form: one endless line, escaped quotes, no indentation. The MeridianParagon JSON formatter turns that wall of text into indented, syntax-highlighted structure you can actually reason about, while the validator pinpoints the exact position of a syntax error instead of leaving you to hunt for a missing comma by eye. When two payloads disagree, the JSON diff tool highlights what changed between them, which is the fastest way to answer the eternal question of what the staging environment sends that production does not.
+
+Beyond reading, MeridianParagon tools cover shaping JSON. A schema generator infers a JSON Schema from a sample document, giving you a starting point for validation contracts and documentation. Converters move data between JSON and neighbouring formats such as YAML, XML, and CSV, which is the unglamorous glue work of integrating systems that were never designed to meet. Minification runs in the other direction when payload size matters. Because all of this happens locally, you can format a real customer payload during an incident without creating a compliance problem, then close the tab and leave nothing behind. For teams, that combination of speed and locality is why free online tools like these end up pinned in browser bookmarks next to the staging dashboard.
+
+## Regex, encoding, and the text transformation bench
+
+Regular expressions are write-only code on a bad day, which is why a regex tester with live highlighting is one of the most-used MeridianParagon tools. You type a pattern, paste representative strings, and watch matches light up as you iterate, instead of deploying and praying. The regex generator helps from the other direction, building common patterns for emails, URLs, dates, and similar shapes so you start from something sane. Testing against edge cases, empty strings, unicode names, plus signs in email addresses, is where patterns earn their keep, and a dedicated tester makes that discipline cheap.
+
+Around regex sits the encoding bench. The Base64 encoder and decoder handle the format that carries binary data through text channels, from embedded images to email attachments to token segments. URL encoding and parsing untangle percent-encoded query strings and show you the parameters hiding inside a long link. HTML entity tools, hex and binary converters, and case converters fill the gaps. Individually these MeridianParagon tools are small; collectively they remove dozens of micro-interruptions from a working week, and because they run locally, encoded credentials and signed URLs can be inspected without being broadcast to a third party.
+
+| Job | MeridianParagon tool | Why it helps |
+| --- | --- | --- |
+| Read a minified API response | JSON Formatter | Indentation and highlighting make structure visible |
+| Find a JSON syntax error | JSON Validator | Exact error position instead of manual hunting |
+| Compare two payloads | JSON Diff | Changed fields highlighted side by side |
+| Test a pattern safely | Regex Tester | Live match highlighting on real strings |
+| Inspect a login token | JWT Decoder | Header, claims, and expiry in plain view |
+| Schedule a recurring job | Cron Expression Generator | Build and explain schedules in plain English |
+| Fix file permissions | Chmod Calculator | Numeric and symbolic modes kept in sync |
+| Read a Unix timestamp | Timestamp Converter | Seconds and milliseconds to human dates |
+
+## Tokens, identifiers, and hashing without leaking secrets
+
+Authentication debugging lives and dies on token inspection. The MeridianParagon JWT decoder splits a JSON Web Token into its header, payload, and signature, and renders the claims readably: issuer, audience, subject, issued-at, and expiry. Most login bugs announce themselves right there, an expired token, a clock-skewed issued-at time, an audience meant for a different service. Decoding is not verification, and MeridianParagon tools are honest about that distinction, but for diagnosis, reading the claims locally is exactly what you need, and doing it in the browser means a live session token is never transmitted to a decoding service.
+
+Identifier generation is the neighbouring chore. The UUID generator produces standard universally unique identifiers for database keys, request tracing, and test fixtures, alongside ULID and NanoID options for teams that prefer sortable or shorter identifiers. Hash and HMAC tools compute digests for checksum verification and webhook signature checks, and bcrypt support covers password hashing experiments and cost-factor tuning. These are precisely the operations where a server-side tool would be a liability: you should never send a real password or a signing secret to a website to see what hash comes out. MeridianParagon keeps the computation in your browser with client-side code and WebAssembly, so the secret stays on your machine while the mathematics still gets done.
+
+<Callout title="Decoding is not verifying" tone="orange">
+A JWT decoder shows you what a token claims, not whether the claim is genuine. Anyone can craft a token with impressive-looking claims. Use MeridianParagon tools to inspect and debug, and let your server verify signatures with the proper key before trusting any of it.
+</Callout>
+
+## APIs, cron, chmod, SQL, and timestamps: operations in the browser
+
+The operational half of the developer category is where MeridianParagon tools save the most calendar time. The API tester lets you compose requests, set headers, and inspect responses without standing up a full client, which is ideal for checking whether an endpoint behaves as documented. The cron expression generator and explainer work in both directions: build a schedule from friendly choices, or paste an existing expression and read back, in plain English, that it runs at 02:30 on weekdays, so nobody discovers a misread schedule from a 3 a.m. alert. The chmod calculator keeps numeric and symbolic Unix permissions in sync, ending the mental arithmetic of read, write, and execute bits for owner, group, and others. The SQL formatter turns a compressed query from a log file into readable, indented SQL you can review. The timestamp converter translates Unix seconds and milliseconds into human dates and back, across time zones, which is the difference between guessing when a token expired and knowing.
+
+Supporting tools round out the bench: code beautifiers and minifiers for JavaScript, CSS, and HTML, a diff checker for comparing any two blocks of text, generators for .gitignore and .htaccess files, and a webhook tester for observing what a third-party service actually sends. Each is a small, focused page, and that focus is the point of MeridianParagon as a platform of free online tools: you open the exact utility, do the transformation, and get back to building, instead of configuring an application to do a ten-second job.
+
+## Daily workflows with MeridianParagon developer tools
+
+Individually useful tools become a system when they chain. Here are three ordinary developer situations handled end to end with MeridianParagon tools, entirely in the browser.
+
+```text
+Debugging a failing login:
+1. JWT Decoder        - read the claims, check expiry and audience
+2. Timestamp Converter - convert the expiry claim to a readable date
+3. Base64 Encoder     - inspect individual token segments if needed
+4. API Tester         - replay the request with a fresh token
+
+Shipping a scheduled job safely:
+1. Cron Expression Generator - build the schedule from plain choices
+2. Cron Explainer            - read it back in English to confirm
+3. Chmod Calculator          - set script permissions correctly
+4. UUID Generator            - mint an idempotency key for the job
+
+Reviewing an integration payload:
+1. JSON Formatter  - make the raw response readable
+2. JSON Validator  - confirm it is well-formed
+3. JSON Diff       - compare against the previous version
+4. SQL Formatter   - tidy the query found in the logs
+5. Diff Checker    - verify the config change line by line
+```
+
+Notice the pattern: no installs, no accounts, no secrets leaving the machine, and no feature locked behind a plan. That is the MeridianParagon proposition across all 383 tools in 18 categories, and the developer category shows it at its sharpest, because developers are the users most able to judge whether a tool respects their material. Responsive design and light and dark themes sound like polish, but during an incident at midnight, a tool that loads instantly, matches your editor theme, and works from your phone while you walk to your desk is not polish. It is the difference between using the safe local tool and pasting a token into whatever search result loaded first.
+
+## Frequently asked questions
+
+### Are MeridianParagon developer tools really free with no sign-up?
+
+Yes. MeridianParagon is a free online tools platform with 383 tools across 18 categories, and the 52 developer tools are free to use without creating an account. There is no paywall on output and no trial that expires. You open the tool, paste your input, and copy the result, whether that is formatted JSON, a decoded JWT, or a generated UUID.
+
+### Is it safe to paste tokens and secrets into MeridianParagon tools?
+
+Most MeridianParagon tools run privately in your browser using client-side TypeScript and WebAssembly, so inputs such as JWTs, payloads, and test secrets are processed on your own device rather than sent to a server. Only inherently network-bound tools, like the URL shortener, pastebin, dynamic QR codes, shopping list sync, and live DNS, SSL, ASN, and status checks, use edge APIs. As a habit, still prefer test credentials where possible and rotate real secrets that have been exposed anywhere.
+
+### What can the MeridianParagon JSON tools do besides formatting?
+
+MeridianParagon tools cover the full JSON lifecycle: formatting for readability, validation with exact error positions, diffing two documents to highlight changes, generating a JSON Schema from a sample, converting between JSON and formats like YAML, XML, and CSV, and minifying when size matters. All of it runs locally, so real API payloads can be inspected during debugging without uploading customer data.
+
+### Can MeridianParagon explain a cron expression I inherited?
+
+Yes. The MeridianParagon cron tools work in both directions: the generator builds an expression from friendly schedule choices, and the explainer translates an existing expression back into plain English. That second direction is the one that prevents incidents, because you can confirm exactly when an inherited job will run before it runs at an unexpected hour.
+
+### Do MeridianParagon developer tools work on mobile and in dark mode?
+
+MeridianParagon is responsive across phone, tablet, and desktop and offers light and dark themes, so the developer tools are usable during on-call moments away from your desk. A timestamp conversion, a JWT check, or a chmod calculation from your phone is often enough to confirm a diagnosis before you sit down at a full workstation.
+
+## Try these free MeridianParagon tools
+
+- [JSON Formatter](https://meridianparagon.com/json-formatter)
+- [Regex Tester](https://meridianparagon.com/regex-tester)
+- [Base64 Encoder](https://meridianparagon.com/base64-encoder)
+- [UUID Generator](https://meridianparagon.com/uuid-generator)
+- [JWT Decoder](https://meridianparagon.com/jwt-decoder)
+- [API Tester](https://meridianparagon.com/api-tester)
+- [Cron Expression Generator](https://meridianparagon.com/cron-expression-generator)
+- [Chmod Calculator](https://meridianparagon.com/chmod-calculator)
+- [SQL Formatter](https://meridianparagon.com/sql-formatter)
+- [Timestamp Converter](https://meridianparagon.com/unix-timestamp-converter)
+
+Keep MeridianParagon bookmarked next to your staging dashboard, and the next payload, pattern, token, or schedule that needs untangling is one free, private, in-browser tool away.
