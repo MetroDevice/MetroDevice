@@ -1,0 +1,141 @@
+import { Callout } from '@/components/Callout';
+
+A traditional database answers questions about exact values: find the row where the email equals this string, or where the price is below fifty. A vector database answers a different kind of question entirely: find the items most *similar* to this one. That shift sounds small, but it is the engine behind semantic search, recommendation systems, image retrieval, anomaly detection, and the retrieval step that grounds modern AI chatbots in real documents. Instead of matching keywords, a vector database stores every item as a point in a high-dimensional space, where distance means difference in meaning, and then finds the nearest points to a query in milliseconds, even when there are hundreds of millions of them. This guide explains where those points come from, how similarity is measured, why exact search collapses at scale, and how approximate algorithms such as HNSW and IVF make nearest-neighbor search fast enough for production systems.
+
+![Illustration of colorful data points clustered in a glowing three-dimensional space, connected by a network of graph edges, with a bright query point finding its nearest neighbors](/images/how-vector-databases-work.jpg)
+
+## From meaning to numbers: embeddings
+
+The foundation of a vector database is the **embedding**: a list of numbers, typically between a few hundred and a few thousand dimensions, produced by a machine-learning model. An embedding model reads a piece of text, an image, an audio clip, or a user profile and outputs a vector that captures its semantic content. The magic property is geometric: items with similar meaning land near each other in the space, and items with different meaning land far apart, even if they share no words at all.
+
+Consider three sentences: "The cat sat on the mat", "A kitten rested on the rug", and "Quarterly revenue grew by twelve percent". A keyword search for "cat" finds only the first sentence. An embedding model, however, places the first two sentences close together, because it has learned from enormous amounts of text that cats and kittens, sitting and resting, mats and rugs belong to similar contexts. The finance sentence lands in a completely different region. Nobody programmed those relationships explicitly; they emerge from training objectives that push related items together and unrelated items apart.
+
+Modern embedding models come in several families. Text models such as those built on transformer architectures convert sentences or whole documents into vectors. Multimodal models embed images and text into the *same* space, so a photo of a beach and the caption "a beach at sunset" end up as neighbors, enabling search-by-description over image libraries. Recommendation systems learn embeddings for users and products, so that "people who liked this" becomes a nearest-neighbor query. In every case, the database itself does not understand meaning; it trusts the geometry the model created.
+
+Two practical details matter. First, dimensionality is a trade-off: more dimensions can capture finer distinctions but cost more memory and slower distance calculations. A million vectors of 1,536 dimensions stored as 32-bit floats occupy roughly six gigabytes before any index overhead, which is why compression techniques matter at scale. Second, embeddings are only comparable when they come from the same model. Switching embedding models means re-embedding the entire collection, because the coordinate systems are unrelated. Teams that ignore this end up with a database full of points from two different universes, and search quality silently collapses.
+
+<Callout title="The one-sentence summary" tone="green">
+An embedding turns meaning into geometry, and a vector database is a machine for finding the closest points in that geometry, fast.
+</Callout>
+
+## Measuring similarity: distance metrics
+
+Once items are points, "similar" must be defined precisely. Three metrics dominate.
+
+**Cosine similarity** measures the angle between two vectors, ignoring their lengths. It ranges from -1 (opposite directions) through 0 (unrelated) to 1 (identical direction). Cosine is the default for text embeddings because it focuses on the *direction* of meaning rather than magnitude, which often correlates with uninteresting factors such as document length. Many systems normalize every vector to unit length at insert time, after which cosine similarity and dot product become the same calculation.
+
+**Dot product** (inner product) multiplies corresponding components and sums them. It rewards both alignment and magnitude, which is useful when magnitude carries information, for example in recommendation models where a longer user vector might encode stronger preferences. It is also the fastest metric to compute, which matters when it runs billions of times.
+
+**Euclidean distance** (L2) is the straight-line distance between points, the familiar geometry of school mathematics extended to hundreds of dimensions. It suits cases where absolute position matters, such as some image and audio embeddings, and it is the metric many classic algorithms were designed around.
+
+| Metric | What it measures | Range | Typical use |
+| --- | --- | --- | --- |
+| Cosine similarity | Angle between vectors | -1 to 1 | Text and semantic search |
+| Dot product | Alignment times magnitude | Unbounded | Recommendations, normalized vectors |
+| Euclidean (L2) | Straight-line distance | 0 to infinity | Image, audio, spatial embeddings |
+
+Choosing the wrong metric does not produce errors; it produces quietly worse results. The embedding model's documentation almost always specifies the metric it was trained for, and following it is the single easiest quality win available.
+
+## Why exact search does not scale
+
+The obvious way to find nearest neighbors is brute force: compare the query vector against every stored vector, keep the top k closest. This is called exact k-nearest-neighbor search, and for small collections it is perfectly fine. A few thousand vectors can be scanned in well under a millisecond.
+
+The problem is arithmetic. Each distance calculation touches every dimension, so the cost of one query is proportional to the number of vectors multiplied by the number of dimensions. With ten million vectors of 768 dimensions, a single query needs roughly 7.7 billion multiply-add operations. Even with SIMD instructions and multiple cores, that is far too slow for an interactive search box, and it gets worse linearly as the collection grows. Worse still, high-dimensional spaces behave strangely: distances concentrate, meaning the nearest and farthest points are not dramatically different in distance, which breaks many classic spatial data structures such as kd-trees that work beautifully in two or three dimensions.
+
+The industry answer is **approximate nearest-neighbor (ANN) search**: accept that the true top ten might occasionally be missed, in exchange for speed improvements of a hundred to a thousand times. In practice, recall of 95 to 99 percent, meaning the approximate results overlap the exact results almost entirely, is achievable with latencies measured in single-digit milliseconds. For search and recommendation, where the "correct" answer is itself fuzzy, that trade is overwhelmingly worth it.
+
+## HNSW: navigating a graph of neighbors
+
+The most popular ANN algorithm today is **HNSW**, short for Hierarchical Navigable Small World. Its idea is elegant: build a graph where each vector is a node connected to some of its nearest neighbors, then answer queries by walking the graph, always moving toward whichever neighbor is closer to the query, like following a trail of increasingly warm clues.
+
+The "hierarchical" part borrows from skip lists. Vectors are assigned to layers at random, with each higher layer containing exponentially fewer nodes. The top layer is a sparse express network with long-range links, allowing the search to cross the space in a few big hops. As the search descends layer by layer, links become shorter and more local, refining the position until the bottom layer, which contains every vector, yields the final nearest neighbors. The result is search time that grows roughly logarithmically with collection size rather than linearly.
+
+Two parameters control HNSW behavior. **M** sets how many neighbors each node links to; higher M means a denser graph, better recall, more memory, and slower inserts. **efSearch** controls how many candidates the search keeps in its working set; raising it improves recall at the cost of latency, and because it is a query-time knob, the same index can serve both fast-and-good-enough traffic and slower high-recall traffic. A third parameter, efConstruction, does the same job during index building.
+
+HNSW's strengths are excellent recall, very fast queries, and natural support for incremental inserts: new vectors simply join the graph. Its weaknesses are memory consumption, since the graph links add overhead on top of the raw vectors, and the fact that deletions are awkward; most implementations mark nodes as deleted and clean up lazily. For many production workloads, especially those that fit in RAM, HNSW is the default choice, and it powers the vector search features inside several general-purpose databases as well as dedicated vector stores.
+
+## IVF and quantization: dividing and compressing
+
+The other great family of ANN techniques is **IVF**, or inverted file index, often combined with **product quantization (PQ)**. IVF begins by clustering the vectors, typically with k-means, into thousands of cells, each represented by a centroid. At query time, the system compares the query only against the centroids, selects the few most promising cells (controlled by a parameter called nprobe), and scans only the vectors inside those cells. If the collection is split into ten thousand cells and the query probes eight of them, roughly 99.9 percent of the data is never touched.
+
+Product quantization attacks the memory problem. It splits each vector into sub-vectors and replaces each sub-vector with the ID of the nearest entry in a small learned codebook, compressing, for example, a 768-dimensional float vector of about three kilobytes into a few dozen bytes. Distances are then approximated from precomputed tables, which is both memory-efficient and surprisingly fast. The cost is accuracy: quantization is lossy, so recall drops unless the system re-ranks a shortlist using the original vectors, a common pattern called two-stage retrieval.
+
+| Approach | Core idea | Strengths | Weaknesses |
+| --- | --- | --- | --- |
+| Brute force | Compare against everything | Exact, simple | Far too slow at scale |
+| HNSW | Layered neighbor graph | Fast queries, high recall, live inserts | Memory heavy, deletions awkward |
+| IVF | Cluster, probe few cells | Scales to huge collections, tunable | Needs training, recall varies by probe count |
+| Product quantization | Compress vectors into codes | Tiny memory footprint | Lossy, usually needs re-ranking |
+
+Real systems often combine these: IVF to partition a billion-vector collection across machines, PQ to keep it affordable, and exact re-ranking of the top hundred candidates to restore precision. Choosing between them is an engineering decision about where the bottleneck lives: memory, latency, update rate, or collection size.
+
+## What a vector database adds beyond the index
+
+An ANN index alone is not a database. Production vector databases wrap the index with the machinery applications actually need. **Metadata filtering** lets a query say "nearest neighbors, but only among documents from this customer, in this language, published after this date". Filtering is deceptively hard: applying the filter after the search can return too few results, while applying it during graph traversal requires the index to understand predicates. Good implementations handle filtered search natively rather than as an afterthought.
+
+Around that core sit the expected database concerns: durability through write-ahead logs and snapshots, replication and sharding for availability and scale, hybrid search that blends vector similarity with classic keyword scoring such as BM25, and APIs for upserting vectors alongside their source text or payload. Hybrid search deserves emphasis, because pure semantic search sometimes misses exact terms such as product codes, error messages, or rare names, while pure keyword search misses paraphrases. Combining both, often by merging ranked lists, consistently beats either alone in real retrieval systems.
+
+A minimal interaction looks like this in pseudocode, regardless of which specific product is used:
+
+```python
+# 1. Embed the documents and store them with metadata
+for doc in documents:
+    vector = embedding_model.encode(doc.text)   # e.g. 768 floats
+    db.upsert(id=doc.id, vector=vector,
+              metadata={"source": doc.source, "lang": "en"})
+
+# 2. Embed the question with the SAME model
+query_vector = embedding_model.encode("How do I reset my password?")
+
+# 3. Nearest neighbors, filtered, top 5
+results = db.query(vector=query_vector, top_k=5,
+                   filter={"lang": "en"})
+for match in results:
+    print(match.score, match.metadata["source"])
+```
+
+Those five retrieved passages are exactly what a retrieval-augmented generation (RAG) pipeline hands to a language model as context, which is why vector databases became central infrastructure during the AI boom: they are the long-term memory that lets a model answer from your documents instead of only from its training data.
+
+<Callout title="Recall is a dial, not a destiny" tone="blue">
+Every ANN index trades recall against speed and memory through parameters such as efSearch or nprobe. Measure recall against brute-force ground truth on your own data, then tune the dial deliberately instead of accepting defaults.
+</Callout>
+
+## Choosing and operating one in practice
+
+The decision tree is simpler than marketing suggests. If vectors are one feature of an existing relational workload, a vector extension inside the database you already run keeps transactions, backups, and access control in one place. If similarity search is the core product, with tens of millions of vectors and strict latency targets, a dedicated vector database earns its keep. If the collection is small, an in-process library may be all that is needed, and adding a network service would be pure overhead.
+
+Operationally, three habits separate smooth systems from painful ones. First, version your embeddings: record which model produced each vector, so a model upgrade becomes a planned re-indexing rather than a silent corruption. Second, evaluate retrieval quality with real queries and known-relevant documents before launch; intuition about semantic search is notoriously unreliable. Third, watch the unglamorous metrics: index memory, insert throughput during bulk loads, and recall drift as the collection grows and its distribution shifts. A vector database, like any database, rewards the teams that treat it as infrastructure rather than magic.
+
+## Frequently asked questions
+
+### How is a vector database different from a normal database with a search index?
+
+A normal index finds rows matching exact conditions or keywords. A vector database finds items whose embeddings are geometrically close to a query embedding, which captures similarity of meaning even with no shared words. Many modern systems offer both, blending keyword and vector results in hybrid search.
+
+### What does recall mean in approximate nearest-neighbor search?
+
+Recall is the fraction of the true nearest neighbors that the approximate search actually returns. A recall of 0.97 at top-10 means about 9.7 of the real top ten appear in the results. Higher recall costs more time or memory, and the trade-off is controlled by index parameters.
+
+### Can I update or delete vectors, or is the index read-only?
+
+Modern vector databases support inserts, updates, and deletes, though the mechanics differ: HNSW handles inserts naturally and deletes lazily, while IVF indexes may need periodic retraining as data distribution shifts. For rapidly changing collections, check how a system handles churn before committing.
+
+### How many dimensions should my embeddings have?
+
+Use the dimensionality your embedding model produces natively; truncating or padding vectors usually hurts quality unless the model was trained for it. If memory is a concern, prefer a smaller model or quantization over cutting dimensions arbitrarily.
+
+### Do I need a vector database for a few thousand documents?
+
+Probably not. Brute-force comparison over a few thousand vectors is effectively instant, and a simple library or even a spreadsheet of precomputed embeddings may suffice. Reach for a dedicated system when scale, filtering, concurrency, or latency demands it.
+
+## Try these free tools
+
+Working with embeddings and APIs means constantly inspecting JSON payloads, encoding data, and comparing outputs, so these free browser tools pair naturally with vector database development:
+
+- [JSON Formatter](https://meridianparagon.com/json-formatter)
+- [Base64 Encoder](https://meridianparagon.com/base64-encoder)
+- [SHA Hash Generator](https://meridianparagon.com/sha-hash-generator)
+- [UUID Generator](https://meridianparagon.com/uuid-generator)
+- [Code Diff Checker](https://meridianparagon.com/code-diff-checker)
+
+Bookmark a couple of them for your next debugging session, and the plumbing around your similarity search will feel a little less like plumbing.

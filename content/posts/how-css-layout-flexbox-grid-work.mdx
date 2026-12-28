@@ -1,0 +1,139 @@
+import { Callout } from '@/components/Callout';
+
+Every web page you have ever opened is, underneath the colors and typography, a problem in geometry. Boxes must sit beside other boxes, text must wrap without colliding, a navigation bar must stretch across a wide monitor yet collapse gracefully on a narrow phone, and a gallery of cards must rearrange itself without anyone rewriting the page for each screen size. CSS layout is the system that solves that geometry problem. For years developers wrestled with floats and tables to fake columns, but modern CSS offers purpose-built tools: the box model that defines how every element measures itself, Flexbox for arranging items along one axis, Grid for arranging them in two dimensions, and responsive design techniques that let one layout adapt to any viewport. This guide explains how those pieces actually work, when to reach for each one, how the browser computes sizes and positions, and the common traps that make layouts overflow, collapse, or behave in ways that seem mysterious until the underlying rules become clear.
+
+![Illustration of flexible cards and a two-dimensional tile grid adapting across a desktop monitor, tablet, and smartphone](/images/how-css-layout-flexbox-grid-work.jpg)
+
+## Everything is a box: the CSS box model
+
+The foundational idea of CSS is disarmingly simple: every element on a page is a rectangular box, even if it looks like a circle or an irregular shape. Each box consists of four nested layers. At the center is the **content**, the text, image, or child elements the box holds. Around the content sits **padding**, transparent space inside the box that separates the content from its edge. Around the padding is the **border**, a visible or invisible line with a thickness, style, and color. Outside the border lies the **margin**, transparent space that pushes neighboring boxes away.
+
+Understanding which layers count toward an element's declared width is the source of one of the oldest CSS surprises. Under the default `content-box` sizing, a rule like `width: 300px; padding: 20px; border: 5px solid;` produces a box that occupies 350 pixels on screen, because the 300 pixels describe only the content and the padding and border are added on top. Under `border-box` sizing, the same declaration produces a box exactly 300 pixels wide, with padding and border carved out of the inside. Because `border-box` matches how people naturally think about sizes, most modern projects apply it globally with a reset rule, and frameworks such as Bootstrap and Tailwind assume it by default.
+
+Margins have their own quirk called **margin collapsing**. When two vertical margins meet, for example the bottom margin of one paragraph and the top margin of the next, they do not add together; instead the larger of the two wins and the smaller disappears. Collapsing also happens between a parent and its first or last child when nothing separates them, which can make a child's margin appear to leak outside the parent and push the whole container down. Padding, borders, and modern layout contexts such as Flexbox and Grid prevent collapsing, which is one reason spacing inside flex and grid containers feels more predictable than spacing in old-fashioned document flow.
+
+<Callout title="The one-sentence summary" tone="green">
+CSS layout is the art of arranging nested boxes: the box model defines how each box measures itself, Flexbox distributes boxes along one axis, Grid places them in rows and columns, and responsive techniques let the whole arrangement adapt to the screen.
+</Callout>
+
+## Normal flow: the default layout
+
+Before any fancy layout system engages, elements follow **normal flow**, the browser's default reading-order arrangement. Block-level elements such as paragraphs, headings, and divisions stack vertically, each taking the full available width. Inline elements such as links and emphasized text flow horizontally within lines, wrapping to the next line when they run out of room, much like words in a paragraph. This flow is remarkably capable on its own: a well-structured document with sensible max-widths, margins, and line heights is already readable on almost any device.
+
+Other positioning schemes modify flow rather than replace it. Relative positioning nudges a box from its flow position without affecting siblings. Absolute positioning removes a box from flow entirely and anchors it to its nearest positioned ancestor, which suits badges, dropdowns, and overlays but can cause overlaps if overused. Fixed and sticky positioning anchor boxes to the viewport or to a scroll threshold, powering persistent headers and sidebars. Floats, once abused to build entire column layouts, have returned to their original purpose of letting text wrap around images. The modern toolkit works best when normal flow handles the document, Flexbox and Grid handle components and page structure, and positioning is reserved for genuine overlays.
+
+## Flexbox: one-dimensional layout done right
+
+Flexbox, formally the CSS Flexible Box Layout module, arranges items along a single axis, either a row or a column. You declare a flex container, and its direct children become flex items whose sizes and positions the container negotiates. Three properties do most of the work. `justify-content` distributes items along the main axis, controlling whether they pack at the start, center, spread to the edges, or share space evenly between them. `align-items` aligns them along the cross axis, centering a row of buttons vertically, for example, with a single declaration that once required hacks. `flex-wrap` allows items to flow onto additional lines when they no longer fit, turning a row of tags or cards into a naturally wrapping arrangement.
+
+The real power of Flexbox lies in how items size themselves. Each item has a flex basis, a starting size, plus a grow factor and a shrink factor that describe how it should absorb extra space or surrender space when the container is too small. A sidebar might be fixed at 260 pixels while the main content uses `flex: 1` to claim every remaining pixel. A row of three cards with equal grow factors divides the width into thirds regardless of container size. Items can also be reordered visually with the `order` property, though this should be used carefully because screen readers and keyboard navigation still follow the document order, and a mismatch between visual and logical order confuses assistive technology users.
+
+Flexbox shines wherever content should dictate size: navigation bars whose links have natural widths, toolbars, button groups, media objects with a thumbnail beside text, and centering anything, which is now a two-line incantation instead of a rite of passage. Its limitation is equally clear: because it reasons about one axis at a time, aligning items into a strict two-dimensional table of rows and columns is awkward, and items in one wrapped row know nothing about the columns of the row below.
+
+## CSS Grid: two-dimensional layout
+
+Grid addresses exactly that limitation. A grid container defines rows and columns explicitly, and items are placed into the resulting tracks, spanning multiple cells when needed. The `fr` unit distributes free space proportionally, so `grid-template-columns: 1fr 2fr 1fr` creates three columns where the middle is twice as wide as each side. The `repeat()` function and the `minmax()` function combine into one of the most beloved patterns in modern CSS, a card gallery that fits as many columns as the screen allows and wraps the rest, with no media queries at all:
+
+```css
+/* A responsive card gallery with no media queries */
+.gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 1.5rem;
+}
+
+/* A classic app shell: sidebar, header, main, footer */
+.app {
+  display: grid;
+  grid-template-columns: 260px 1fr;
+  grid-template-rows: 64px 1fr 48px;
+  grid-template-areas:
+    "sidebar header"
+    "sidebar main"
+    "sidebar footer";
+  min-height: 100vh;
+}
+.sidebar { grid-area: sidebar; }
+.header  { grid-area: header; }
+.main    { grid-area: main; }
+.footer  { grid-area: footer; }
+```
+
+Named grid areas, shown above, let the layout read almost like an ASCII diagram of the page, and rearranging the page for mobile becomes a matter of redefining the area map inside a media query rather than moving elements in the markup. Grid also provides alignment controls for items within their cells and for the tracks within the container, `gap` for gutters without margin arithmetic, and dense auto-placement that backfills holes left by spanning items.
+
+Where Flexbox is content-out, sizing tracks around the items, Grid is layout-in, defining the structure first and placing items into it. That distinction is the practical rule for choosing between them, and the two combine beautifully: Grid for the page skeleton and card collections, Flexbox inside each card, header, and toolbar. Nested this way, a layout can be restructured at each level independently, which is why modern interfaces feel so much less brittle than their float-based ancestors.
+
+| Feature | Flexbox | CSS Grid |
+| --- | --- | --- |
+| Dimensions | One axis: row or column | Two axes: rows and columns together |
+| Sizing philosophy | Content-out: items size the layout | Layout-in: tracks define the structure |
+| Best for | Nav bars, toolbars, button groups, centering | Page skeletons, galleries, dashboards |
+| Wrapping | Items wrap to new lines independently | Items placed into defined cells |
+| Alignment | Main-axis distribution, cross-axis alignment | Per-cell alignment plus track alignment |
+| Typical failure | Columns misalign across wrapped rows | Overly rigid tracks squeeze content |
+
+## How the browser computes layout
+
+Layout is one stage in the browser's rendering pipeline. The browser parses HTML into the DOM and CSS into the CSSOM, combines them into a render tree of visible boxes, then performs layout, sometimes called reflow, computing the exact size and position of every box. Painting fills in pixels, and compositing assembles layers for the screen. Layout is potentially expensive because sizes depend on each other: a parent's height may depend on its children, a child's width on its parent, and text wrapping on both. Browsers therefore batch changes and only recompute what a change actually affects, but repeatedly reading geometry such as `offsetHeight` between writes in JavaScript forces synchronous reflows and can make animations stutter.
+
+This cost explains a practical performance rule: animate `transform` and `opacity`, which the compositor can handle without layout or paint, rather than animating `width`, `top`, or margins, which invalidate geometry on every frame. It also explains layout shift, the jarring jump when an image without dimensions loads and pushes text down. Reserving space with width and height attributes or the `aspect-ratio` property lets the browser compute the final geometry before assets arrive, keeping the page stable and improving the Cumulative Layout Shift score that search engines use as a quality signal.
+
+<Callout title="Gap replaced margin hacks" tone="orange">
+Both Flexbox and Grid support the `gap` property for spacing between items. Prefer gap over margins on children: it never collapses, never adds unwanted space at the edges, and survives reordering and wrapping without special-case rules.
+</Callout>
+
+## Responsive design: one layout, every screen
+
+Responsive design is the discipline of making a single layout work from a small phone to a wide desktop monitor. Its foundation is fluid sizing: percentages, `fr` units, and viewport-relative units instead of fixed pixel widths, plus a `max-width` so lines of text never grow uncomfortably long on huge screens. Images become fluid with `max-width: 100%` and `height: auto`, and the viewport meta tag tells mobile browsers to lay out at the device's true width rather than pretending to be a shrunken desktop.
+
+Media queries apply different rules at chosen breakpoints, ideally where the content itself starts to look broken rather than at specific device widths. A three-column grid might become two columns below 900 pixels and one column below 560, a sidebar might move above the content, and a horizontal navigation might collapse behind a menu button. The mobile-first approach writes the small-screen layout as the base and layers on complexity with `min-width` queries, which tends to produce leaner CSS and forces healthy prioritization of content.
+
+Newer tools make responsiveness finer-grained. Container queries let a component respond to the size of its own container rather than the whole viewport, so the same card can render horizontally in a wide main column and stack vertically in a narrow sidebar, wherever it is placed. Modern CSS functions such as `clamp()` create fluid typography and spacing that scale smoothly between minimum and maximum values, eliminating many breakpoints entirely. Logical properties such as `margin-inline-start` replace physical left and right, so layouts mirror correctly for right-to-left languages without extra rules.
+
+## Common layout traps and how to escape them
+
+A handful of recurring problems account for most layout frustration. **Overflow** occurs when content is wider than its box: a long unbroken URL, a wide table, or a fixed-width child inside a shrinking flex item. Flex items refuse to shrink below their content size by default, so `min-width: 0` on the item is the classic fix, alongside `overflow-wrap` for text and scrollable wrappers for tables. **Collapsed containers** happen when children are floated or absolutely positioned, removing them from flow so the parent computes a height of zero; establishing a formatting context or using flex and grid containers avoids this entirely.
+
+**Z-index confusion** arises because stacking is not a single global ladder: elements create stacking contexts, and a child with `z-index: 9999` inside a low context still paints below a sibling context with a modest value. Transforms, opacity below one, and filters all create contexts, which explains why a dropdown can hide behind a header despite heroic z-index values. Finally, **specificity wars**, where ever-longer selectors fight to override each other, are best prevented with a consistent naming approach, cascade layers, or utility classes, rather than won with `!important`.
+
+Debugging is easier with the browser's developer tools than with guesswork. Inspecting an element draws its content, padding, border, and margin in different colors. Flexbox and Grid overlays visualize axes, tracks, gaps, and free space directly on the page. Toggling properties live, resizing the viewport, and checking the computed styles panel reveal which rule wins and why. Learning these overlays converts layout from superstition into measurement.
+
+## Putting it together: a mental model
+
+A reliable way to approach any layout is to decompose it from the outside in. Define the page skeleton with Grid areas. Within each region, use Flexbox for rows and columns of components, and normal flow for prose. Size boxes with `border-box`, space items with `gap`, and let content determine heights. Make widths fluid, add breakpoints where the design actually strains, and reserve space for images so nothing jumps. Test at narrow, medium, and wide widths, with long words, missing images, and enlarged text, because real content is always messier than placeholder content.
+
+CSS layout has matured from a collection of hacks into a coherent, expressive system. The box model, Flexbox, Grid, container queries, and fluid functions together can realize almost any interface a designer can draw, responsively and accessibly, in far less code than earlier generations required. Mastering them is less about memorizing properties than about internalizing the model: boxes within boxes, axes and tracks, content-out versus layout-in, and flow that adapts. Once that model clicks, layouts stop being fragile arrangements you nudge until they look right on your screen, and become structures that are right by construction on every screen.
+
+## Frequently asked questions
+
+### Should I use Flexbox or Grid for my layout?
+
+Use Grid when you need to control rows and columns together, such as page skeletons, dashboards, and card galleries that must align in both dimensions. Use Flexbox when items should arrange along a single axis and size themselves by content, such as navigation bars, toolbars, and button groups. Most real interfaces use both, with Grid for the outer structure and Flexbox inside components.
+
+### Why is my element wider than the width I set?
+
+Under the default `content-box` model, the declared width covers only the content, and padding and borders are added outside it, so a 300-pixel box with 20 pixels of padding on each side occupies 340 pixels. Setting `box-sizing: border-box`, ideally globally, makes the declared width include padding and border, which matches most people's expectations.
+
+### Why do my vertical margins not add together?
+
+Vertical margins in normal flow collapse: when two meet, only the larger one applies. This is intentional behavior inherited from print typography, where it keeps paragraph spacing even. Margins inside Flexbox and Grid containers do not collapse, and using the `gap` property for spacing avoids the issue entirely.
+
+### How do I center something horizontally and vertically?
+
+Make the parent a flex or grid container and use `justify-content: center` with `align-items: center` for Flexbox, or the single declaration `place-items: center` for Grid. Both center the child on both axes without needing to know its size, replacing the fragile absolute-positioning tricks of the past.
+
+### What is the difference between media queries and container queries?
+
+Media queries respond to the size of the viewport, the whole browser window, while container queries respond to the size of a specific ancestor element. Container queries let a component adapt wherever it is placed, so the same card can be horizontal in a wide column and stacked in a narrow sidebar on the same page at the same time.
+
+## Try these free tools
+
+If you are building or debugging layouts, these free utilities from Meridian Paragon can speed up the everyday work around your CSS and content:
+
+- [JavaScript Minifier](https://meridianparagon.com/javascript-minifier)
+- [Code Diff Checker](https://meridianparagon.com/code-diff-checker)
+- [Case Converter](https://meridianparagon.com/case-converter)
+- [Image Resizer](https://meridianparagon.com/image-resizer)
+- [Markdown Editor](https://meridianparagon.com/markdown-editor)
+
+Pair a solid mental model of boxes, axes, and tracks with the right small tools, and layout work becomes the calm, predictable part of building for the web.

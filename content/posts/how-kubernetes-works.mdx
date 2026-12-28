@@ -1,0 +1,173 @@
+import { Callout } from '@/components/Callout';
+
+Kubernetes is the system that runs a large share of the world's cloud applications, yet its core idea is surprisingly simple: you describe the state you want — three copies of this web server, always reachable at this address, never using more than this much memory — and Kubernetes continuously works to make reality match that description. When a container crashes at 3 a.m., a replacement starts. When a whole server dies, its workloads move elsewhere. When traffic spikes, more copies appear; when it fades, they disappear. This guide explains how Kubernetes actually works under the hood: the cluster architecture, pods, deployments, services, and the self-healing control loops that make it feel less like a tool you operate and more like a tireless operator that never sleeps.
+
+![Illustration of a container orchestration cluster with a central control hub managing container pods across server nodes, automatically replacing a failed pod](/images/how-kubernetes-works.jpg)
+
+## Why Kubernetes exists: the problem before orchestration
+
+Containers solved the packaging problem: an application and its dependencies travel together in one image that runs the same way on a laptop and in production. But containers created a new operational problem. A real system might run hundreds of containers across dozens of machines. Which machine should each container run on? What happens when one crashes? How do containers find each other when their IP addresses keep changing? How do you roll out a new version without downtime, or scale up for a sale event and back down afterward?
+
+Doing this by hand, or with scripts that SSH into servers, breaks down quickly. Kubernetes, originally developed at Google based on its internal Borg system and released as open source in 2014, answers these questions with **orchestration**: a central control system that schedules containers onto machines, monitors their health, restarts failures, balances traffic, and reconciles the actual state of the cluster with the desired state you declared. The name comes from the Greek word for a ship's helmsman, which is why its logo is a ship's wheel — Kubernetes steers containers the way a helmsman steers a vessel.
+
+## The architecture: control plane and worker nodes
+
+A Kubernetes cluster has two kinds of machines. **Worker nodes** run your applications. **Control plane** nodes run the brain that decides where applications go and keeps them healthy. In small or managed setups the control plane may be a single node or hidden entirely by a cloud provider, but the components are always conceptually present.
+
+The control plane consists of four main components. The **API server** is the front door: every command from you, and every internal component, talks to it over a REST API. The **etcd** database is the cluster's memory, a distributed key-value store that holds the complete desired and observed state. The **scheduler** decides which worker node each new unit of work should run on, considering available CPU and memory, constraints, and affinity rules. The **controller manager** runs dozens of control loops, each watching one aspect of the system — deployments, nodes, endpoints — and nudging reality toward the desired state.
+
+Each worker node runs three key components. The **kubelet** is the node's agent: it receives assignments from the API server, starts containers through a container runtime such as containerd, and reports health back. The **kube-proxy** maintains network rules so traffic addressed to a service reaches the right pods. The **container runtime** does the actual work of pulling images and running containers in isolation.
+
+| Component | Lives on | Job in one sentence |
+| --- | --- | --- |
+| API server | Control plane | Single entry point for all cluster communication |
+| etcd | Control plane | Stores the cluster's desired and observed state |
+| Scheduler | Control plane | Chooses which node each new pod runs on |
+| Controller manager | Control plane | Runs loops that reconcile reality with desired state |
+| kubelet | Worker node | Starts containers and reports node and pod health |
+| kube-proxy | Worker node | Routes service traffic to healthy pods |
+| Container runtime | Worker node | Pulls images and runs containers (e.g. containerd) |
+
+<Callout title="The one-sentence summary" tone="green">
+Kubernetes is a declarative system: you state what should be true, store that state in etcd through the API server, and an army of controllers continuously compares reality against it and fixes any difference.
+</Callout>
+
+## Pods: the smallest unit of work
+
+Kubernetes never schedules individual containers directly. The smallest deployable unit is a **pod**: one or more containers that share a network identity (the same IP address and port space) and can share storage volumes. Most pods contain a single main container, but the grouping matters for helpers — a log-shipping sidecar, a proxy, or a metrics exporter that must live and die alongside the main application.
+
+Pods are deliberately ephemeral. They are not repaired; they are replaced. A pod that crashes, or whose node fails, is simply gone, and a new pod with a new IP address takes its place. This disposability is a feature: it forces applications to keep state in proper databases and object storage rather than on a particular machine's disk, and it makes healing a matter of starting fresh copies rather than nursing sick ones. It also creates the need for stable networking, which is where services come in — but first, something has to decide how many pods exist and keep that number true.
+
+## Deployments: declaring how many copies you want
+
+A **Deployment** is how you run a stateless application in Kubernetes. You declare a pod template (which image, which ports, how much CPU and memory) and a replica count, and the deployment controller ensures exactly that many pods exist at all times. Kill one manually and a replacement appears within seconds, not because anyone noticed the specific death, but because a control loop saw "desired: 3, actual: 2" and acted.
+
+Deployments also handle updates gracefully. Change the image version and Kubernetes performs a rolling update: it starts a pod with the new version, waits for it to become healthy, then terminates an old one, repeating until all replicas run the new code — with no moment where the application is fully down. If the new version turns out to be broken, a rollback returns to the previous template just as smoothly. Related workload types cover other shapes of application: **StatefulSets** for databases that need stable identities and storage, **DaemonSets** for agents that must run on every node, and **Jobs** and **CronJobs** for one-off and scheduled batch work.
+
+Here is a minimal but realistic deployment for a web application with three replicas:
+
+```yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  labels:
+    app: web
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: web
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        app: web
+    spec:
+      containers:
+        - name: web
+          image: nginx:1.27
+          ports:
+            - containerPort: 80
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "256Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 80
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 80
+            initialDelaySeconds: 15
+            periodSeconds: 20
+```
+
+Notice the details that make self-healing possible: resource requests tell the scheduler how much room the pod needs, the readiness probe tells Kubernetes when the pod may receive traffic, and the liveness probe tells it when the container is wedged and should be restarted even though the process is technically still running.
+
+## Services: stable addresses for disposable pods
+
+If pods constantly die and are replaced with new IP addresses, how does anything reliably talk to them? A **Service** provides a stable virtual IP address and DNS name that load-balances across the healthy pods matching a label selector. Other applications connect to `web.default.svc.cluster.local` and never need to know which pods exist right now. As pods come and go, the service's endpoint list updates automatically, and kube-proxy's network rules steer each connection to a living pod.
+
+Services come in several types. **ClusterIP** is the default, reachable only inside the cluster — right for internal APIs and databases. **NodePort** also opens a port on every node, a simple way to expose something externally in small setups. **LoadBalancer** asks the cloud provider to provision a real external load balancer with a public address. For HTTP traffic, an **Ingress** (or the newer Gateway API) adds host- and path-based routing, TLS termination, and a single entry point for many services, so `example.com/api` and `example.com/blog` can reach different backends behind one address.
+
+## Configuration, secrets, and storage
+
+Real applications need configuration and data, and Kubernetes separates both from the container image. **ConfigMaps** hold non-sensitive settings such as feature flags and environment variables. **Secrets** hold sensitive values such as passwords and API keys, with access controlled by role-based permissions and, in production, encryption at rest. Because configuration lives outside the image, the same image can run in staging and production with different settings, and rotating a credential does not require rebuilding anything.
+
+Storage is handled through **PersistentVolumes** and **PersistentVolumeClaims**: the application claims, say, 20 gigabytes of fast storage, and the cluster provisions and attaches it, so data survives pod replacement. This is what makes running databases on Kubernetes practical, especially with StatefulSets that give each replica a stable name and its own volume. For truly stateless tiers, though, the golden rule remains: keep nothing important inside the pod.
+
+## Self-healing and scaling in practice
+
+The magic of Kubernetes is not any single component but the **reconciliation loop** pattern repeated everywhere: observe the current state, compare it with the desired state, act to close the gap, repeat forever. A container that exits is restarted by the kubelet according to its restart policy. A pod that fails its liveness probe is killed and recreated. A node that stops reporting heartbeats has its pods rescheduled onto healthy nodes. A deployment whose replica count drops below target gets new pods from the scheduler. None of these require a human to notice anything; each is a small loop doing one job continuously.
+
+Scaling follows the same philosophy. Manual scaling is changing one number — `kubectl scale deployment web --replicas=10` — and the loops do the rest. The **Horizontal Pod Autoscaler** automates it, watching metrics such as CPU utilization or request rate and adjusting the replica count between a minimum and maximum you set. The **Cluster Autoscaler** goes one level deeper, adding or removing whole nodes when pods cannot be scheduled or nodes sit underused. Together they let a system breathe with demand while keeping costs proportional to actual load.
+
+<Callout title="Desired state beats imperative commands" tone="orange">
+In traditional operations you run commands: start this, restart that. In Kubernetes you declare outcomes and let controllers figure out the steps. This is why the system heals itself — the declaration survives even when individual machines do not.
+</Callout>
+
+## Scheduling: how the cluster decides where pods run
+
+When a new pod needs a home, the scheduler filters nodes that can satisfy its requirements — enough free CPU and memory based on resource requests, matching node labels or taints and tolerations, required affinity rules such as "run near the database" or anti-affinity rules such as "never put two replicas on the same node." Among the surviving candidates it scores and picks the best fit, spreading load and respecting your constraints. Resource **requests** are the scheduler's contract: a pod requesting 250 millicores and 256 megabytes is guaranteed that capacity. **Limits** cap how much it may burst beyond that, protecting neighbors from a runaway process. Getting requests right is one of the highest-leverage skills in running Kubernetes well: too high and you waste money on idle reserved capacity, too low and pods get throttled or evicted under pressure.
+
+## Namespaces, RBAC, and multi-tenancy
+
+A single cluster often hosts many teams and environments. **Namespaces** partition it into virtual sub-clusters — `production`, `staging`, `team-payments` — each with its own resources, quotas, and permissions. **Role-Based Access Control (RBAC)** defines who may do what: a developer might deploy to staging but only view production, while a CI system gets exactly the permissions needed to update one deployment and nothing more. **Network policies** restrict which pods may talk to which, turning the flat cluster network into segmented zones so a compromised frontend cannot directly reach the database of an unrelated service. Resource quotas per namespace prevent one team's runaway deployment from starving everyone else.
+
+## The ecosystem around Kubernetes
+
+Kubernetes deliberately provides primitives rather than finished products, and a rich ecosystem fills the gaps. **Helm** packages applications as versioned charts with templated configuration. **Operators** extend the controller pattern to complex software, encoding how to run, back up, and upgrade a database as code. Service meshes such as Istio or Linkerd add encrypted pod-to-pod communication, retries, and traffic shifting. Observability stacks built on Prometheus and Grafana collect metrics from every component, and GitOps tools such as Argo CD continuously sync the cluster to manifests stored in Git, making the repository the single source of truth and every change auditable. Managed offerings — Amazon EKS, Google GKE, Azure AKS — run the control plane for you, which is how most organizations use Kubernetes today.
+
+## When Kubernetes is (and is not) the right tool
+
+Kubernetes shines when you run many services, need self-healing and rolling deploys, scale unpredictably, or want portability across clouds and on-premises. It is also genuinely complex: networking, storage, security, and upgrades all demand expertise, and a small application with a handful of users is often better served by a single server, a platform-as-a-service, or serverless functions. The honest rule of thumb is that Kubernetes pays for itself when the operational problems it solves — failures, scaling, deployment safety, multi-team isolation — are problems you actually have. Adopting it for a simple website is buying a ship's bridge to cross a pond.
+
+## Conclusion
+
+Kubernetes works by turning operations into declaration and reconciliation. Pods package containers into disposable units, deployments keep the right number of them alive and roll out changes safely, services give stable addresses to ever-changing backends, and controllers at every level compare reality with your stated intent and close the gap — restarting, rescheduling, and scaling without being asked. The control plane remembers and decides; worker nodes execute and report. Master that mental model, and the long list of Kubernetes objects becomes variations on one theme: state what should be true, and let the loops make it so.
+
+## Frequently asked questions
+
+### What is the difference between Docker and Kubernetes?
+
+Docker (and runtimes like containerd) builds and runs individual containers on one machine. Kubernetes orchestrates many containers across many machines: scheduling them, restarting failures, balancing traffic, and rolling out updates. They operate at different layers, and Kubernetes typically uses a container runtime under the hood.
+
+### What is a pod, and why not schedule containers directly?
+
+A pod is one or more containers sharing a network identity and optionally storage, scheduled together on the same node. Grouping lets helper containers — log shippers, proxies, exporters — live alongside the main application with shared localhost networking and a shared lifecycle, which a single container cannot express.
+
+### How does Kubernetes heal a crashed application?
+
+Several loops cooperate: the kubelet restarts crashed containers, liveness probes detect wedged processes and trigger recreation, the deployment controller replaces missing replicas, and if a whole node fails, its pods are rescheduled onto healthy nodes. Healing is replacement driven by desired-state comparison, not repair of the sick instance.
+
+### Do I need Kubernetes for a small project?
+
+Usually not. A single server, a managed platform, or serverless functions are simpler and cheaper until you face real scale, many services, or strict availability needs. Kubernetes earns its complexity when failures, scaling, and safe deployments become everyday operational problems.
+
+### What are requests and limits, and why do they matter?
+
+Requests are the CPU and memory a pod is guaranteed and what the scheduler uses to place it; limits are the ceiling it may not exceed. Accurate requests prevent both wasted reserved capacity and painful throttling or evictions, making them central to performance and cost control.
+
+## Try these free tools
+
+Running clusters involves schedules, APIs, configuration files, permissions, and unique identifiers — these free tools help with each of those everyday tasks:
+
+- [Cron Expression Generator](https://meridianparagon.com/cron-expression-generator)
+- [API Tester](https://meridianparagon.com/api-tester)
+- [JSON Formatter](https://meridianparagon.com/json-formatter)
+- [Chmod Calculator](https://meridianparagon.com/chmod-calculator)
+- [UUID Generator](https://meridianparagon.com/uuid-generator)
+
+Bookmark them for the next time you are wiring up a CronJob, debugging an API response, or untangling a permission value.

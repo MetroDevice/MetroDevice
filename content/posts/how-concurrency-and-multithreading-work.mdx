@@ -1,0 +1,130 @@
+import { Callout } from '@/components/Callout';
+
+Every modern computer does many things at once: the browser renders a page while downloading images, the music player decodes audio while responding to clicks, and a server answers thousands of requests without making each visitor wait for everyone ahead of them. Two ideas make this possible, and they are often confused. **Concurrency** is about structure: a program is organized as multiple tasks that progress over overlapping periods of time. **Parallelism** is about execution: those tasks literally run at the same instant on different processor cores. Multithreading is the classic mechanism for both, and it is also the source of some of the most elusive bugs in software, because when tasks share memory and interleave unpredictably, the result can depend on timing. This guide explains how threads work, how operating systems schedule them, why race conditions and deadlocks happen, and which tools, from locks to lock-free structures, keep concurrent programs correct.
+
+![Illustration of glowing parallel light threads weaving across a dark circuit landscape, converging on a golden padlock gate while others queue, with one pair tangled in a circular loop](/images/how-concurrency-and-multithreading-work.jpg)
+
+## Processes, threads, and why threads exist
+
+A **process** is a running program with its own private memory space, its own open files, and its own identity in the operating system. Processes are isolated from each other: one crashing process cannot scribble over another's memory, which is excellent for safety but makes communication between them comparatively expensive, requiring pipes, sockets, or shared-memory segments arranged through the kernel.
+
+A **thread** is a sequence of execution inside a process. Every process starts with one main thread and can create more. Threads of the same process share the same memory: the same heap, the same global variables, the same open files. Each thread has its own stack and its own instruction pointer, so each knows where it is in the code and what its local variables are, but anything stored on the heap is visible to all of them. That sharing is the whole point and the whole problem. Sharing makes communication trivially fast, just read a variable another thread wrote, but it also means two threads can interfere with each other in ways that are hard to predict and harder to reproduce.
+
+Why bother? Three reasons dominate. First, **responsiveness**: a user interface thread stays free to react while a background thread loads data, so the application never appears frozen. Second, **throughput on multicore hardware**: a single thread can only use one core, so splitting computation across threads lets a program use the whole machine. Third, **overlapping waiting with working**: while one thread waits for a disk or network, another can compute, so total elapsed time shrinks even on a single core. A web server handling each connection on its own thread is the textbook example of all three at once.
+
+<Callout title="The one-sentence summary" tone="green">
+Threads share memory inside a process, which makes them fast and convenient, and every concurrency tool exists to control the interference that sharing makes possible.
+</Callout>
+
+## How the operating system schedules threads
+
+A typical machine has a handful of cores and hundreds or thousands of runnable threads, so the operating system scheduler constantly decides which thread runs on which core and for how long. Each thread is given a time slice, often a few milliseconds; when the slice expires, the kernel performs a **context switch**: it saves the thread's registers and stack pointer, picks another thread, restores its saved state, and resumes it exactly where it left off. To the threads, it feels like continuous execution; in reality, they are taking turns at a pace too fast to notice.
+
+Threads also block voluntarily. When a thread reads from a slow disk, waits for network data, sleeps, or tries to acquire a lock held by someone else, the kernel parks it and runs something else instead of wasting the core. This is why a program with many mostly-waiting threads can still be efficient, and why the number of threads a server can handle depends on what they do: thousands of idle connections are cheap, while thousands of threads all crunching numbers on eight cores mostly waste time switching between each other.
+
+Priorities, fairness policies, and CPU affinity refine the picture, but the essential model is simple: at any instant, at most one thread per core is actually executing, and the interleaving of the rest is chosen by the scheduler, not by your program. Correct concurrent code must work under *every* legal interleaving, including the bizarre ones that happen once a month under load. That single fact explains most of the discipline that follows.
+
+## Race conditions: when timing changes the answer
+
+A **race condition** occurs when the correctness of a program depends on the relative timing of threads. The classic example is incrementing a shared counter. The innocent statement `counter = counter + 1` is really three machine steps: load the value, add one, store it back. If two threads interleave those steps, both can load the same starting value, both add one, and both store the same result, so two increments produce only one. Run a loop of a million increments on each of two threads and the final count is often noticeably less than two million, and different on every run.
+
+```python
+import threading
+
+counter = 0
+
+def increment_many():
+    global counter
+    for _ in range(1_000_000):
+        counter += 1        # load, add, store: NOT atomic
+
+threads = [threading.Thread(target=increment_many) for _ in range(2)]
+for t in threads: t.start()
+for t in threads: t.join()
+print(counter)   # often less than 2,000,000, and rarely the same twice
+```
+
+Races are worse than ordinary bugs for three reasons. They are **nondeterministic**, so a test that passes a hundred times can fail on the hundred-and-first. They are **load-sensitive**, appearing under production traffic and vanishing under a debugger, because debugging changes timing. And their symptoms appear far from their cause: the corrupted data structure crashes minutes later in unrelated code. Real-world races have emptied bank balances, double-booked seats, and corrupted filesystems, which is why concurrency correctness is treated as a design property, not something to patch after the fact.
+
+A related subtlety is **visibility**. Modern CPUs and compilers reorder and cache memory operations for speed, so a write by one thread is not guaranteed to be seen by another thread immediately, or even in the order the programmer wrote it, unless the program uses proper synchronization. The rules governing this are called the memory model, and every mainstream language defines one. The practical takeaway is that "it worked on my machine" means almost nothing for unsynchronized shared data.
+
+## Locks: mutual exclusion and its costs
+
+The oldest and still most common solution is the **lock**, also called a mutex (from mutual exclusion). A lock can be held by only one thread at a time. Code that touches shared data wraps that access in a critical section: acquire the lock, do the work, release the lock. While one thread is inside, others that try to enter wait. With the counter example, wrapping the increment in a lock makes the three steps effectively indivisible, and the count becomes exact.
+
+Locks come in flavors. A plain mutex blocks waiting threads in the kernel. A **spinlock** instead loops, repeatedly checking whether the lock is free, which is faster when the wait is expected to be extremely short and wasteful otherwise, since the spinning thread burns a core doing nothing. A **read-write lock** allows many simultaneous readers or one exclusive writer, ideal for read-heavy data. **Semaphores** generalize locks with a counter, permitting a fixed number of holders, which suits limiting access to a pool of resources such as database connections. **Condition variables** let threads wait for a state change, such as "the queue is no longer empty", and be woken when another thread signals it; combined with a mutex, they are the building blocks of producer-consumer queues, thread pools, and most higher-level coordination.
+
+The costs are real. Locking serializes the protected section, so a hot lock can become the bottleneck that nullifies the benefit of extra threads; this is captured by Amdahl's law, which says the serial fraction of a program caps its maximum speedup. Locking also adds contention overhead and the risk of holding a lock while doing slow work, such as file I/O, freezing every other thread meanwhile. Good concurrent design therefore keeps critical sections small, protects data rather than code, and asks, for every shared variable, exactly which lock guards it.
+
+| Tool | What it guarantees | Typical use |
+| --- | --- | --- |
+| Mutex | One thread in the critical section | Protecting shared mutable data |
+| Spinlock | Same, with busy-waiting | Very short sections in kernels |
+| Read-write lock | Many readers or one writer | Read-heavy caches and registries |
+| Semaphore | Up to N concurrent holders | Connection pools, rate limiting |
+| Condition variable | Wait for a signaled state change | Producer-consumer queues |
+| Atomic variable | Indivisible read-modify-write | Counters, flags, lock-free structures |
+
+## Deadlock and its cousins
+
+Locks introduce a failure mode of their own: **deadlock**, where threads wait for each other forever. The textbook scenario needs two locks. Thread A holds lock 1 and wants lock 2; thread B holds lock 2 and wants lock 1; neither can proceed, and neither will ever release what it holds. The program does not crash; it simply stops making progress, which in a server means requests pile up until someone restarts it.
+
+Four conditions must all hold for deadlock: mutual exclusion, holding one resource while waiting for another, no forced preemption, and a circular chain of waiting. Breaking any one of them prevents deadlock, and the most practical technique is **lock ordering**: every thread acquires locks in the same global order, so a circular wait can never form. Other strategies include acquiring all needed locks at once, using timeouts on lock acquisition and backing off to retry, and designing so that a thread never holds a lock while calling code it does not control, since that foreign code might try to acquire locks in the opposite order.
+
+Two cousins deserve mention. **Livelock** is deadlock's restless sibling: threads keep reacting to each other, politely stepping aside in a way that repeats forever, like two people in a corridor mirroring each other's dodges. **Starvation** occurs when a thread is perpetually passed over, for example when a stream of readers keeps a writer waiting indefinitely. Both are rarer than deadlock but appear in real systems, and both are prevented by fairness policies and bounded waiting.
+
+<Callout title="The golden rule of lock ordering" tone="blue">
+If every thread always acquires multiple locks in the same agreed order, circular waiting is impossible and deadlock cannot occur. Write the order down where the locks are defined.
+</Callout>
+
+## Beyond locks: atomics, immutability, and message passing
+
+Locks are not the only way, and modern practice increasingly avoids shared mutable state altogether.
+
+**Atomic operations** perform read-modify-write as a single indivisible hardware step. An atomic counter can be incremented by many threads with no lock and no lost updates, using instructions such as compare-and-swap, which updates a value only if it still holds the expected contents and reports failure otherwise so the caller can retry. These primitives underpin **lock-free data structures**, queues, stacks, and hash maps that guarantee system-wide progress even if some threads stall. They are fast and immune to deadlock, but notoriously subtle to implement correctly, which is why most programmers use the battle-tested ones from standard libraries rather than writing their own.
+
+**Immutability** removes the problem at the root: if data never changes after creation, any number of threads can read it without synchronization. Functional programming styles, copy-on-write structures, and persistent data structures all exploit this. Where change is needed, publishing a brand-new immutable snapshot and swapping a single atomic reference to it lets readers proceed without locks while writers prepare the next version privately.
+
+**Message passing** flips the model entirely: instead of sharing memory and guarding it with locks, threads (or processes) own their data privately and communicate by sending messages through channels or queues. The actor model, popularized by Erlang and adopted by many frameworks, gives each actor its own mailbox and processes messages one at a time, so no locks are needed inside the actor at all. Go's slogan captures the philosophy: do not communicate by sharing memory; share memory by communicating. For many application-level problems, this structure is dramatically easier to reason about than a web of locks.
+
+Finally, **async/await** and event loops offer concurrency without threads for I/O-heavy work: a single thread juggles thousands of connections by suspending tasks at each wait point and resuming them when data arrives. There is no parallelism and no shared-memory racing within the loop, which eliminates whole categories of bugs, at the price of one slow computation blocking everything. Mature systems combine models: an event loop or thread pool at the edges, parallelism for computation, and message passing between components.
+
+## Threads in practice: pools and right-sizing
+
+Creating a thread is not free: each carries a stack, typically measured in hundreds of kilobytes to a few megabytes of virtual memory, plus kernel bookkeeping. Programs that spawn a thread per task can drown in overhead and context switches. The standard answer is a **thread pool**: a fixed set of worker threads pulling tasks from a queue. Pools bound resource usage, smooth out bursts, and make backpressure explicit, because a full queue is a visible signal to shed load rather than collapse. Sizing the pool follows the workload: roughly one thread per core for pure computation, and more, sometimes far more, when threads spend most of their time waiting on I/O, with the exact multiple determined by the ratio of waiting to working.
+
+Testing deserves a final word. Because races hide, concurrent code needs deliberate stress: run the test suite repeatedly, under load, with randomized scheduling where possible, and use race detectors, tools that instrument memory accesses and report unsynchronized sharing even when the outcome happened to be correct. Languages and runtimes increasingly ship such detectors, and using them is far cheaper than debugging a once-a-month production freeze. Concurrency done well feels boring: clear ownership, small critical sections, consistent lock order, and no surprises. That boredom is the achievement.
+
+## Frequently asked questions
+
+### What is the difference between concurrency and parallelism?
+
+Concurrency means multiple tasks are in progress over overlapping time, possibly taking turns on one core. Parallelism means they execute at literally the same instant on different cores. A program can be concurrent without being parallel, and good concurrent structure is what lets a program exploit parallelism when cores are available.
+
+### How many threads should my program use?
+
+For CPU-bound work, around one thread per core is the sweet spot; more threads mostly add switching overhead. For I/O-bound work, more threads help because most are waiting, but a thread pool with a bounded queue, or an async event loop, usually scales better than unbounded thread creation.
+
+### Why did my multithreaded program get slower?
+
+Common causes are lock contention serializing the hot path, false sharing where threads fight over the same CPU cache line, excessive context switching from too many threads, and work chunks so small that coordination costs exceed the computation. Profiling, not guessing, identifies which one applies.
+
+### Are locks always necessary for shared data?
+
+No. Immutable data needs no locks, atomic variables handle simple counters and flags, and message passing avoids sharing entirely. Locks remain the general-purpose tool when several related values must change together consistently.
+
+### What is a data race, exactly?
+
+A data race is two threads accessing the same memory location concurrently, at least one of them writing, with no synchronization ordering the accesses. In most languages a data race makes the program's behavior undefined, which is stronger and nastier than merely getting a wrong answer.
+
+## Try these free tools
+
+Timing, focus, and input responsiveness are the everyday face of concurrency, so these free browser tools make a fitting companion while you experiment with threads and scheduling:
+
+- [Stopwatch](https://meridianparagon.com/stopwatch)
+- [Countdown Timer](https://meridianparagon.com/countdown-timer)
+- [Typing Speed Test](https://meridianparagon.com/typing-speed-test)
+- [Keyboard Tester](https://meridianparagon.com/keyboard-tester)
+- [Focus Timer](https://meridianparagon.com/focus-timer)
+
+Use them to measure how your own interleavings feel in practice, and may your threads never deadlock on a Friday evening.
