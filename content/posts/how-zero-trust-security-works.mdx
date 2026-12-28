@@ -1,0 +1,139 @@
+import { Callout } from '@/components/Callout';
+
+For decades, corporate network security worked like a medieval castle. A strong perimeter — firewalls, a demilitarized zone, a VPN gateway — kept attackers outside, and everything inside the walls was trusted by default. Once you were on the office network or connected through the VPN, you could typically reach file servers, databases, internal applications, and admin interfaces with few further questions asked. That model made a certain sense when employees sat in one building, applications lived in one data center, and the main threat was outside trying to get in. It makes far less sense now. Work happens from homes, airports, and phones; applications live in a dozen cloud services; and attackers routinely get inside through a phished password or an unpatched laptop, at which point the castle model hands them the run of the kingdom. Zero trust is the replacement architecture, built on a single uncompromising principle: never trust, always verify. No user, device, or network location is trusted by default, every access request is authenticated and authorized based on identity and context, and access is granted to specific resources for specific purposes — never to the whole network. This guide explains how zero trust actually works: its origins, its core principles, the identity and device checks at its heart, microsegmentation, software-defined perimeters, Google's BeyondCorp implementation, the role of MFA and passkeys, and a practical roadmap for adopting it.
+
+![Illustration of a security checkpoint verifying a user's identity, device health and context before granting access to individual applications, replacing an old castle wall perimeter](/images/how-zero-trust-security-works.jpg)
+
+## Why the perimeter model broke down
+
+The perimeter model rested on an assumption that location implies trustworthiness: traffic from inside the network is friendly, traffic from outside is hostile. Three shifts destroyed that assumption. First, the network dissolved. Cloud services, SaaS applications, remote work, and mobile devices mean there is no longer a single inside; the "network" is wherever the user and the application happen to be, often both outside any company-controlled infrastructure. Second, attackers adapted. Rather than battering the firewall, they phish credentials, exploit VPN appliances, and compromise endpoints, then operate from inside the trusted zone — a technique called lateral movement, where one compromised laptop becomes a stepping stone to servers, domain controllers, and eventually the crown jewels. Major breaches repeatedly followed this pattern: a modest initial foothold, weeks or months of quiet movement inside an overly trusting network, and catastrophic damage discovered far too late. Third, the assets moved. Data now lives in cloud storage, SaaS platforms, and APIs, so defending a network boundary defends a shrinking fraction of what matters.
+
+The uncomfortable conclusion is that being "inside" proves almost nothing. A request arriving from the office LAN could come from an employee's managed laptop or from malware running on a compromised printer. A VPN connection proves someone presented credentials, not that the device is healthy or the person is who they claim to be. Zero trust starts from the assumption that breach is inevitable — some credential will be phished, some device will be compromised — and designs so that any single failure grants an attacker as little as possible. Security moves from the network edge to each individual access decision, made as close to the resource as possible, every time.
+
+<Callout title="The core idea in one sentence" tone="green">
+Zero trust removes the idea of a trusted inside: every request to every resource must prove who is asking, from what device, and under what conditions — and gets access only to that resource, only for that purpose.
+</Callout>
+
+## Origins and core principles
+
+The term zero trust was coined by Forrester Research analyst John Kindervag in 2010, and the model was later formalized by the U.S. National Institute of Standards and Technology in its SP 800-207 publication, which remains the reference architecture. Google's BeyondCorp initiative, begun after the 2010 Operation Aurora attacks, provided the most famous real-world proof that a large company could abandon the VPN and perimeter entirely. The principles across these formulations are consistent. First, assume breach: design as if attackers are already present, because eventually they will be. Second, verify explicitly: authenticate and authorize every request using all available signals — identity, device, location, behavior — rather than trusting network position. Third, use least-privilege access: grant the minimum access needed, for the minimum time, to the specific resource, a principle sometimes expressed as just-in-time and just-enough access. Fourth, inspect and log everything: visibility into who accessed what, when, and from where is both a security control and the raw material for detecting anomalies.
+
+NIST's architecture gives these principles concrete shape. At its center sits a policy engine that decides whether a given request should be allowed, fed by identity stores, device inventories, threat intelligence, and behavioral analytics. A policy administrator creates the session and issues credentials for it, and policy enforcement points — gateways, agents, or proxies sitting in front of each resource — allow or block traffic accordingly. The crucial shift is that enforcement happens per resource and per session, not once at a network boundary. A user does not "join the network" and roam; each application connection is individually evaluated, and the evaluation can change mid-session if risk signals change.
+
+| Aspect | Perimeter model | Zero trust model |
+| --- | --- | --- |
+| Basis of trust | Network location (inside vs outside) | Identity, device, and context per request |
+| Default access | Broad once inside or on VPN | None; granted per resource, per session |
+| Attacker inside | Can move laterally with ease | Contained; each step re-verified |
+| Remote access | VPN into the whole network | Direct, per-application access |
+| Visibility | Mostly at the edge | Every access decision logged |
+
+## Identity: the new perimeter
+
+In zero trust, identity replaces the network as the primary security boundary, which makes the identity provider — the system that authenticates users and issues tokens — the most critical component in the architecture. Every access begins with strong authentication, and the strength required scales with risk: reading a wiki from a managed laptop in the office is one thing, accessing the finance database from a new device in a new country is another. Modern identity systems evaluate signals continuously, a practice called risk-based or adaptive authentication. Impossible travel, unusual hours, a device never seen before, or behavior that deviates from the user's baseline can trigger step-up verification or an outright block. Authorization then determines what that verified identity may do, ideally through role-based or attribute-based policies that reflect job function rather than ad-hoc exceptions accumulated over years.
+
+This is also where the distinction between authentication and authorization does real work. Authentication answers "who are you," authorization answers "what may you access," and zero trust insists both questions be asked for every resource, not settled once at login. A valid session token for email should not silently unlock the source code repository. Short-lived, narrowly scoped tokens — the kind OAuth 2.0 and OpenID Connect issue — embody this: each token grants specific permissions to a specific service for a limited time, so a stolen token's value expires quickly and extends narrowly. The same logic extends beyond humans. Workloads, services, and APIs have identities too, and zero trust applies to machine-to-machine communication with the same rigor: services authenticate to each other with certificates or tokens, and a compromised web server cannot simply call the payment database because they share a network.
+
+## Device trust and context
+
+Knowing who is asking is not enough; zero trust also asks what they are asking from. Device trust means verifying that the endpoint is known, managed, and healthy: enrolled in device management, running a supported operating system with current patches, disk encrypted, endpoint protection active, and not jailbroken or rooted. Certificates installed on managed devices let the device prove its identity cryptographically, so access can require both a verified user and a verified device. An employee with perfect credentials on an unknown, unmanaged computer might get read-only access to low-sensitivity apps and nothing more, while the same person on a compliant corporate laptop gets full access. This directly addresses the compromised-endpoint scenario: malware on a personal device cannot reach sensitive resources because the device itself cannot establish trust, regardless of whose password it stole.
+
+Context completes the picture. Location, network, time of day, the sensitivity of the resource, and behavioral patterns all feed the policy decision. None of these signals is decisive alone — employees legitimately travel, work odd hours, and use new devices — but combined they let policy be nuanced instead of binary. The goal is a system that is nearly invisible when everything looks normal and increasingly demanding as risk rises: silent access for the routine case, a step-up check for the unusual one, a hard block for the clearly malicious. Getting this balance right is as much a usability exercise as a security one, because a zero trust deployment that constantly interrupts legitimate work will generate pressure to carve out exceptions, and exceptions are where the model quietly dies.
+
+<Callout title="Identity plus device plus context" tone="blue">
+A password proves knowledge, not identity. Zero trust combines who you are, whether your device is known and healthy, and the context of the request before granting access to each specific resource.
+</Callout>
+
+## Microsegmentation: containing the blast radius
+
+If identity is zero trust's front door, microsegmentation is its interior architecture. Traditional networks are flat or coarsely divided: once inside, a machine can usually talk to most other machines. Microsegmentation divides the environment into small, isolated segments — down to individual workloads or applications — with explicit policies governing which segments may communicate, on which ports, for which purposes. A web server may talk to its application server; the application server may query its database; but the web server cannot reach the database directly, the database cannot initiate connections to laptops, and nothing in that chain can reach the backup system or the domain controllers unless a policy explicitly allows it. Enforcement typically happens through host-based firewalls, cloud security groups, or service-mesh policies rather than physical network hardware, so rules travel with the workload wherever it runs.
+
+The security payoff is containment. When — not if — a component is compromised, microsegmentation determines the blast radius. An attacker who lands on a web server in a flat network can scan and attack everything; in a microsegmented network they find almost every door locked, every attempted connection logged, and each new target requiring its own authentication. This transforms incident response as well: instead of assuming the whole network is compromised, defenders can see exactly which segments the attacker touched and isolate them. The cost is operational. Defining and maintaining thousands of fine-grained policies requires good tooling, an accurate inventory of what talks to what, and discipline about exceptions. Modern platforms help by observing real traffic flows and suggesting policies, but microsegmentation remains a program of continuous refinement rather than a switch you flip.
+
+## Software-defined perimeter and ZTNA
+
+The user-facing side of zero trust is often implemented as a software-defined perimeter, or its commercial descendant, zero trust network access (ZTNA). The idea inverts the VPN. A VPN connects a device to a network, granting broad reachability; a software-defined perimeter connects a verified user and device to a specific application, and nothing else. Before authentication, the application is effectively invisible — there is no open port to scan, no login page exposed to the internet for credential stuffing. The client, or a browser-based portal, authenticates to a control plane, policy is evaluated, and only then is an encrypted tunnel established to that one application, often through a connector deployed near the resource that dials out rather than accepting inbound connections. To an attacker scanning from outside, the protected applications simply do not exist.
+
+This model fits how work actually happens now. The application might be in a public cloud, a private data center, or a SaaS platform; the user might be at home or in an office; the path between them is assembled per session based on policy rather than fixed by network topology. It also removes the VPN's worst properties: the broad network access, the performance bottleneck of hair-pinning traffic through a central gateway, and the exposed appliance that attackers love to exploit. ZTNA is not the whole of zero trust — it addresses user-to-application access, while microsegmentation and workload identity address application-to-application traffic — but for most organizations it is the most visible early win, because it simultaneously improves security and the daily experience of remote work.
+
+## BeyondCorp: proof at Google scale
+
+Google's BeyondCorp is the case study every zero trust discussion eventually reaches, because it demonstrated the model at extreme scale and published the details. After the 2010 Operation Aurora intrusions, in which attackers who breached the perimeter moved within a network that trusted internal traffic, Google set out to rebuild access so that no network location — not even its own office LAN — conferred trust. The result, rolled out over several years and described in a series of papers from 2014 onward, lets employees access internal applications from untrusted networks without a VPN. Every request passes through an access proxy that evaluates the user's identity, the device's certificate and inventory record, and contextual signals against policy before forwarding it to the application. Device trust is tiered: a fully managed, compliant device can reach sensitive systems, while a less trusted device is limited to lower-sensitivity resources.
+
+Two lessons from BeyondCorp generalize. First, it was a multi-year program, not a product purchase: inventorying every device, building the certificate infrastructure, migrating applications behind the proxy one by one, and tuning policy to avoid breaking work. Second, the user experience improved rather than suffered. Removing the VPN and making access decisions silently, based on device certificates and single sign-on, meant employees simply opened applications and worked, from anywhere. That combination — stronger security and less friction — is the standard zero trust aims for, and it is achievable precisely because verification is automated and continuous rather than dumped on the user as repeated password prompts. The U.S. federal government's zero trust strategy, which directed agencies toward phishing-resistant authentication, encryption, and per-application access, shows the same model being adopted as policy at national scale.
+
+## MFA and passkeys: the authentication foundation
+
+Zero trust stands or falls on authentication quality, because identity is its perimeter. Passwords alone are far too weak for that role: they are phished, reused, guessed, and leaked at industrial scale. Multi-factor authentication raises the bar by requiring a second proof — something you have or something you are — but not all factors are equal. SMS codes can be intercepted or socially engineered, and push approvals can be spammed until a tired user accepts. Phishing-resistant MFA is the zero trust standard: FIDO2 security keys and passkeys, in which a private key on the user's device signs a challenge bound to the real site's domain, so a look-alike page cannot capture or replay anything useful. A passkey simultaneously proves possession of the device and, through biometric or PIN unlock, presence of the right person — exactly the identity-plus-device combination zero trust policy wants to evaluate.
+
+```text
+A zero trust access decision, simplified:
+
+Request: user@example.com -> finance-db, from laptop-4821, 09:14, office city
+
+1. Authenticate identity
+   - Passkey signature verified (phishing-resistant)        OK
+2. Verify device
+   - Device certificate valid, managed, OS patched,
+     disk encrypted, endpoint protection healthy            OK
+3. Evaluate context
+   - Known location, normal hours, behavior matches baseline OK
+4. Authorize for this resource
+   - Role "finance-analyst" may read finance-db;
+     write access requires step-up approval                 PARTIAL
+5. Grant narrow session
+   - Short-lived token scoped to finance-db (read),
+     expires in 1 hour, fully logged
+
+Any failed check -> step-up verification or deny.
+No step asks "is the request inside the network?" —
+that question no longer carries any trust.
+```
+
+## An implementation roadmap that works
+
+Organizations rarely rebuild security architecture in one leap, and zero trust is explicitly designed to be adopted incrementally. A practical roadmap starts with visibility: inventory users, devices, applications, and data flows, because you cannot write policy for assets you do not know exist — and the inventory alone usually surfaces forgotten servers and over-privileged accounts worth fixing immediately. Next, strengthen identity: consolidate onto a modern identity provider with single sign-on, enforce phishing-resistant MFA, clean up dormant accounts and excessive privileges, and move toward short-lived, scoped tokens. Then protect the most sensitive applications first with per-application access (ZTNA) in place of VPN, requiring managed-device certificates for anything critical. Microsegmentation follows for the workloads whose compromise would hurt most, expanding outward as tooling and confidence grow. Throughout, logging and analytics tie the program together, turning every access decision into detection material.
+
+Maturity models, such as the one published by the U.S. Cybersecurity and Infrastructure Security Agency, describe this progression across pillars — identity, devices, networks, applications, and data — from traditional through advanced to optimal, precisely because no organization advances on all fronts at once. The common pitfalls are equally well documented. Treating zero trust as a product to buy rather than an architecture to build leads to expensive tools enforcing weak policy. Trying to segment everything at once breaks applications and burns political capital. Neglecting the user experience creates exception pressure. And forgetting machine identities leaves service-to-service traffic as the soft underbelly. The successful programs share a pattern: start where risk and visibility gains are highest, automate decisions so security does not depend on user effort, measure progress pillar by pillar, and treat every exception as a temporary, owned, expiring decision.
+
+<Callout title="Zero trust is a direction, not a destination" tone="orange">
+No organization flips a switch and becomes zero trust. Inventory first, fix identity and MFA, put critical apps behind per-application access, segment the crown jewels, and expand — each step reduces blast radius on its own.
+</Callout>
+
+## Conclusion
+
+Zero trust works by abolishing the trusted inside. Instead of a perimeter that, once crossed, grants broad access, every request to every resource is authenticated and authorized on the strength of identity, device health, and context, granted narrowly and briefly, and logged. Identity — anchored by phishing-resistant MFA and passkeys — becomes the perimeter; microsegmentation contains whatever inevitably gets compromised; software-defined perimeters make applications invisible until a verified user and device ask for them; and BeyondCorp proves the model scales to one of the largest networks on Earth while improving the daily experience of work. The perimeter model failed because location stopped meaning trustworthiness. Zero trust succeeds by asking the questions that actually matter — who is asking, from what device, under what conditions, for exactly which resource — and asking them every single time.
+
+## Frequently asked questions
+
+### What does "never trust, always verify" actually mean?
+
+It means no request is granted access because of where it comes from — not the office network, not a VPN, not a previously authenticated session. Every request to every resource is authenticated and authorized based on identity, device, and context, and access is limited to that resource for that purpose.
+
+### How is zero trust different from using a VPN?
+
+A VPN connects a device to a whole network, after which the device can typically reach many internal systems. Zero trust network access connects a verified user and device to one specific application at a time, with the application invisible to unauthenticated scanning. Compromising one connection grants far less than compromising a VPN session.
+
+### What is microsegmentation?
+
+Microsegmentation divides an environment into small isolated segments, down to individual workloads, with explicit policies for which segments may communicate. If one component is compromised, the attacker finds nearly every path to other systems blocked and logged, containing the blast radius instead of allowing free lateral movement.
+
+### Why do passkeys matter for zero trust?
+
+Because identity is the new perimeter, authentication must be phishing-resistant. Passkeys and FIDO2 security keys sign challenges bound to the real site's domain, so credentials cannot be phished or replayed, and they prove both possession of a device and presence of the right person in a single gesture.
+
+### Where should an organization start with zero trust?
+
+Start with visibility — inventory users, devices, applications, and data flows — then consolidate identity with single sign-on and phishing-resistant MFA, put the most sensitive applications behind per-application access instead of VPN, and microsegment critical workloads, expanding pillar by pillar rather than all at once.
+
+## Try these free tools
+
+Strong identity is the foundation of zero trust, and it starts with the credentials and tokens you handle every day. These free tools from MeridianParagon help you generate, check, and inspect them.
+
+- [Password Generator](https://meridianparagon.com/password-generator)
+- [Password Strength Checker](https://meridianparagon.com/password-strength-checker)
+- [SHA Hash Generator](https://meridianparagon.com/sha-hash-generator)
+- [JWT Decoder](https://meridianparagon.com/jwt-decoder)
+- [What Is My IP](https://meridianparagon.com/what-is-my-ip)
+
+Generate unique passwords for accounts that still need them, verify their strength, compute hashes for integrity checks, decode JSON Web Tokens to see exactly what access a token grants, and confirm the public IP address your requests appear to come from.

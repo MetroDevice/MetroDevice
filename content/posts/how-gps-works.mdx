@@ -1,0 +1,130 @@
+import { Callout } from '@/components/Callout';
+
+Every time your phone shows a blue dot on a map, guides you through traffic, timestamps a photo with where it was taken, or helps a fitness app measure your run, it is listening to faint radio signals from satellites roughly 20,000 kilometres overhead and solving a geometry problem with astonishing precision. The Global Positioning System, GPS, is one of the most successful technologies ever deployed: free to use, available almost everywhere on Earth, and accurate to a few metres for anyone with a receiver, yet it depends on atomic clocks, Einstein's relativity, orbital mechanics, and signal processing tricks that would have seemed like science fiction when the system was conceived in the 1970s. GPS does not track you; your receiver passively listens and computes its own position, which is why it works for unlimited users and why it cannot, by itself, tell anyone where you are. This guide explains how GPS actually works: the satellite constellation, how timing signals encode distance, trilateration, why relativity corrections are not optional, what the signals contain, where errors come from, how assisted GPS makes phone fixes fast, and how GPS relates to Galileo, GLONASS, and BeiDou, the other global navigation systems your phone probably uses alongside it.
+
+![Illustration of GPS satellites orbiting Earth sending timing signals down to a smartphone showing a location pin on a map](/images/how-gps-works.jpg)
+
+## The constellation: satellites, ground control, and receivers
+
+GPS has three segments. The space segment is the constellation of satellites. The system is designed around at least 24 operational satellites in six orbital planes, inclined about 55 degrees to the equator, orbiting at an altitude of roughly 20,200 kilometres with a period of about 12 hours, so each satellite circles Earth twice a day. In practice the United States Space Force maintains more than the minimum, typically around 31 operational satellites, so that from almost any point on Earth, at any time, at least four satellites are above the horizon, usually more. That redundancy matters: more visible satellites, spread widely across the sky, means a faster, more accurate, more robust fix. The orbits are medium Earth orbit, far higher than the International Space Station and far lower than geostationary satellites, a compromise that balances coverage, signal strength, and the number of satellites required.
+
+The control segment is a network of ground stations that track the satellites, measure their exact orbits and clock behaviour, and upload corrections and predictions. A master control station, monitoring stations around the globe, and ground antennas keep the constellation healthy, adjust orbits when needed, and refresh the navigation data each satellite broadcasts. The user segment is everything that receives the signals: phones, car navigation units, aircraft and ship systems, survey equipment, timing receivers in power grids and mobile networks, and the chip in a smartwatch. GPS was built by the U.S. Department of Defense, originally for military use, and opened to full civilian accuracy in 2000 when the intentional degradation called Selective Availability was switched off. It remains operated by the U.S. government and provided free of direct user fees, a policy decision that effectively gave the world a public utility in orbit and enabled the entire location-based economy built on top of it.
+
+<Callout title="The core idea in one sentence" tone="green">
+Each GPS satellite continuously broadcasts who it is, where it is, and the exact time by its atomic clock. Your receiver measures how long each signal took to arrive, converts those times into distances, and computes the one position consistent with all of them.
+</Callout>
+
+## Timing is distance: how a receiver measures range
+
+GPS is, at heart, a timing system. Radio signals travel at the speed of light, about 300,000 kilometres per second, so the travel time from satellite to receiver directly gives the distance: distance equals speed multiplied by time. If a signal took 0.07 seconds to arrive, the satellite is about 21,000 kilometres away. The catch is precision. Light travels about 30 centimetres in one nanosecond, a billionth of a second, so positioning to within a few metres requires measuring signal travel times to within a few tens of nanoseconds. That is why each satellite carries atomic clocks — typically rubidium and caesium standards — stable to within a few nanoseconds over long periods, and why the whole system is one of the most demanding timekeeping exercises ever built.
+
+Your receiver, of course, does not contain an atomic clock; a phone has an ordinary quartz oscillator that drifts far too much. The genius of GPS is that it does not need one. The receiver compares the arrival times of signals from several satellites against its own imperfect clock. Each measurement gives a pseudorange: the true distance plus a common error caused by the receiver's clock offset, the same for every satellite. With enough satellites, the receiver solves for that clock error as one of the unknowns, effectively synchronizing itself to GPS time as a by-product of finding its position. A GPS receiver that has a fix therefore knows the time to extraordinary accuracy as well, which is why GPS is used to synchronize power grids, financial trading systems, mobile phone networks, and scientific instruments worldwide, quite apart from navigation.
+
+How does the receiver know when a signal left the satellite? Each satellite broadcasts a repeating pseudorandom code, a precisely known sequence of bits, modulated onto its carrier frequency. The receiver generates the same code internally and slides it in time until it aligns with the incoming signal, a correlation process that reveals the signal's delay even though the signal is far weaker than background radio noise — GPS signals arrive at about -130 dBm, below the thermal noise floor, and are recovered only because the receiver knows exactly what pattern to look for. The civilian code on the main frequency, called C/A code, repeats every millisecond, and the navigation message layered on top provides the satellite's precise orbit and clock corrections, resolving the ambiguities. Modern satellites broadcast additional civilian signals on other frequencies, improving accuracy and robustness, but the principle remains correlation against a known code to measure time of flight.
+
+## Trilateration: turning distances into a position
+
+With distances to satellites whose positions are known, finding your own position is geometry. One distance measurement places you somewhere on a sphere centred on that satellite, with radius equal to the measured range. A second satellite's sphere intersects the first in a circle. A third narrows the possibilities to two points, one of which is usually far from Earth's surface and can be discarded. In a perfect world with perfect clocks, three satellites would suffice for a three-dimensional position. In the real world, the receiver's clock error is a fourth unknown alongside latitude, longitude, and altitude, so at least four satellites are required, and the receiver solves four equations simultaneously. This process is called trilateration — measuring distances, not angles, which distinguishes it from triangulation — and receivers typically use every satellite in view, solving a least-squares fit that minimizes the inconsistencies among many pseudoranges and yields a better estimate than any four alone.
+
+Geometry quality matters as much as signal quality. If the visible satellites are clustered in one part of the sky, small ranging errors translate into large position errors; if they are spread widely, the solution is well conditioned. This is quantified as dilution of precision, DOP, with separate figures for horizontal, vertical, and time. Receivers report estimated accuracy based on DOP and signal quality, and navigation software uses it to decide how much to trust a fix. Altitude is consistently the least accurate component, because all satellites are above the horizon — there are none below to constrain the vertical geometry — so vertical error is typically about one and a half times the horizontal error. That is why phone altimeters lean on barometric sensors to supplement GPS height.
+
+```text
+For each satellite i, the receiver measures a pseudorange:
+
+  pseudorange_i = true_distance_i + c * receiver_clock_error
+
+where c is the speed of light. With 4+ satellites, solve for:
+  latitude, longitude, altitude, receiver_clock_error
+
+True distance is the straight-line distance between the
+satellite position (from broadcast ephemeris) and the
+receiver position being solved for. More satellites than
+the minimum allow a least-squares solution and error checks.
+```
+
+## Relativity: corrections you cannot skip
+
+GPS is one of the few everyday technologies where Einstein's relativity is not a curiosity but a daily engineering requirement. Two effects pull satellite clocks in opposite directions. Special relativity says a moving clock ticks more slowly than a stationary one; GPS satellites move at about 3.9 kilometres per second relative to Earth's surface, which would make their clocks lose roughly 7 microseconds per day. General relativity says clocks tick faster in weaker gravity; at orbital altitude, Earth's gravity is weaker than at the surface, which would make satellite clocks gain roughly 45 microseconds per day. The net effect is that satellite clocks run fast by about 38 microseconds per day relative to ground clocks. Left uncorrected, that timing error, multiplied by the speed of light, would accumulate into position errors of roughly 10 kilometres per day. The system would be useless within hours.
+
+Engineers handle this in two ways. Before launch, satellite clock frequencies are offset downward by a precise factor so that, once in orbit, relativistic effects bring them to the correct rate as seen from Earth. Then, because orbits are slightly elliptical and the relativistic effect varies around each orbit, receivers apply a further correction computed from the satellite's broadcast position and velocity, as specified in the GPS interface standards. The control segment also measures remaining clock errors and broadcasts correction parameters in the navigation message, which the receiver applies. It is worth pausing on what this means: the blue dot on your phone works only because a century-old theory of spacetime, once considered abstract, is correct to nanosecond precision and is engineered into the system. GPS is arguably the most widely used practical application of general relativity in daily life.
+
+<Callout title="Relativity is not optional" tone="blue">
+Satellite clocks gain about 38 microseconds per day from the combined effects of special and general relativity. Uncorrected, that is roughly 10 kilometres of position error per day. GPS frequencies are pre-offset and receivers apply further corrections to cancel it.
+</Callout>
+
+## What the signals contain: ephemeris and almanac
+
+A distance measurement is useless unless the receiver knows exactly where the satellite was when it transmitted. Each satellite therefore broadcasts navigation data at a slow 50 bits per second, taking 12.5 minutes to transmit the full message. The most important part is the ephemeris: precise orbital parameters for that satellite, valid for a few hours, from which the receiver computes the satellite's position at transmit time to within about a metre. Alongside it come clock correction parameters, satellite health information, and ionospheric model coefficients. The message also carries the almanac, coarse orbital data for every satellite in the constellation, valid for months, which lets a receiver predict which satellites should be visible and roughly where to search for their signals.
+
+This data flow explains the classic GPS start-up behaviour. A receiver that has been off for a long time, or moved a long distance, faces a cold start: it must search the sky for signals, then download ephemeris data for each satellite it will use, which takes at least 30 seconds of clean reception and often longer. A warm start, with recent almanac and approximate position and time, is faster; a hot start, with fresh ephemeris still valid, can fix in a second or two. Modern phones largely hide this through assisted GPS, discussed below, but standalone GPS devices in poor conditions still show the old behaviour, and understanding it explains why a fix can take minutes under trees after months in a drawer, yet appear instantly in daily use.
+
+## Error sources: why accuracy is metres, not millimetres
+
+Standard civilian GPS typically achieves accuracy of about 3 to 5 metres horizontally in open sky with a phone, sometimes better with modern multi-frequency, multi-constellation receivers, and much worse in cities. Several error sources combine to produce that figure. The ionosphere, a layer of charged particles high in the atmosphere, delays signals by an amount that varies with time of day, solar activity, and signal frequency; single-frequency receivers apply a broadcast model that removes only part of it, while dual-frequency receivers measure the delay directly, since it affects frequencies differently, and largely cancel it. The troposphere, the lower atmosphere where weather happens, adds a smaller delay depending on pressure, temperature, and humidity. Satellite orbit and clock errors, even after broadcast corrections, contribute a metre or so. Receiver noise and the correlation process add a little more.
+
+The dominant problem in everyday life is multipath and blockage. Signals reflect off buildings, the ground, and vehicles, arriving late by a detour path, and the receiver may lock onto the reflection or a mixture, shifting the computed position by metres or tens of metres — the familiar wandering blue dot in a downtown canyon. Indoors, signals are attenuated so heavily by roofs and walls that GPS often fails entirely, which is why indoor positioning relies on Wi-Fi, Bluetooth beacons, and sensors instead. Deliberate interference is a growing concern too: jamming overwhelms the faint signals with noise, and spoofing broadcasts counterfeit signals to mislead receivers, threats that matter for aviation, shipping, and timing infrastructure and that newer authenticated signals, such as Galileo's, aim to counter.
+
+Professional users defeat these errors with differential techniques. A reference station at a precisely surveyed location measures the errors affecting signals in its area — ionosphere, orbits, clocks — and broadcasts corrections, allowing nearby receivers to cancel most shared error and reach decimetre or centimetre accuracy. Real-time kinematic, RTK, systems used in surveying, agriculture, and construction compare carrier phase measurements and achieve centimetre precision in real time. Satellite-based augmentation systems such as WAAS in North America and EGNOS in Europe broadcast corrections and integrity warnings from geostationary satellites, primarily for aviation. Your phone, meanwhile, quietly fuses GPS with accelerometers, gyroscopes, magnetometers, barometers, Wi-Fi positioning, and cell tower information in a sensor-fusion filter, which is why the dot keeps moving sensibly through a tunnel for a while and snaps to the correct road: the phone is not relying on GPS alone.
+
+| Error source | Typical size | Main mitigation |
+| --- | --- | --- |
+| Ionospheric delay | 1–10 m, varies with conditions | Broadcast model; dual-frequency measurement |
+| Tropospheric delay | 0.1–1 m after modelling | Standard atmosphere models |
+| Satellite orbit and clock | About 1 m | Broadcast corrections; precise ephemeris services |
+| Multipath reflections | 1–10+ m in cities | Antenna design; signal processing; sensor fusion |
+| Receiver noise | 0.1–1 m | Correlation processing; more satellites |
+| Poor satellite geometry | Multiplies other errors | Multi-constellation reception; DOP awareness |
+
+## Assisted GPS and how phones get fast fixes
+
+Assisted GPS, A-GPS, is the reason phones seem to fix instantly while old standalone units took minutes. Instead of downloading ephemeris slowly from the satellites themselves, the phone fetches assistance data over the mobile network or internet: current ephemeris and almanac for all satellites, approximate position from cell towers, and accurate time. Armed with that, the receiver knows which satellites to look for, what Doppler shift to expect from their motion, and roughly what code phase to search, shrinking the search space enormously and enabling fixes in seconds, even with weak signals. A-GPS does not make the position calculation fundamentally more accurate; it makes acquisition fast and sensitive. The position is still computed on the device from satellite signals, though some assisted modes historically let a server help with computation for very weak-signal devices.
+
+Phones also blend other positioning methods under the umbrella of location services. Wi-Fi positioning compares visible access points against databases mapping them to locations, giving good indoor and urban fixes. Cell tower timing and signal strength give coarse positions. Bluetooth beacons help in venues. Inertial sensors track movement between fixes. The operating system chooses and fuses these sources, balancing accuracy against battery use, and apps simply request a location with a desired accuracy. This is also where privacy enters: GPS reception itself is passive and reveals nothing, but apps and operating systems can record and transmit the computed position, which is why location permissions matter. The satellites do not know where you are; the software on your phone does, and controlling which apps may access it is the real privacy decision.
+
+<Callout title="GPS does not track you" tone="orange">
+Receiving GPS is passive, like listening to a radio broadcast. Satellites cannot see receivers. Privacy risk comes from apps and services that record and share the position your device computes, so review location permissions rather than worrying about the satellites.
+</Callout>
+
+## Galileo, GLONASS, and BeiDou: the other constellations
+
+GPS is the oldest and most widely used global navigation satellite system, GNSS, but it is not alone. Russia operates GLONASS, with a similar constellation in slightly higher, more inclined orbits, fully restored in the 2010s after post-Soviet decline. The European Union's Galileo, declared operational in 2016 and now essentially complete, offers excellent accuracy, additional frequencies, and an authentication feature to resist spoofing. China's BeiDou, completed as a global system in 2020, fields the largest constellation, including geostationary and inclined geosynchronous satellites that improve coverage over Asia-Pacific, plus short-message communication services. Regional systems add coverage in specific areas: India's NavIC and Japan's QZSS, the latter designed to improve availability in Japan's urban canyons and mountainous terrain.
+
+Modern receivers, including essentially all recent smartphones, track several constellations and multiple frequencies simultaneously. The benefits are practical: more satellites in view means faster fixes, better geometry, lower dilution of precision, and continued operation when buildings block part of the sky. Multi-frequency reception enables ionospheric correction and more precise measurements. For users, this all happens invisibly under the generic label GPS, but the blue dot today is usually a multi-GNSS solution. Strategically, multiple independent systems also provide resilience: no single operator's outage, policy change, or regional interference can deny positioning worldwide, and receivers can cross-check systems against each other. The result is a global positioning infrastructure of remarkable redundancy, built by rival powers yet interoperable in every pocket.
+
+## Conclusion
+
+GPS works by turning time into distance. Satellites with atomic clocks broadcast precisely timed, coded signals and their own orbital data; receivers correlate those codes to measure travel time to nanosecond precision, convert times to pseudoranges, and solve trilateration equations for latitude, longitude, altitude, and their own clock error. Relativity corrections, engineered into clock rates and receiver calculations, keep the system honest at the precision required. Errors from the ionosphere, reflections, blockage, and geometry limit ordinary accuracy to a few metres, while differential and carrier-phase techniques serve professionals who need centimetres. Assisted GPS and sensor fusion make phone fixes feel instant, and Galileo, GLONASS, and BeiDou now share the sky, so the position on your screen is usually the product of several constellations at once. Few technologies combine fundamental physics, orbital engineering, and everyday usefulness so completely, or so invisibly, as the faint signals your phone is listening to right now.
+
+## Frequently asked questions
+
+### How many satellites does GPS need for a position?
+
+At least four: three for the three spatial dimensions and a fourth to solve for the receiver's clock error. In practice receivers use every satellite in view, often eight to twenty across multiple constellations, for a more accurate and robust least-squares solution.
+
+### Why does GPS not work well indoors?
+
+GPS signals are extremely weak by the time they reach Earth and are heavily attenuated by roofs, walls, and metal structures. Indoors, phones fall back on Wi-Fi positioning, Bluetooth, cell towers, and motion sensors. Near windows, GPS may still work with reduced accuracy.
+
+### Does GPS use mobile data or cost anything?
+
+The satellite signals themselves are free and require no data connection; a standalone receiver works anywhere with sky view. Phones use data for assisted GPS, which speeds up the first fix, and for downloading maps, but the positioning calculation itself needs no network.
+
+### How accurate is GPS on a phone?
+
+Typically about 3 to 5 metres horizontally in open sky, sometimes better with modern dual-frequency, multi-constellation phones, and worse among tall buildings due to reflections and blockage. Professional differential and RTK equipment reaches centimetre accuracy using correction services.
+
+### What is the difference between GPS and GNSS?
+
+GPS is the United States system specifically. GNSS, global navigation satellite system, is the umbrella term covering GPS, Europe's Galileo, Russia's GLONASS, and China's BeiDou. Modern phones use several of these together, even though people still call the result GPS.
+
+## Try these free tools
+
+While you think about time, position, and networks, these free tools from MeridianParagon are useful companions for converting times and lengths, checking network details, and calculating date differences.
+
+- [Time Zone Converter](https://meridianparagon.com/time-zone-converter)
+- [What Is My IP](https://meridianparagon.com/what-is-my-ip)
+- [IP Lookup](https://meridianparagon.com/ip-lookup)
+- [Length Converter](https://meridianparagon.com/length-converter)
+- [Date Difference Calculator](https://meridianparagon.com/date-difference-calculator)
+
+Convert times between zones, check the public IP address your network presents and look up its details, convert lengths between metric and imperial units, and calculate the exact span between two dates.

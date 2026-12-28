@@ -1,0 +1,161 @@
+import { Callout } from '@/components/Callout';
+
+Every busy website eventually faces the same pleasant problem: one server is no longer enough. A single machine has finite CPU, memory, network bandwidth, and — perhaps most importantly — a single point of failure. When it crashes, gets patched, or is overwhelmed by a traffic spike, the site goes down with it. The standard answer is to run many copies of the application on many servers and put a load balancer in front of them. The load balancer accepts incoming connections, decides which healthy server should handle each one, forwards the traffic, and keeps checking that its chosen servers are still alive. Done well, this makes a service both scalable and resilient: capacity grows by adding servers, and individual failures become invisible to users. Done poorly, the load balancer itself becomes the bottleneck or the single point of failure it was meant to eliminate. This guide explains how load balancers actually work, from the difference between Layer 4 and Layer 7 balancing to algorithms, health checks, sticky sessions, TLS termination, high-availability pairs, and global traffic steering across data centers and content delivery networks.
+
+![Diagram of a load balancer distributing incoming user requests across several healthy application servers while a failed server is marked offline](/images/how-load-balancers-work.jpg)
+
+## Why load balancing exists
+
+Load balancing solves three problems at once. The first is capacity. Modern applications serve traffic that varies by orders of magnitude between quiet hours and peak events, and vertical scaling — buying a bigger server — hits physical and economic limits quickly. Horizontal scaling, running many identical servers, is cheaper and effectively unbounded, but something must spread requests across the fleet evenly enough that no single machine melts while its neighbors idle. The second problem is availability. Servers fail, deployments go wrong, and maintenance is unavoidable. If traffic can be shifted away from a sick or draining server automatically, users never notice, and operators can patch or replace machines during business hours instead of scheduling downtime. The third problem is flexibility. A load balancer is a natural place to terminate TLS, enforce rate limits, route different paths to different services, and gradually shift traffic to a new version during a canary release.
+
+It is worth being precise about what a load balancer is not. It is not a cache, although some products combine both roles. It is not a firewall, although it often sits near one and can absorb some attacks. And it does not fix a slow application: spreading slow requests across more servers helps only if the bottleneck is per-server capacity rather than a shared database or a downstream dependency. Understanding those boundaries matters, because many outages blamed on load balancers are really the load balancer faithfully reporting that every backend is unhealthy or overloaded.
+
+<Callout title="The core idea in one sentence" tone="green">
+A load balancer presents one stable address to clients, spreads their connections or requests across a pool of healthy servers, and continuously removes servers that stop responding correctly.
+</Callout>
+
+## Layer 4 versus Layer 7 load balancing
+
+Load balancers are usually described by the network layer at which they make decisions. A Layer 4 load balancer works at the transport layer: it sees IP addresses, ports, and TCP or UDP flows, but not the content inside them. When a connection arrives, it picks a backend server and forwards packets for the life of that connection, rewriting addresses as needed. Because it never parses HTTP, Layer 4 balancing is extremely fast, protocol-agnostic, and able to handle enormous connection counts. It works for databases, game servers, mail, and any TCP service. Its limitation is blindness: it cannot route based on URL path, cookies, or headers, cannot see individual HTTP requests multiplexed over one connection, and cannot tell whether the application returned a healthy response or an error page — only whether the port accepts connections.
+
+A Layer 7 load balancer works at the application layer. It terminates the client's connection, parses the HTTP request, and makes a routing decision per request rather than per connection. That enables path-based routing — sending /api traffic to one service and /images to another — host-based routing for many domains on one address, header-based rules, cookie-based persistence, retries of idempotent requests, and detailed logging and metrics. The costs are more CPU per request, more configuration complexity, and the need to handle TLS, HTTP versions, and protocol quirks correctly. In practice, large systems often use both: a Layer 4 tier spreads traffic across a fleet of Layer 7 proxies, which then route intelligently to application services. Cloud offerings reflect this split, with network load balancers optimized for raw throughput and application load balancers optimized for HTTP awareness.
+
+| Property | Layer 4 (transport) | Layer 7 (application) |
+| --- | --- | --- |
+| Decision unit | TCP/UDP connection | Individual HTTP request |
+| Sees URLs, headers, cookies | No | Yes |
+| Protocols | Any TCP or UDP service | HTTP, HTTPS, WebSocket, gRPC |
+| Performance | Very high, low overhead | Lower, parses and proxies |
+| Health signal | Port open, connection succeeds | Full HTTP status and body checks |
+| Typical use | Databases, raw TCP, first tier | Web apps, APIs, microservices |
+
+## Load balancing algorithms
+
+Once a pool of healthy servers exists, the load balancer needs a rule for choosing among them. The simplest is round robin: send each new connection or request to the next server in rotation. It works well when servers are identical and requests cost roughly the same, which is often true enough. Weighted round robin assigns larger shares to more powerful machines, useful during hardware transitions or when instances differ in size. Least connections sends traffic to the server with the fewest active connections, which adapts naturally when requests have variable duration; least response time variants also factor in how quickly each server has been answering. These dynamic algorithms shine when backends are unevenly loaded for reasons outside the balancer's view, such as background jobs running on some machines.
+
+A different family of algorithms exists for consistency. Hash-based balancing computes a hash of some key — client IP address, a cookie, a URL, or a header — and maps it to a server, so the same key consistently lands in the same place. Consistent hashing improves on naive modulo hashing by remapping only a small fraction of keys when servers join or leave, which is why it underpins distributed caches and storage systems as well as load balancers. Power-of-two-choices is a quietly brilliant compromise: pick two servers at random, send the request to the less loaded one. It achieves most of the benefit of global least-loaded routing with almost no coordination, and appears in many modern proxies and service meshes. No algorithm is universally best; the right choice depends on request cost variance, connection duration, statefulness, and how much imbalance the application can tolerate.
+
+<Callout title="Algorithms are about assumptions" tone="blue">
+Round robin assumes requests are equal. Least connections assumes active connections predict load. Hashing assumes affinity matters more than perfect balance. Pick the algorithm whose assumption matches your workload.
+</Callout>
+
+## Health checks: knowing who is actually alive
+
+A load balancer is only as good as its picture of backend health. Health checks probe each server at intervals and remove failures from rotation, returning them when they recover. The simplest checks are passive: watch real traffic and mark a server down after repeated connection errors or timeouts. Active checks generate synthetic probes — a TCP connect, or an HTTP request to a dedicated health endpoint expecting a success status. Well-designed health endpoints report whether the instance can actually serve traffic: the process is up, it has finished warming up, and critical local dependencies are reachable. They should usually not fail because a shared downstream database is down, or every server will report unhealthy simultaneously and the balancer will have nowhere to send traffic — sometimes called a health-check cascade.
+
+Tuning matters as much as existence. Check intervals and failure thresholds trade detection speed against false positives: probing every second and ejecting after two failures reacts fast but may flap during brief pauses such as garbage collection. Rise and fall thresholds — requiring several consecutive successes before rejoining — prevent a recovering server from being flooded instantly, and slow-start features ramp traffic gradually to newly added instances so caches and connection pools can warm. Connection draining is the graceful counterpart for planned removal: the balancer stops sending new requests but lets existing ones finish, which is what makes zero-downtime deployments possible. When users report intermittent errors behind a balancer, mis-tuned health checks and overly aggressive ejection are among the first suspects.
+
+## Sticky sessions and the state problem
+
+Ideally, application servers are stateless: any server can handle any request because session data lives in a shared store or in a signed token the client presents. Reality is messier. Legacy applications keep session state in local memory, shopping carts and upload progress may be tied to one machine, and some protocols assume a persistent connection. Sticky sessions, also called session affinity or persistence, solve this by pinning a client to one backend for a period of time, typically using a cookie the balancer sets or hashes, or by hashing the client's IP address. Layer 7 balancers do this elegantly with cookies; Layer 4 balancers rely on source-IP hashing, which can concentrate many users behind one corporate NAT address onto a single server.
+
+Stickiness has real costs. It unbalances load, because pinned clients cannot be moved when their server gets busy. It weakens failover, because when the pinned server dies, its sessions die with it and users may lose state or be logged out. And it complicates deployments, since draining a server means waiting for its sticky sessions to expire. The modern direction is to design statelessness in from the start — external session stores, token-based authentication, object storage for uploads — and treat stickiness as a compatibility shim rather than an architecture. Where stickiness is unavoidable, short affinity timeouts and health-aware failover limit the damage.
+
+## TLS termination and what happens to encryption
+
+Most web traffic arrives encrypted with TLS, and the balancer must decide where decryption happens. With TLS termination, the balancer holds the certificate, decrypts client traffic, inspects or routes it at Layer 7, and forwards it to backends either in plain HTTP inside a trusted network or re-encrypted with a second TLS connection — often called TLS bridging or re-encryption. Termination centralizes certificate management, enables HTTP-aware routing and web application firewall features, and offloads expensive cryptographic handshakes from application servers. Session resumption and modern cipher suites at the edge also improve client-perceived latency. The trade-off is that plaintext exists at the balancer, so it becomes a high-value target requiring careful hardening, and end-to-end encryption purists may object that traffic is decrypted before reaching the application.
+
+The alternative is TLS passthrough at Layer 4: the balancer forwards encrypted bytes without decrypting, routing only by IP, port, or — with SNI inspection — the server name in the TLS handshake. Passthrough preserves end-to-end encryption and keeps certificates on backends, but forfeits HTTP routing, cookie persistence, and content-based health checks. Mutual TLS adds another dimension: when backends or clients must present certificates, termination points must faithfully pass identity information onward, typically in headers the application trusts only from the balancer. Certificate automation, such as ACME-based issuance and renewal, has made the operational side far easier than it used to be, but expired or mismatched certificates at the balancer remain a classic cause of total outages, which is why monitoring expiry dates is non-negotiable.
+
+## High availability: who balances the balancer?
+
+A single load balancer in front of twenty servers is still a single point of failure, so production designs make the balancing tier itself redundant. The classic pattern is an active-passive pair sharing a virtual IP address: one node handles traffic while the other monitors it with a heartbeat protocol such as VRRP or keepalived, and takes over the virtual address within seconds if the active node fails. Active-active designs run several balancers simultaneously, spreading traffic among them through DNS, anycast, or an upstream Layer 4 tier, which adds capacity as well as redundancy. Cloud load balancers hide this machinery behind a managed service with redundant nodes across availability zones, but the principle is identical, and the failure modes — split brain, stale configuration, asymmetric routing — still deserve respect in self-hosted setups.
+
+State synchronization is the subtle part. If the standby node does not know about existing connections, failover will reset them; clients retry, but long-lived connections such as WebSockets, database sessions, and streaming downloads break visibly. Some balancers replicate connection tables between nodes; others accept the reset as the price of simplicity. Configuration consistency matters equally: both nodes must run identical rules, certificates, and backend pools, ideally generated from the same automation. Testing failover deliberately — killing the active node during a quiet period and watching what users experience — is the only way to know the pair works, and teams that skip the test often discover during a real incident that the standby was misconfigured for months.
+
+<Callout title="Redundancy you have not tested is a hope" tone="orange">
+Failover pairs, health checks, and draining only count if you have watched them work. Schedule controlled failure tests and verify the standby actually takes traffic.
+</Callout>
+
+## Global load balancing and CDNs
+
+Load balancing also happens at planetary scale. Global server load balancing steers users to the best data center or region based on geography, latency measurements, health, and capacity. DNS-based steering returns different addresses depending on where the query originates, with time-to-live values controlling how quickly changes propagate — and how long clients may cache a dead region's address. Anycast takes a different approach: the same IP address is announced from many locations, and internet routing naturally delivers each client to a nearby instance, which is how large DNS providers and CDNs absorb traffic and attacks. Content delivery networks combine these techniques with caching at edge locations, so static and even dynamic content is served close to users, and origin servers see only cache misses and uncacheable requests.
+
+Global steering introduces its own trade-offs. Latency-based routing improves responsiveness but can send users to a region where their data does not live, creating consistency and compliance questions. Health-based failover between regions must avoid flapping, and capacity planning must ensure surviving regions can absorb a failed region's traffic. For most organizations, the practical path is to start with a regional balancer and a CDN in front, then add multi-region active-active only when availability requirements justify the considerable complexity of replicating data and testing regional failure.
+
+## A practical configuration example
+
+The concepts above become concrete in configuration. The following nginx example shows a Layer 7 upstream pool with weighted servers, least-connections balancing, active health parameters, connection limits, and a reverse proxy with sensible timeouts and headers. HAProxy, Envoy, and cloud balancers express the same ideas with different syntax.
+
+```nginx
+upstream app_pool {
+    least_conn;                       # send to least busy server
+    server 10.0.1.11:8080 weight=3 max_fails=3 fail_timeout=30s;
+    server 10.0.1.12:8080 weight=3 max_fails=3 fail_timeout=30s;
+    server 10.0.1.13:8080 weight=2 max_fails=3 fail_timeout=30s;
+    server 10.0.1.14:8080 backup;     # only used if others fail
+    keepalive 64;                     # reuse backend connections
+}
+
+server {
+    listen 443 ssl;
+    server_name example.com;
+
+    # TLS terminates here; certificates managed centrally
+    ssl_certificate     /etc/ssl/example.com.crt;
+    ssl_certificate_key /etc/ssl/example.com.key;
+
+    location / {
+        proxy_pass http://app_pool;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_connect_timeout 3s;
+        proxy_read_timeout 30s;
+        # Retry idempotent requests on another backend if one fails
+        proxy_next_upstream error timeout http_502 http_503;
+    }
+
+    location /healthz {
+        access_log off;
+        return 200 "ok\n";
+    }
+}
+```
+
+Several details deserve attention. The `max_fails` and `fail_timeout` parameters implement passive health checking: a server that fails repeatedly is sidelined temporarily. The `backup` server receives traffic only when the primary pool is exhausted, a simple form of overflow protection. Keepalive connections to backends avoid paying TCP and TLS handshake costs per request. Forwarded headers preserve the original client address and protocol, which applications need for logging, rate limiting, and generating correct URLs — and which must only be trusted when they come from your own balancer, never directly from the internet. Retries should be limited to idempotent requests; retrying a payment submission on a second server is how duplicate charges happen.
+
+## Observability, security, and common failure modes
+
+A load balancer is one of the best observation points in a system. It sees every request, response code, and latency, so its logs and metrics usually reveal problems before application monitoring does: rising 502 and 503 rates point at backend health, latency percentiles split by backend expose a single slow machine, and connection counts reveal exhaustion of ports or file descriptors. Alerting should cover backend pool health — how many servers are currently in rotation — certificate expiry, and saturation signals such as rejected connections. Security features commonly layered at the balancer include rate limiting, request size limits, header sanitization, and integration with a web application firewall; the balancer is also where slow-client attacks are mitigated with timeouts so that trickling connections cannot tie up backends.
+
+The recurring failure modes form a familiar list. Health checks that are too strict eject every backend at once. Sticky sessions concentrate load until one server collapses. TLS certificates expire. Connection pools or ephemeral ports run out under load. A deployment drains too quickly and resets in-flight requests. DNS-based failover is defeated by long client caching. Each is preventable with testing, monitoring, and conservative defaults, and each has caused real outages at organizations that believed their balancing tier was too simple to fail.
+
+## Conclusion
+
+Load balancers turn a fragile single server into a resilient fleet. Layer 4 balancing moves connections quickly and blindly; Layer 7 balancing routes individual HTTP requests with full awareness of paths, headers, and cookies. Algorithms from round robin to consistent hashing encode different assumptions about workload and affinity, health checks decide who is eligible to receive traffic, and features like sticky sessions, TLS termination, connection draining, and high-availability pairs handle state, encryption, deployments, and failure of the balancer itself. At global scale, DNS steering, anycast, and CDNs apply the same ideas across regions. The technology is mature, but the operational discipline around it — tested failover, tuned health checks, monitored certificates, and honest capacity planning — is what separates a site that survives its busiest day from one that becomes a cautionary tale.
+
+## Frequently asked questions
+
+### What is the difference between a load balancer and a reverse proxy?
+
+A reverse proxy forwards client requests to a backend server, hiding the backend's identity. A load balancer is a reverse proxy with a pool of backends and a strategy for choosing among them based on health and load. In practice, tools like nginx, HAProxy, and Envoy do both jobs at once.
+
+### Can a load balancer itself be a single point of failure?
+
+Yes, if deployed as a single node. Production setups use active-passive pairs with a shared virtual IP, active-active fleets behind DNS or anycast, or managed cloud balancers that are redundant across availability zones. Failover should be tested, not assumed.
+
+### When should I use sticky sessions?
+
+Only when the application keeps session state on one server and cannot easily be made stateless. Stickiness unbalances load and weakens failover, so external session stores or signed tokens are preferred for new systems.
+
+### Does TLS termination weaken security?
+
+It moves the decryption point to the balancer, which must then be hardened and monitored as a high-value target. In return you get HTTP-aware routing, centralized certificates, and inspection. Re-encrypting traffic to backends protects the internal hop, while TLS passthrough preserves end-to-end encryption at the cost of Layer 7 features.
+
+### How do health checks decide a server is down?
+
+Active checks probe each backend on an interval — a TCP connect or an HTTP request to a health endpoint — and passive checks watch real traffic for errors. After a configured number of failures the server leaves rotation; after consecutive successes it rejoins, ideally with a gradual slow start.
+
+## Try these free tools
+
+Checking whether a service is reachable, resolving correctly, and returning the headers you expect is the everyday companion to load balancer work. These free tools from MeridianParagon help with exactly those checks.
+
+- [Ping and Port Checker](https://meridianparagon.com/ping-port-checker)
+- [DNS Lookup](https://meridianparagon.com/dns-lookup)
+- [Website Status Checker](https://meridianparagon.com/website-status-checker)
+- [Redirect and Header Checker](https://meridianparagon.com/redirect-header-checker)
+- [Broken Link Checker](https://meridianparagon.com/broken-link-checker)
+
+Use them to verify that your public address resolves, ports respond, redirects land where they should, and no stale links are sending visitors to dead ends.
