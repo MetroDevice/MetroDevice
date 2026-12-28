@@ -102,10 +102,10 @@ export const posts: Post[] = [
   },
   {
     slug: 'create-strong-passwords-protect-accounts',
-    tags: ['passwords', 'account security', 'two-factor authentication', 'password manager'],
-    title: 'How to Create Strong Passwords and Protect Your Accounts in 2026',
-    description: 'Passphrases, password managers, two-factor authentication and passkeys: a complete, practical system for keeping every account safe.',
-    category: 'Cybersecurity', date: '2026-12-27', readTime: 10, author: AUTHOR,
+    tags: ['password hashing', 'bcrypt', 'Argon2', 'salting', 'passkeys'],
+    title: 'How Password Hashing Works: bcrypt, Argon2, Salting and Passkeys Explained',
+    description: 'Why fast hashes fail for passwords, how salting and key stretching work, bcrypt vs Argon2id, how attackers crack hashes, and how passkeys remove the shared secret.',
+    category: 'Cybersecurity', date: '2026-12-27', readTime: 12, author: AUTHOR,
     authorInitials: INITIALS, image: '/images/create-strong-passwords-protect-accounts.jpg', popular: 92, Content: CreateStrongPasswords,
   },
   {
