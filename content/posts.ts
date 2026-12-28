@@ -62,6 +62,14 @@ import MeridianParagonPrivacyTools from './posts/meridianparagon-privacy-browser
 import MeridianParagonVideoAudioTools from './posts/meridianparagon-video-audio-tools-guide.mdx';
 import MeridianParagonCalculators from './posts/meridianparagon-calculators-converters-guide.mdx';
 import MeridianParagonForStudentsTeams from './posts/meridianparagon-for-students-freelancers-teams.mdx';
+import MeridianParagonAiTools from './posts/meridianparagon-ai-tools-guide.mdx';
+import MeridianParagonSeoTools from './posts/meridianparagon-seo-marketing-tools-guide.mdx';
+import HowPasskeysWork from './posts/how-passkeys-work.mdx';
+import HowWebAssemblyWorks from './posts/how-webassembly-works.mdx';
+import HowLithiumIonBatteriesWork from './posts/how-lithium-ion-batteries-work.mdx';
+import HowSatelliteInternetWorks from './posts/how-satellite-internet-works.mdx';
+import HowTypescriptTypeCheckingWorks from './posts/how-typescript-type-checking-works.mdx';
+import HowVideoCodecsWork from './posts/how-video-codecs-work.mdx';
 
 export type Category =
   | 'Artificial Intelligence'
@@ -603,6 +611,70 @@ export const posts: Post[] = [
     description: 'How students, freelancers and small teams use MeridianParagon tools every day — word counter, grammar checker, invoice generator, QR codes and PDF tools, all free online tools with no sign-up.',
     category: 'Programming', date: '2026-12-28', readTime: 12, author: AUTHOR,
     authorInitials: INITIALS, image: '/images/meridianparagon-for-students-freelancers-teams.jpg', popular: 94, Content: MeridianParagonForStudentsTeams,
+  },
+  {
+    slug: 'meridianparagon-ai-tools-guide',
+    tags: ['MeridianParagon', 'MeridianParagon tools', 'free online tools', 'AI tools', 'grammar checker'],
+    title: 'MeridianParagon AI Tools: Private In-Browser AI for Writing, Photos and Documents',
+    description: 'Meet the MeridianParagon AI tools: grammar checker, paraphrasing, summarizer, background remover, colorize and caption tools — free online tools where the AI runs privately in your browser.',
+    category: 'Artificial Intelligence', date: '2026-12-28', readTime: 12, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/meridianparagon-ai-tools-guide.jpg', popular: 98, Content: MeridianParagonAiTools,
+  },
+  {
+    slug: 'meridianparagon-seo-marketing-tools-guide',
+    tags: ['MeridianParagon', 'MeridianParagon tools', 'free online tools', 'SEO tools', 'marketing tools'],
+    title: 'MeridianParagon SEO and Marketing Tools: Audit, Preview and Track Your Site Free Online',
+    description: 'The MeridianParagon SEO and marketing tools explained: broken link checker, meta tags, SERP preview, sitemap generator, UTM builder and more free online tools for site owners.',
+    category: 'Web Development', date: '2026-12-28', readTime: 12, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/meridianparagon-seo-marketing-tools-guide.jpg', popular: 97, Content: MeridianParagonSeoTools,
+  },
+  {
+    slug: 'how-passkeys-work',
+    tags: ['passkeys', 'WebAuthn', 'FIDO2', 'authentication', 'passwordless'],
+    title: 'How Passkeys Work: WebAuthn, FIDO2 and the End of the Password',
+    description: 'Passkeys replace passwords with public-key cryptography: how WebAuthn sign-in works, why it resists phishing, sync vs device-bound keys and how developers implement it.',
+    category: 'Cybersecurity', date: '2026-12-28', readTime: 18, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-passkeys-work.jpg', popular: 95, Content: HowPasskeysWork,
+  },
+  {
+    slug: 'how-webassembly-works',
+    tags: ['WebAssembly', 'Wasm', 'WASI', 'web performance', 'Rust'],
+    title: 'How WebAssembly Works: Near-Native Speed Inside Your Browser',
+    description: 'What WebAssembly really is: bytecode, linear memory, compilation from Rust and C++, WASI, JavaScript interop, and why Figma, FFmpeg and SQLite run on it.',
+    category: 'Web Development', date: '2026-12-28', readTime: 17, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-webassembly-works.jpg', popular: 93, Content: HowWebAssemblyWorks,
+  },
+  {
+    slug: 'how-lithium-ion-batteries-work',
+    tags: ['batteries', 'lithium-ion', 'charging', 'EV', 'energy'],
+    title: 'How Lithium-Ion Batteries Work: Chemistry, Charging, Degradation and Safety',
+    description: 'Inside the battery in your phone and EV: lithium ions, CC/CV charging, battery management systems, LFP vs NMC, why batteries age and what solid-state changes.',
+    category: 'Systems & Hardware', date: '2026-12-28', readTime: 12, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-lithium-ion-batteries-work.jpg', popular: 91, Content: HowLithiumIonBatteriesWork,
+  },
+  {
+    slug: 'how-satellite-internet-works',
+    tags: ['satellite internet', 'Starlink', 'LEO', 'latency', 'broadband'],
+    title: 'How Satellite Internet Works: LEO Constellations, Laser Links and Latency Physics',
+    description: 'Why low Earth orbit changed satellite broadband: GEO vs LEO latency, phased-array terminals, inter-satellite laser links, capacity limits and fiber comparisons.',
+    category: 'Systems & Hardware', date: '2026-12-28', readTime: 12, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-satellite-internet-works.jpg', popular: 92, Content: HowSatelliteInternetWorks,
+  },
+  {
+    slug: 'how-typescript-type-checking-works',
+    tags: ['TypeScript', 'type checking', 'static typing', 'generics', 'JavaScript'],
+    title: 'How TypeScript Type Checking Works: Structural Types, Inference and Erasure',
+    description: 'Under the hood of tsc: structural typing, inference and narrowing, generics, discriminated unions, strict mode, type erasure and the pitfalls that still bite.',
+    category: 'Programming', date: '2026-12-28', readTime: 19, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-typescript-type-checking-works.jpg', popular: 94, Content: HowTypescriptTypeCheckingWorks,
+  },
+  {
+    slug: 'how-video-codecs-work',
+    tags: ['video codecs', 'H.264', 'AV1', 'compression', 'streaming'],
+    title: 'How Video Codecs Work: I/P/B Frames, Motion Estimation and AV1 Explained',
+    description: 'How a 4K stream fits through your connection: spatial and temporal compression, GOP structure, quantization, and H.264 vs H.265 vs VP9 vs AV1 compared.',
+    category: 'Systems & Hardware', date: '2026-12-28', readTime: 17, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-video-codecs-work.jpg', popular: 90, Content: HowVideoCodecsWork,
   },
 ];
 
