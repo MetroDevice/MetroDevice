@@ -1,0 +1,179 @@
+import { Callout } from '@/components/Callout';
+
+Almost every modern application is really two applications: a client that people see and touch, and a server that holds the data and the rules. The contract between them is an application programming interface, or API, and for web services two styles dominate the conversation. REST, the representational state transfer style, organizes an API around resources and standard HTTP methods, with each endpoint returning a representation of something such as a user, an order, or a product. GraphQL, created at Facebook and later released as an open specification, organizes an API around a typed schema and lets the client ask for exactly the fields it needs in a single query. Both run over HTTP, both usually speak JSON, and both can power excellent products, which is precisely why choosing between them deserves more thought than following fashion. This guide explains how each style models data, where over-fetching and under-fetching come from, how caching, errors, versioning, security, and tooling differ, and how to decide which approach fits your team, your clients, and the shape of your data.
+
+![Two API pathways comparing many REST endpoints with a single GraphQL query funnel and node graph](/images/rest-vs-graphql-apis.jpg)
+
+## The problem both styles solve
+
+A client rarely needs the database. It needs a view: a profile header showing a name and avatar, a feed item showing an author and a comment count, a checkout page showing items, totals, and delivery options. The server must assemble those views from stored records while enforcing authentication, authorization, validation, and business rules. An API style is a set of conventions for expressing requests and responses so that many clients, built by different teams at different times, can cooperate with one server predictably.
+
+Three tensions shape every API design. The first is granularity: should one request return a small fixed resource or a large composed view? The second is control: does the server decide the shape of each response, or does the client? The third is evolution: how do you change the API without breaking clients you may not even know about? REST and GraphQL answer these questions differently, and most of their practical differences follow from those answers.
+
+## How REST models an API
+
+REST was described by Roy Fielding in his doctoral dissertation in the year 2000, distilling the architectural principles that made the web scale. A RESTful API exposes resources identified by URLs, such as a collection of users or one specific user. Clients manipulate resources with the standard HTTP methods: GET to read, POST to create, PUT or PATCH to update, and DELETE to remove. Responses carry status codes that communicate outcomes, headers that describe caching and content type, and usually a JSON body representing the resource.
+
+Two principles matter most in practice. The first is statelessness: each request contains everything the server needs, so any server instance can handle it and infrastructure can cache, route, and retry safely. The second is a uniform interface: the same methods and conventions apply everywhere, so a developer who understands one endpoint can guess how the next behaves, and generic tools such as caches, proxies, and browsers can participate without knowing your application.
+
+In a typical REST design, the server decides the representation. A request for a user returns the fields the API designers chose for a user, whether the client needs all of them or only a name. Related data lives at related URLs, so showing a user with their posts and followers may take several requests, or the designers may add a special endpoint that bundles exactly what one screen needs. Over years, mature REST APIs accumulate conventions for filtering, sorting, pagination, sparse fieldsets, and embedding related resources. None of these are mandated by REST itself, which is both its flexibility and a source of inconsistency between APIs.
+
+```http
+GET /api/users/42 HTTP/1.1
+Accept: application/json
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+Cache-Control: private, max-age=60
+```
+
+```json
+{
+  "id": 42,
+  "name": "Ayesha Rahman",
+  "email": "ayesha@example.com",
+  "avatarUrl": "https://example.com/avatars/42.png",
+  "bio": "Backend engineer",
+  "createdAt": "2024-03-01T10:00:00Z",
+  "followerCount": 1280
+}
+```
+
+## How GraphQL models an API
+
+GraphQL starts from a schema: a typed description of everything the API offers. Types have fields, fields have types, and special root types define the queries clients can read and the mutations they can perform. A client sends a query document naming the fields it wants, nested to follow relationships, and the server responds with JSON whose shape mirrors the query exactly. Ask for a name and an avatar, and that is all you receive. Ask for the same user plus their latest posts and each post's comment count, and one request returns the whole tree.
+
+Behind the schema sit resolver functions, one per field, which fetch data from databases, other services, or calculations. The GraphQL engine walks the query, calls the needed resolvers, and assembles the result. Arguments can be passed to fields, fragments let clients reuse selections, variables keep queries parameterized, and directives can include or skip fields conditionally. Subscriptions extend the model to real-time updates over a persistent connection.
+
+```graphql
+query ProfileHeader($id: ID!) {
+  user(id: $id) {
+    name
+    avatarUrl
+    followerCount
+    posts(first: 3) {
+      title
+      commentCount
+    }
+  }
+}
+```
+
+The response contains only the requested fields, nested in the same structure. Because the schema is strongly typed and introspectable, tools can autocomplete queries, validate them before they run, generate client code with types, and render documentation automatically. For front-end teams, this combination of precise fetching and excellent tooling is the core attraction.
+
+<Callout title="The one-sentence difference" tone="green">
+In REST, the server defines a set of endpoints and each returns a fixed shape. In GraphQL, the server defines a schema of types and fields, and each client composes the exact shape it needs from that schema.
+</Callout>
+
+## Over-fetching and under-fetching
+
+Over-fetching means receiving more data than the client uses. A mobile profile header that needs a name and avatar but receives a full user record with biography, settings, and timestamps wastes bandwidth and parsing time, which matters on slow networks and metered connections. Under-fetching is the opposite problem: one endpoint does not return enough, so the client must make additional requests, each adding latency and complexity, sometimes in a waterfall where each request depends on identifiers from the previous one.
+
+GraphQL was designed specifically to solve both. The client requests precisely the fields for the screen, traversing relationships in a single round trip. REST can mitigate the problems with sparse fieldsets, embedded resources, or purpose-built endpoints for each screen, sometimes called backend-for-frontend patterns, but each mitigation adds design surface that must be maintained. On the other hand, over-fetching is often harmless on fast networks with small payloads, and a fixed representation is easier to cache and to reason about. The honest question is how varied your clients and screens are. A single web app with stable screens suffers little from fixed shapes. A family of mobile apps, web pages, partner integrations, and rapidly changing product surfaces feels the friction constantly.
+
+There is a mirror-image risk on the GraphQL side. Because clients can ask for deep, wide trees, a careless or malicious query can demand enormous work: users, their friends, their friends' posts, and so on. Servers must enforce depth limits, complexity budgets, timeouts, and pagination on every list field. REST endpoints have a naturally bounded cost because the server chose the shape. Flexibility for the client means responsibility for the server.
+
+## Caching: where REST shines
+
+HTTP caching is one of the web's great force multipliers, and REST inherits it almost for free. A GET request to a URL can be cached by browsers, content delivery networks, and proxies, with headers controlling freshness and revalidation. Identical requests from many users can be served at the edge without touching the origin. For public, read-heavy data such as product catalogs, articles, and documentation, this can reduce server load by orders of magnitude.
+
+GraphQL typically sends every operation as a POST to a single endpoint, which standard HTTP caches will not store. Caching moves to other layers: the client cache in libraries such as Apollo Client or Relay, which normalize objects by identifier and reuse fields across queries; persisted queries that turn operations into cacheable GET requests; or server-side response caches keyed by the query and variables. These approaches work well, but they require deliberate setup, and shared edge caching of personalized graph responses is harder than caching a public resource URL. If your API is mostly public reads, this difference alone may decide the question.
+
+## Errors, status codes, and partial success
+
+REST communicates outcomes through HTTP status codes: success, client errors such as not found or validation failures, and server errors. Intermediaries, monitoring tools, and developers all understand these codes, and a failed request usually fails as a whole. The body can add machine-readable error details, although conventions vary between APIs.
+
+GraphQL generally returns a successful HTTP status with a body that may contain both data and an errors array. This enables partial success: if one field fails, such as a recommendations service being down, the rest of the query can still return, with the failed field set to null. That resilience suits rich screens assembled from many sources. The trade-off is that HTTP-level tooling sees success even when the operation partially failed, so monitoring and alerting must inspect the payload. Client code must also handle the possibility that any nullable field is missing, which the type system helps with but does not eliminate.
+
+## Versioning and evolution
+
+REST APIs commonly version explicitly, either in the URL or through headers, and run old and new versions side by side during migrations. This is clear but expensive: every version is a surface to maintain, test, and eventually retire, and clients upgrade on their own schedules. Additive changes, such as new fields, are usually safe without a new version, while removing or renaming fields is breaking.
+
+GraphQL encourages a versionless approach. Because clients request named fields, adding fields and types never breaks existing queries. Deprecated fields can be marked in the schema, usage can be measured per field, and removal happens only when telemetry shows nobody asks for them anymore. This continuous evolution is one of GraphQL's most praised qualities in large organizations. It requires discipline, though: the schema becomes a long-lived product, and careless renames break clients just as surely as in REST. Neither style removes the need for contract testing and deprecation policy; they differ in how naturally they support gradual change.
+
+## Performance characteristics
+
+Performance comparisons that declare one style universally faster are usually measuring a specific workload. GraphQL reduces round trips and payload size for composed screens, which helps mobile clients on high-latency networks. But resolving a graph field by field can trigger the infamous N+1 problem: fetching a list of posts, then querying the author separately for each post. The standard cure is batching and caching within a request, commonly with a data loader pattern that collects individual lookups into one batch query. With that in place, GraphQL servers perform well; without it, they can hammer databases.
+
+REST performance depends on endpoint design. A well-designed aggregate endpoint can fetch exactly what a screen needs in one optimized query, and HTTP caching can avoid the server entirely. A naive resource-per-URL design can produce chatty clients and waterfalls. In both styles, the database and network usually dominate, pagination discipline matters more than syntax, and measuring with realistic queries beats arguing from theory.
+
+| Concern | REST | GraphQL |
+| --- | --- | --- |
+| Response shape | Fixed by server per endpoint | Composed by client per query |
+| Round trips for nested data | Often several, unless aggregated | Usually one |
+| HTTP and CDN caching | Built in for GET requests | Limited; needs client or persisted-query caching |
+| Error model | Status codes, whole-request failure | Partial data plus errors array |
+| Versioning | Explicit versions common | Continuous evolution, field deprecation |
+| Tooling | Mature, universal HTTP tools | Schema-driven autocomplete and code generation |
+| Abuse surface | Bounded by endpoint design | Needs depth and complexity limits |
+| Learning curve | Familiar to most developers | Schema, resolvers, and client cache concepts |
+
+## Security considerations
+
+Both styles need the same foundations: transport encryption, authentication, per-object authorization, input validation, and rate limiting. The differences are in emphasis. In REST, each endpoint is a place to check permissions, and the bounded shape limits what a caller can extract. The classic REST failure is broken object-level authorization, where changing an identifier in the URL exposes someone else's record because the endpoint checked login but not ownership.
+
+In GraphQL, authorization must be enforced in resolvers or a layer beneath them, because any field can be reached through many paths. Introspection, which lets clients discover the schema, is wonderful for developer experience and should usually be disabled or restricted in production for private APIs. Query cost analysis, depth limiting, and timeouts protect against expensive operations, and persisted queries can restrict production traffic to an approved set of operations. File uploads, which REST handles natively with multipart forms, need extra conventions in GraphQL. None of these are reasons to avoid GraphQL, but they are line items in its true cost.
+
+<Callout title="Authorization lives below the API style" tone="orange">
+Whichever style you choose, check permissions on every object, not just at the door. An authenticated user who can fetch another user's private record by changing an identifier has found a vulnerability, whether the identifier sat in a URL or in a query variable.
+</Callout>
+
+## Developer experience and ecosystem
+
+REST benefits from decades of universal tooling. Any HTTP client can call it, browsers understand it, logs are readable, and new team members already know the basics. Documentation standards such as OpenAPI generate clients, mock servers, and interactive references. For public APIs consumed by unknown third parties, this familiarity and the ability to cache and rate-limit per endpoint are significant advantages. Many of the largest public APIs remain REST or REST-like for exactly these reasons, sometimes offering GraphQL alongside for advanced consumers.
+
+GraphQL benefits from a schema that acts as a single source of truth. Front-end developers can explore the API in an interactive playground, see exactly which fields exist, and generate typed code so that renaming a field becomes a compile error rather than a runtime surprise. In organizations where multiple client teams move quickly against a shared platform, this contract clarity reduces coordination meetings and custom endpoints. The cost is a steeper initial learning curve, more moving parts in the server, and client libraries that introduce their own caching model to learn and debug.
+
+## When REST is the better choice
+
+Choose REST when the API is public and consumed by third parties who value simplicity and stability. Choose it when responses are naturally resource-shaped and cacheable, when files and streaming dominate, when the team is small and HTTP fluency matters more than query flexibility, or when infrastructure such as gateways, web application firewalls, and CDN rules already speaks in URLs and methods. Simple CRUD services, webhooks, and machine-to-machine integrations rarely need a query language. REST is also the safer default when you cannot invest in GraphQL's operational safeguards, because its failure modes are better understood.
+
+## When GraphQL is the better choice
+
+Choose GraphQL when many clients with different data needs share one backend, when screens compose data from many related entities, when mobile bandwidth and round trips are precious, and when the product surface changes quickly enough that endpoint-per-screen design becomes a bottleneck. It shines as an aggregation layer over multiple microservices, presenting one coherent graph while resolvers fan out behind the scenes. It also suits teams willing to treat the schema as a designed product, with naming conventions, deprecation practice, and usage analytics. If your front-end developers constantly wait on back-end endpoints, that organizational pain is exactly what GraphQL was built to relieve.
+
+<Callout title="You can run both" tone="amber">
+REST and GraphQL are not mutually exclusive. Many companies expose REST for public, cacheable, file-oriented operations and GraphQL for their own rich clients, sharing the same domain services underneath. The decision is per surface, not a marriage.
+</Callout>
+
+## A practical decision checklist
+
+Before committing, answer a few concrete questions. Who are the clients, and how many distinct shapes do they need? How cacheable is the data, and how much traffic could an edge cache absorb? How fast does the product surface change, and who waits on whom today? Does the team have experience operating a GraphQL server, including batching, cost limits, and schema governance? Are uploads, streaming, or webhooks central? Finally, prototype the hardest screen or integration in both styles and measure payload, round trips, and code complexity. A week of prototyping settles arguments that months of opinion cannot.
+
+Also consider the alternatives honestly. For internal service-to-service calls with strict contracts, a binary protocol with generated stubs may beat both. For simple read-only content, static files behind a CDN may beat any API. The goal is not to win a style debate but to ship a contract your clients can build on for years.
+
+## Conclusion
+
+REST and GraphQL embody two philosophies. REST trusts the server to define resources and leans on the web's built-in machinery of methods, status codes, and caches, gaining simplicity, cacheability, and universal familiarity. GraphQL trusts the client to compose precise queries against a typed schema, gaining exact fetching, single round trips for nested data, and graceful evolution, at the cost of more server responsibility. Over-fetching and under-fetching are real, but so are CDN caching and bounded endpoint cost. The right choice depends on your clients, your data, your traffic, and your team's experience, and running both for different surfaces is a respectable answer. Decide from evidence about your own workload, and either style will serve you well.
+
+## Frequently asked questions
+
+### Is GraphQL replacing REST?
+
+No. GraphQL adoption is strong for rich first-party clients, while REST remains dominant for public APIs, simple services, and cache-heavy workloads. Many organizations use both, each where it fits best.
+
+### Can GraphQL be cached effectively?
+
+Yes, but differently. Client caches normalize objects and reuse fields, persisted queries enable HTTP caching, and server caches can store responses by query and variables. Shared CDN caching of personalized responses is still harder than with REST GET endpoints.
+
+### What is the N+1 problem in GraphQL?
+
+It occurs when resolving a list triggers a separate database query for a related field on each item, such as one author query per post. Batching loaders collect those lookups into a single query per level, which is the standard solution.
+
+### Which style is more secure?
+
+Neither is inherently more secure. Both need authentication, object-level authorization, validation, and rate limiting. GraphQL additionally needs query depth and complexity limits and care with introspection, while REST needs consistent checks on every endpoint.
+
+### How do I choose for a new project?
+
+List your clients and their data shapes, estimate cacheability, and prototype the hardest screen in both styles. If one stable client consumes resource-shaped data, start with REST. If many varied clients compose nested data and change quickly, GraphQL will likely pay off.
+
+## Try these free tools
+
+- [API Tester](https://meridianparagon.com/api-tester) — send HTTP requests and inspect API responses online.
+- [JSON Formatter](https://meridianparagon.com/json-formatter) — format and validate JSON payloads for readability.
+- [URL Encoder](https://meridianparagon.com/url-encoder) — encode and decode URL components safely.
+- [Base64 Encoder](https://meridianparagon.com/base64-encoder) — encode or decode Base64 strings instantly.
+- [UUID Generator](https://meridianparagon.com/uuid-generator) — generate unique identifiers for records and requests.
+
+Pick the style that matches your clients and data, then measure real queries before you commit.
