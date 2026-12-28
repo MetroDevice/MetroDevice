@@ -46,6 +46,14 @@ import HowRamWorks from './posts/how-ram-works.mdx';
 import RestVsGraphqlApis from './posts/rest-vs-graphql-apis.mdx';
 import HowDataBackupsWork from './posts/how-data-backups-work-3-2-1-rule.mdx';
 import HowMalwareWorks from './posts/how-malware-works.mdx';
+import HowKubernetesWorks from './posts/how-kubernetes-works.mdx';
+import RagExplained from './posts/retrieval-augmented-generation-rag-explained.mdx';
+import HowCssLayoutWorks from './posts/how-css-layout-flexbox-grid-work.mdx';
+import HowFirewallsWork from './posts/how-firewalls-work.mdx';
+import HowVectorDatabasesWork from './posts/how-vector-databases-work.mdx';
+import HowConcurrencyWorks from './posts/how-concurrency-and-multithreading-work.mdx';
+import How5gNetworksWork from './posts/how-5g-networks-work.mdx';
+import HowComputationalPhotographyWorks from './posts/how-computational-photography-works.mdx';
 
 export type Category =
   | 'Artificial Intelligence'
@@ -459,6 +467,70 @@ export const posts: Post[] = [
     description: 'Viruses, worms, trojans and ransomware explained — how malware spreads, what it does, and how modern defenses stop it.',
     category: 'Cybersecurity', date: '2026-12-28', readTime: 12, author: AUTHOR,
     authorInitials: INITIALS, image: '/images/how-malware-works.jpg', popular: 93, Content: HowMalwareWorks,
+  },
+  {
+    slug: 'how-kubernetes-works',
+    tags: ['kubernetes', 'containers', 'devops', 'orchestration'],
+    title: 'How Kubernetes Works: Pods, Deployments, Services and Self-Healing Clusters Explained',
+    description: 'Pods, deployments, services, ingress and reconciliation loops explained — how Kubernetes schedules, heals and scales containerized applications.',
+    category: 'Systems & Hardware', date: '2026-12-28', readTime: 13, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-kubernetes-works.jpg', popular: 91, Content: HowKubernetesWorks,
+  },
+  {
+    slug: 'retrieval-augmented-generation-rag-explained',
+    tags: ['RAG', 'embeddings', 'large language models', 'vector search'],
+    title: 'Retrieval-Augmented Generation (RAG) Explained: Embeddings, Vector Search and Grounded AI Answers',
+    description: 'How RAG grounds language models in your own documents: chunking, embeddings, hybrid search, reranking, citations and evaluation.',
+    category: 'Artificial Intelligence', date: '2026-12-28', readTime: 13, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/retrieval-augmented-generation-rag-explained.jpg', popular: 95, Content: RagExplained,
+  },
+  {
+    slug: 'how-css-layout-flexbox-grid-work',
+    tags: ['CSS', 'flexbox', 'grid', 'responsive design'],
+    title: 'How CSS Layout Works: Flexbox, Grid, the Box Model and Responsive Design Explained',
+    description: 'Box model, normal flow, Flexbox and Grid explained with practical patterns for responsive layouts that work on every screen.',
+    category: 'Web Development', date: '2026-12-28', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-css-layout-flexbox-grid-work.jpg', popular: 90, Content: HowCssLayoutWorks,
+  },
+  {
+    slug: 'how-firewalls-work',
+    tags: ['firewall', 'network security', 'NAT', 'zero trust'],
+    title: 'How Firewalls Work: Packet Filtering, Stateful Inspection, NAT and Zero Trust Explained',
+    description: 'From packet filters to next-generation firewalls and zero trust: how firewalls decide what traffic to allow, block and inspect.',
+    category: 'Cybersecurity', date: '2026-12-28', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-firewalls-work.jpg', popular: 92, Content: HowFirewallsWork,
+  },
+  {
+    slug: 'how-vector-databases-work',
+    tags: ['vector databases', 'embeddings', 'HNSW', 'similarity search'],
+    title: 'How Vector Databases Work: Embeddings, ANN Search, HNSW and Similarity Explained',
+    description: 'Embeddings, distance metrics, HNSW and IVF indexes explained — how vector databases find nearest neighbors at massive scale.',
+    category: 'Data & Databases', date: '2026-12-28', readTime: 13, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-vector-databases-work.jpg', popular: 89, Content: HowVectorDatabasesWork,
+  },
+  {
+    slug: 'how-concurrency-and-multithreading-work',
+    tags: ['concurrency', 'multithreading', 'race conditions', 'deadlocks'],
+    title: 'How Concurrency and Multithreading Work: Threads, Locks, Race Conditions and Deadlocks Explained',
+    description: 'Threads, scheduling, locks, race conditions and deadlocks explained — how programs do many things at once without corrupting data.',
+    category: 'Programming', date: '2026-12-28', readTime: 13, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-concurrency-and-multithreading-work.jpg', popular: 88, Content: HowConcurrencyWorks,
+  },
+  {
+    slug: 'how-5g-networks-work',
+    tags: ['5G', 'mobile networks', 'beamforming', 'network slicing'],
+    title: 'How 5G Networks Work: Spectrum, Massive MIMO, Beamforming, Latency and Network Slicing Explained',
+    description: 'Spectrum bands, massive MIMO, beamforming, the 5G core and network slicing explained — what makes 5G faster and lower-latency.',
+    category: 'Systems & Hardware', date: '2026-12-28', readTime: 17, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-5g-networks-work.jpg', popular: 87, Content: How5gNetworksWork,
+  },
+  {
+    slug: 'how-computational-photography-works',
+    tags: ['computational photography', 'HDR', 'night mode', 'smartphone cameras'],
+    title: 'How Computational Photography Works: HDR, Night Mode, Portrait Blur and AI Image Processing Explained',
+    description: 'How phones merge many frames into one great photo: HDR, night mode, portrait depth, super-resolution and AI enhancement.',
+    category: 'Systems & Hardware', date: '2026-12-28', readTime: 16, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-computational-photography-works.jpg', popular: 86, Content: HowComputationalPhotographyWorks,
   },
 ];
 
