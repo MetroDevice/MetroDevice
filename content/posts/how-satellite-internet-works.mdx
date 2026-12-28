@@ -1,0 +1,135 @@
+import { Callout } from '@/components/Callout';
+
+For most of its history, satellite internet meant a compromise: available almost anywhere, but slow and burdened by delay so large that every click felt like sending a letter. That reputation was earned by satellites parked very far away. New networks built from thousands of spacecraft in low Earth orbit have changed the physics enough to change the experience: a terminal on a farmhouse roof, ship, or research station can now carry video calls and downloads that seemed implausible from space a decade ago. Yet it is a radio network whose towers move at several kilometres per second, whose capacity is shared across large footprints, and whose signals must survive weather and the fact that light takes time to travel. This guide explains why altitude determines latency, how Starlink-style constellations stay connected, what a phased-array terminal does, how laser links and ground stations complete the path, and where capacity, weather, astronomy, and debris impose limits.
+
+![Illustration of a low Earth orbit satellite constellation beaming signals to a phased-array dish on a rural house, with ground stations and laser links between satellites](/images/how-satellite-internet-works.jpg)
+
+## The basic path: terminal, satellite, ground station, internet
+
+A satellite connection is a chain of radio links wrapped around ordinary internet routing. Your devices connect to a router, which connects to a satellite terminal. The terminal transmits upward to a satellite passing overhead. The satellite relays the signal down to a ground station, also called a gateway, which is connected by fiber to the wider internet. From there your traffic travels like any other internet traffic to a website or server, and replies reverse the journey.
+
+The central problem is that nothing in space stays still unless it is very far away, and farther means every packet spends longer in flight. Choosing an orbit therefore determines latency, satellite count, radio power, and handover frequency. Almost every difference between old and new satellite internet flows from that decision.
+
+## GEO, MEO, and LEO: altitude is latency
+
+Geostationary Earth orbit, or GEO, sits about 35,786 kilometres above the equator. A satellite there orbits once per day with Earth's rotation, so it appears fixed: a dish is pointed once, and three satellites can see almost the whole inhabited planet except the poles. The price is distance. Signals travel roughly 36,000 kilometres up and down to a ground station, and replies repeat the journey, so propagation alone approaches half a second per round trip. Typical GEO latency is 500 to 700 milliseconds. Downloads can still be fast once data flows, but conversations talk over each other and games lag.
+
+Medium Earth orbit, or MEO, lies between low orbit and GEO, commonly several thousand to about twenty thousand kilometres up. A MEO satellite sees a large region and stays in view longer than a low-orbit satellite, so fewer spacecraft are needed, but latency is still well above terrestrial networks, often over one hundred milliseconds. MEO is a compromise: better than GEO for interactivity, simpler than LEO for coverage, rarely best at either extreme.
+
+Low Earth orbit, or LEO, generally means below about 2,000 kilometres, and modern broadband constellations typically operate a few hundred kilometres up, roughly 340 to 1,200 kilometres depending on the system. At 550 kilometres, the up-and-down path to a satellite near overhead is only about 1,100 kilometres, which light crosses in a few milliseconds. Slant ranges, processing, queuing, and terrestrial routing add more, so practical LEO latency is often 25 to 60 milliseconds: not as low as good fiber, but in the same conversational universe as mobile broadband.
+
+| Orbit | Typical altitude | Apparent motion | Practical latency |
+| --- | --- | --- | --- |
+| GEO | About 35,786 km | Fixed in the sky | About 500-700 ms |
+| MEO | Several thousand to ~20,000 km | Moves slowly | Often 120-250 ms |
+| LEO | About 340-1,200 km for broadband | Crosses the sky in minutes | Often 25-60 ms |
+
+<Callout title="Latency is mostly geometry" tone="blue">
+No software update can make a geostationary signal arrive sooner than light allows. Moving the satellite closer is the only way to cut propagation delay, which is why low Earth orbit turned satellite internet from a last resort into usable broadband.
+</Callout>
+
+The trade-off is that a LEO satellite is visible from a given place for only a few minutes, and its footprint is comparatively small. Continuous service needs a constellation: many satellites in orbital planes, so as one sets another rises. Where GEO needs a handful of large spacecraft, LEO broadband needs hundreds or thousands of smaller ones, plus manufacturing, launch cadence, and replacements to maintain them. The system is less a single tower in the sky than a moving mesh choreographed continuously.
+
+## Constellations and constant handover
+
+In a Starlink-style constellation, satellites fly in multiple inclined orbital shells, each carrying antennas that form many spot beams on the ground, radios for user and gateway links, propulsion, solar arrays and batteries, and in newer generations optical terminals for laser links to neighbours. Individual satellites are fleeting, but the service is continuous because the constellation as a whole always has spacecraft in view.
+
+At any moment your terminal is scheduled onto a particular satellite and beam, and that assignment changes every few minutes or more often as the network balances load and geometry. Done well, handover is invisible, like a phone moving between mobile cells. Where trees or buildings block part of the sky, users see brief dropouts, which is why LEO terminals need a wide, clear cone of sky through which satellites can arrive, serve, and depart, rather than one fixed line of sight.
+
+## The terminal: phased arrays that steer without moving
+
+The flat terminal that appears to do nothing contains a phased-array antenna: hundreds or more small elements whose signals are combined with carefully controlled phase differences. Adjusting those phases electronically forms a beam and steers it across the sky in microseconds, tracking a fast satellite with no motor. When one satellite leaves, the beam jumps to the next. The same principle appears in radar and 5G massive MIMO, adapted here to follow spacecraft.
+
+Phased arrays remove moving parts, enable rapid handover, and concentrate energy toward the satellite, which matters because the link budget to orbit is tight. Their beam loses gain when steered toward the horizon, so mounting and obstructions matter. The terminal also packs amplifiers, receivers, modems, positioning sensors, and often snow-melting heating into a package cheap enough for households yet precise enough for space communications.
+
+Many LEO systems use Ku-band, roughly 12 to 18 gigahertz, for user links and Ka-band, roughly 26 to 40 gigahertz, for gateways or some user services. Higher frequencies offer wider channels and smaller antennas but suffer more rain attenuation; lower frequencies are hardier with less bandwidth. Regulators allocate these bands, so spectrum policy is part of the engineering.
+
+```text
+A single web request over LEO satellite internet
+
+Laptop -> router -> phased-array terminal
+Terminal beams upward to a passing LEO satellite
+Satellite relays to a ground station, or across laser
+links to another satellite nearer a ground station
+Ground station -> fiber -> internet exchange -> server
+Reply returns by the reverse path, possibly via a
+different satellite after a handover
+
+Propagation is only a few milliseconds of the total.
+Processing, scheduling, queuing, and terrestrial routing
+make up most of the measured 25-60 ms.
+```
+
+## Ground stations and inter-satellite laser links
+
+In the simplest architecture, called bent-pipe, a satellite receives your signal and retransmits it to a ground station in the same footprint. User and gateway must both be visible to the same satellite at once, so service is easiest where gateways can be built nearby, on land with fiber, power, and permission. Oceans, remote islands, and polar regions are hard to serve this way because there may be nowhere suitable for a gateway within reach.
+
+Inter-satellite laser links break that constraint. Optical terminals send data between neighbouring satellites, routing traffic across space until it reaches a satellite above a convenient ground station. In vacuum light travels faster than in glass fiber, so long space paths can rival terrestrial ones on propagation delay, though hops and processing count. Lasers also add resilience and enable coverage where no local gateway exists: mid-ocean shipping, transpolar flights, and disaster zones.
+
+Ground stations remain essential: they are where space traffic becomes internet traffic, and their placement affects latency, cost, and jurisdiction. If traffic lands in another country, your public IP may appear to be there, affecting streaming and banking checks. The sky may be global, but permission to sell service and land traffic is national.
+
+<Callout title="Lasers turn relays into a network" tone="green">
+Without inter-satellite links, a satellite can only serve users who share its view of a ground station. With laser links, traffic crosses the constellation in space and comes down where fiber is plentiful, making oceanic and polar coverage practical.
+</Callout>
+
+## Capacity, busy hours, and weather
+
+Satellite capacity is finite in a way that surprises people used to fiber. Each satellite has limited spectrum, power, and processing, divided into spot beams covering cells perhaps tens of kilometres across, and everyone active in a cell shares its throughput. A constellation's total capacity is spread over the whole Earth, including oceans; only the fraction passing over a town can serve it. At busy hours speeds fall, and adding capacity means launching satellites rather than digging up a street.
+
+In a rural area with few users per beam and no good alternative, LEO service can deliver tens to a few hundred megabits per second with usable latency. In a dense city, the same beam would be shared by thousands of households that fiber and 5G serve with far greater capacity per square kilometre. Operators manage demand with waitlists, tiers, and fair-use policies, and add capacity through more satellites, wider channels, and narrower beams.
+
+Weather is the other honest limit. Rain, wet snow, and heavy cloud attenuate higher microwave bands, an effect called rain fade. Link margin and adaptive coding help, but severe storms can slow or briefly interrupt a connection, and snow on the terminal or a tree in the sky view can matter as much as the constellation.
+
+## Satellite versus fiber and 5G
+
+Fiber remains the gold standard where it exists: enormous capacity, very low latency, low cost per bit, and immunity to weather. Its weakness is geography and economics; reaching sparse homes, islands, ships, aircraft, and disaster zones can be slow, expensive, or impossible. 5G fills the middle ground where towers, spectrum, power, and backhaul can be built, with latency that can beat satellite, but coverage follows population and roads.
+
+Satellite's advantage is reach with one terminal and no local build: primary service for remote households and worksites, maritime and aviation connectivity, backup for businesses and emergency services, and rapid deployment after storms or earthquakes. Its disadvantages are shared capacity, higher latency than fiber, clear-sky dependence, terminal cost and power use, and prices reflecting a space segment. The useful question is rarely which technology wins in general, but which combination covers a place and its failure modes; resilient setups often pair fiber with satellite failover precisely because their weaknesses differ.
+
+<Callout title="Reach is the product" tone="orange">
+Satellite internet rarely beats fiber or 5G where those already work well. Its value is working where they do not, and continuing to work when local infrastructure fails. Judge it by coverage and resilience, not only by a speed test.
+</Callout>
+
+## Astronomy, debris, and the crowded sky
+
+Thousands of bright, moving satellites carry costs beyond engineering. Astronomers warn that satellite trails streak long-exposure images, especially at twilight when satellites are sunlit against a dark sky, and that radio emissions can disturb sensitive observations. Operators have responded with darker surfaces, visors, attitude adjustments, and pass-prediction tools for observatories, but the tension is real: the low orbits that minimise latency put satellites where they are most visible.
+
+Debris is the longer-term risk. At a few hundred kilometres, atmospheric drag pulls a dead satellite down within years, and responsible operators plan deorbit to shorten that time; higher orbits decay far more slowly. Constellations also need collision avoidance, because one collision can create fragments threatening many spacecraft. Licensing on brightness, disposal, and spectrum increasingly shapes how many satellites can fly.
+
+## Conclusion
+
+Satellite internet turns orbit into infrastructure. Altitude sets the latency floor: GEO is convenient but slow to respond, MEO is a compromise, and LEO is fast enough for interactive use at the price of a large, constantly handing-over constellation. Phased arrays track that sky electronically, ground stations connect space to fiber, and laser links let traffic cross the constellation before coming down. Capacity is shared, weather is real, and the system earns its place through reach and resilience. Its strengths and limits both follow from putting the towers in space.
+
+## Frequently asked questions
+
+### Why is old satellite internet so laggy compared with Starlink-style service?
+
+Altitude. Traditional service often used geostationary satellites about 35,786 kilometres up, so each round trip spent roughly half a second travelling at light speed before processing. Low Earth orbit satellites a few hundred kilometres up cut propagation to a few milliseconds, bringing total latency into the tens of milliseconds.
+
+### Does satellite internet work in rain and snow?
+
+Usually yes, but heavy rain, wet snow, or ice on the terminal can weaken the radio links and reduce speed or cause brief interruptions. Adaptive coding and heated terminals help, but severe weather remains a genuine limit compared with buried fiber.
+
+### Why does my terminal need such a clear view of the sky?
+
+A low-orbit terminal hands over between satellites crossing different parts of the sky every few minutes. Trees, roofs, and walls block some paths, causing dropouts when the only available satellites are behind an obstruction. A wide, unobstructed cone of sky gives the network choices.
+
+### Can satellite internet replace fiber in a city?
+
+Generally no. A beam's capacity is shared across everyone in its footprint, so dense areas exhaust it quickly, while fiber delivers far more capacity per household with lower latency. Satellite excels where fiber and 5G are absent, impractical, or needed as independent backup.
+
+### What happens to satellites at end of life?
+
+Responsible low-orbit satellites are deorbited with remaining propellant and atmospheric drag so they burn up on re-entry within a planned period, rather than remaining as debris. Higher-orbit spacecraft need stricter disposal planning because natural decay there is extremely slow.
+
+## Try these free tools
+
+If you want to check how your connection appears to the internet, including whether satellite routing lands your traffic in an unexpected place, these free tools from MeridianParagon are a good place to start.
+
+- [DNS Lookup](https://meridianparagon.com/dns-lookup)
+- [What Is My IP](https://meridianparagon.com/what-is-my-ip)
+- [IP Lookup](https://meridianparagon.com/ip-lookup)
+- [Ping Port Checker](https://meridianparagon.com/ping-port-checker)
+- [Time Zone Converter](https://meridianparagon.com/time-zone-converter)
+
+Check your public IP, DNS answers, and reachability to see the terrestrial side of a connection whose first hop went to orbit.

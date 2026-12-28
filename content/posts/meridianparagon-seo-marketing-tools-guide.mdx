@@ -1,0 +1,138 @@
+import { Callout } from '@/components/Callout';
+
+Search engine optimization has a reputation for being mysterious and expensive, full of dashboards that promise more than they deliver. In reality, most everyday SEO work is refreshingly concrete: write a clear title, describe the page honestly, make sure links point somewhere real, let crawlers reach the pages that matter, and tag your campaigns so you can tell which marketing actually worked. The hard part is not knowing these principles — it is checking them consistently, page after page, without paying for a heavyweight platform before your site has earned one. That is where MeridianParagon fits in. MeridianParagon, at meridianparagon.com, is a collection of 383 free online tools across 18 categories, with no sign-up, no watermarks, and no paywalls, and most tools run privately in your browser. This guide walks through the MeridianParagon tools that matter most for SEO and marketing: what each one checks, how to interpret the result, the mistakes people commonly make, and three practical workflows for publishing, site migrations, and campaigns.
+
+![SEO audit dashboard in a browser showing a search result preview, meta tags, a broken link report, and marketing analytics charts](/images/meridianparagon-seo-marketing-tools-guide.jpg)
+
+## Why free online tools like MeridianParagon work well for SEO
+
+SEO work splits into two kinds of task. The first is judgment: deciding what a page should be about, writing something genuinely useful, earning links because people found your work worth citing, and designing an experience visitors enjoy. No tool can do that for you, and any service guaranteeing rankings is selling something you should not buy. The second kind is verification: is this title too long, does that link still work, is robots.txt accidentally blocking the whole site, will this page look right when shared? Verification is mechanical and repeatable — perfect for free online tools. MeridianParagon is built for that second category: its SEO and webmaster category has 9 tools, its network category has 10 tools, and its link tools include a UTM link builder for campaign tracking. Together they cover the checks a blog, small business site, startup landing page, or freelancer needs every week.
+
+Because most MeridianParagon tools run privately in the browser, they are safe for drafts too. Paste an unpublished article into a keyword checker or preview a title you have not shipped, without creating an account or handing content to a third party.
+
+<Callout title="Honest SEO, in one paragraph" tone="green">
+Tools diagnose; they do not rank you. Rankings come from useful content, trustworthy links, fast pages, and good user experience. Use MeridianParagon tools to remove technical mistakes holding good content back — and avoid black-hat shortcuts like bought links, cloaking, and keyword stuffing.
+</Callout>
+
+## MeridianParagon tools for on-page SEO: titles, keywords, and previews
+
+On-page SEO is where a page wins or loses its first impression. A search engine reads your title and description, a visitor decides in two seconds whether to click, and a social platform decides how your link looks when shared. Five MeridianParagon tools cover this layer.
+
+**Keyword Density Checker.** Paste your draft and it reports how often each word and phrase appears, as a count and a percentage. Use it as a sanity check, not a target. If your main phrase never appears, the page may not signal its topic clearly; if it appears in every other sentence, you have drifted into keyword stuffing, which reads badly and can be treated as manipulation. There is no magic density percentage. Healthy writing uses the topic phrase naturally in the title, introduction, and a heading or two, alongside related terms and synonyms.
+
+**Meta Tag Generator.** Meta tags are the labels in a page's head: title tag, meta description, viewport, charset, robots directives, and more. Fill in the fields and the generator produces clean tags to paste into your template. The common mistake is length: titles that run too long are truncated in search results, often mid-word, and overlong descriptions get cut off or replaced with text the search engine picks instead. Put important words first, keep descriptions concise with a reason to click, and give every page a unique title and description.
+
+**SERP Preview Tool.** This shows how your page may appear in search results — title, URL, and description — before you publish. It is the fastest way to catch truncation, awkward capitalization, or a description that reads like a keyword list instead of an invitation. Search engines sometimes rewrite titles and descriptions, but a clear preview gives them good material to work with.
+
+**Open Graph Preview.** When someone shares your link on social platforms or in a chat app, Open Graph tags control the headline, description, and image shown. The preview displays that card before your audience sees it. Classic mistakes: a missing og:image, an image too small to render sharply, or wrong proportions that crop through your text. A safe size is 1200 by 630 pixels with important content away from the edges. Write the og:title for a human scrolling a feed, which often differs slightly from your search title.
+
+**Broken Link Checker.** This flags links returning errors such as 404 Not Found. Broken links hurt twice: visitors hit dead ends and leave, and crawlers waste effort on paths leading nowhere, slowing discovery of real pages. External links rot as other sites reorganize, and internal links break when you rename a post. Run the checker after any restructuring, and fix links to their proper destination rather than dumping everything on the homepage.
+
+<Callout title="The truncation trap" tone="orange">
+A title is not finished when written — it is finished when it survives truncation. Preview important pages in the SERP Preview Tool and Open Graph Preview, front-load meaningful words, and assume the last few words may never be seen.
+</Callout>
+
+## MeridianParagon technical SEO tools: redirects, robots, sitemaps, and status
+
+Technical SEO is the plumbing. Visitors never praise it, but when it breaks, good content becomes invisible. Four more MeridianParagon tools prevent the most expensive accidents.
+
+**Redirect and HTTP Header Checker.** Enter a URL and it follows the response chain, showing each status code and destination: 301 for permanent moves, 302 for temporary ones, 404 for missing pages, 200 for success. Watch for two failure patterns. Redirect chains — A to B to C to D — add latency at every hop; collapse them so old URLs point directly at the final destination. Redirect loops — A to B and back to A — make a page completely unreachable and usually follow a migration or misconfigured rule.
+
+**Robots.txt and Sitemap Generator.** Robots.txt tells crawlers what they may fetch; an XML sitemap lists URLs you want discovered. The generator helps build both correctly. Dangerous mistakes are well known: a `Disallow: /` line left from staging can block the entire site from search; blocking CSS and JavaScript stops search engines rendering your pages, so they judge a broken-looking design; and blocking important product or article pages quietly removes them from contention. For sitemaps, honesty matters: `lastmod` should reflect when a page genuinely changed. Stamping every URL with today's date on each rebuild teaches search engines to ignore the field. Include only canonical, indexable URLs — not redirects, errors, or duplicates.
+
+**Website Status Checker.** This answers one question: is the site up and responding right now? It is ideal when a visitor reports a problem, after a deployment, or when you need to know whether an outage is yours or your connection's. Know its limits: a status check is a snapshot, not full uptime monitoring. Real monitoring checks from multiple locations every few minutes, keeps history, and alerts you at 3 a.m. Use this tool for instant answers; add proper monitoring if downtime costs money.
+
+**Domain Age Checker.** Enter a domain to see when it was registered and how old it is — useful when evaluating a domain to buy, researching a competitor, or doing due diligence on an unfamiliar site. Interpret it carefully: domain age is at most a weak signal, not a ranking factor to rely on and never a guarantee. An old domain with a spammy past can be worse than a fresh one with clean, useful content, and young sites outrank old ones by simply being better.
+
+## MeridianParagon marketing tools: tracking campaigns with UTM links
+
+Marketing without measurement is guessing with a budget. The UTM Link Builder, among the MeridianParagon link tools, appends tracking parameters so analytics can show which campaign, channel, and creative produced a visit. A tagged link carries `utm_source` (where traffic came from, such as a newsletter), `utm_medium` (channel type, such as email or social), and `utm_campaign` (the specific push, such as a spring launch), with optional parameters for individual ads.
+
+The tool makes building links easy; discipline makes the data useful. The common failure is inconsistent naming: `Newsletter`, `newsletter`, and `news-letter` become three separate sources, and analysis dissolves into fragments. Pick a convention — lowercase everything, hyphens instead of spaces, a short list of approved sources and mediums — and apply it every time. Tag only campaign links you share externally, never internal links, since tagging internal navigation overwrites the original source and corrupts attribution.
+
+<Callout title="Name it once, use it forever" tone="blue">
+Before your first campaign, write down your UTM convention: lowercase, hyphens not spaces, fixed source and medium lists. Five minutes of consistency saves hours of cleaning analytics data later.
+</Callout>
+
+## Which MeridianParagon tool for which task?
+
+| Task | MeridianParagon tool | What good looks like |
+| --- | --- | --- |
+| Check a draft reads naturally | Keyword Density Checker | Topic terms present, varied vocabulary, no stuffing |
+| Build correct head tags | Meta Tag Generator | Unique title and description, sensible lengths |
+| See the search listing | SERP Preview Tool | No awkward truncation, clear reason to click |
+| See the social share card | Open Graph Preview | Sharp 1200×630 image, human-friendly headline |
+| Find dead links | Broken Link Checker | Zero 404s on important pages |
+| Verify a move or rule | Redirect and HTTP Header Checker | Single 301 hop to final URL, no loops |
+| Control crawling | Robots.txt and Sitemap Generator | Nothing important blocked, honest lastmod |
+| Is the site reachable? | Website Status Checker | Fast 200 response |
+| Vet a domain | Domain Age Checker | Age as context, not a guarantee |
+| Tag a campaign link | UTM Link Builder | Lowercase, consistent source, medium, campaign |
+
+## Three workflows that put MeridianParagon tools to work
+
+Individual checks help; routines are where value compounds.
+
+**Workflow 1: pre-publish checklist.** Run the draft through the Keyword Density Checker to confirm the topic is clear without stuffing. Generate or review meta tags, then preview the page in the SERP Preview Tool and Open Graph Preview, fixing truncation and image problems while they are free to fix. Check all links with the Broken Link Checker, and build promotion links with the UTM Link Builder. A few minutes prevents the most common reasons a good page underperforms.
+
+**Workflow 2: site migration audit.** Migrations are where traffic goes to die. Inventory important URLs before launch; afterwards, run old URLs through the Redirect and HTTP Header Checker to confirm each lands on its new equivalent in a single 301 hop, with no chains or loops. Regenerate robots.txt and the sitemap, confirming staging blocks are gone and CSS and JavaScript are crawlable. Sweep key sections with the Broken Link Checker, confirm the site responds with the Website Status Checker, and note a new domain's age and history as context for expectations. Repeat the checks a week later — migrations always reveal stragglers.
+
+**Workflow 3: campaign tracking with UTMs.** Generate every newsletter, social, partner, and ad link in the UTM Link Builder rather than typing parameters by hand, using your approved lowercase values. Afterwards, compare sessions and conversions by campaign; consistent naming makes that comparison meaningful.
+
+A monthly technical SEO audit ties it together — broken links, redirects, robots.txt, sitemap, top-page previews, status — catching slow rot before it costs traffic.
+
+```text
+Monthly technical SEO audit with MeridianParagon tools
+[ ] Broken Link Checker: main sections, fix or remove 404s
+[ ] Redirect and HTTP Header Checker: single 301 hops, no loops
+[ ] Robots.txt: nothing important blocked, CSS/JS crawlable
+[ ] Sitemap: canonical URLs only, honest lastmod dates
+[ ] SERP Preview + Open Graph Preview: top pages, no truncation
+[ ] Website Status Checker: site responding normally
+[ ] UTM review: last month's campaigns named consistently
+```
+
+<Callout title="Small routines beat big rescues" tone="green">
+Most SEO disasters accumulate slowly. A monthly half-hour with free online tools catches broken links, redirect chains, and crawling blocks while they are still small — before they become a traffic drop.
+</Callout>
+
+## Frequently asked questions
+
+### Are MeridianParagon tools really free, with no sign-up?
+
+Yes. MeridianParagon offers 383 free online tools across 18 categories at meridianparagon.com, with no sign-up, watermarks, or paywalls. Most tools run privately in your browser, so drafts and URLs stay on your machine.
+
+### Can these free online tools guarantee better rankings?
+
+No — be skeptical of anything promising that. MeridianParagon tools diagnose on-page and technical problems so good content is not held back. Rankings come from useful content, trustworthy links, performance, and user experience over time.
+
+### How often should I check broken links and redirects?
+
+After any restructuring, migration, or bulk rename, and otherwise monthly. External links rot continuously as other sites change, so regular passes keep visitors and crawlers on working paths.
+
+### What is the biggest robots.txt mistake to avoid?
+
+Blocking what you did not mean to: a leftover `Disallow: /` from staging, rules blocking CSS and JavaScript so pages cannot render for search engines, or patterns catching important URLs. Generate the file carefully, then read it once more before deploying.
+
+### Do UTM parameters hurt SEO?
+
+Used properly, no. Tag campaign links shared externally so analytics can attribute visits; never tag internal links, which overwrites the original source. Keep values lowercase and consistent so reports stay clean.
+
+### Does an older domain rank better?
+
+Not by itself. Domain age is at most a weak signal, not a ranking guarantee. Use the Domain Age Checker for context and due diligence.
+
+## Try these free MeridianParagon tools
+
+- [Broken Link Checker](https://meridianparagon.com/broken-link-checker)
+- [Keyword Density Checker](https://meridianparagon.com/keyword-density-checker)
+- [Meta Tag Generator](https://meridianparagon.com/meta-tag-generator)
+- [Open Graph Preview](https://meridianparagon.com/open-graph-preview)
+- [Redirect and HTTP Header Checker](https://meridianparagon.com/redirect-header-checker)
+- [Robots.txt and Sitemap Generator](https://meridianparagon.com/robots-txt-sitemap-generator)
+- [SERP Preview Tool](https://meridianparagon.com/serp-preview)
+- [Website Status Checker](https://meridianparagon.com/website-status-checker)
+- [UTM Link Builder](https://meridianparagon.com/utm-link-builder)
+- [Domain Age Checker](https://meridianparagon.com/domain-age-checker)
+
+Good SEO is mostly good habits repeated: clear titles, honest descriptions, working links, crawlable pages, and measurable campaigns. MeridianParagon puts those checks in one place as free online tools you can open in seconds. Start with the pre-publish checklist, add the monthly audit to your calendar, and spend your time on the part only you can do — making pages worth ranking.

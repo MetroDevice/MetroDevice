@@ -1,0 +1,140 @@
+import { Callout } from '@/components/Callout';
+
+Passwords are one of the oldest ideas in computing, and for most of their history we have asked them to do a job they are badly suited for. A password is a shared secret: you memorize or store it, the website stores some transformed version of it, and every time you sign in you hand the original secret across the network to whoever is asking. If the site is fake, you have just given the secret away. If the site's database leaks, attackers can guess at the stored hashes offline, at their leisure, with no rate limit. If you reuse the password, one breach becomes many. We patched these weaknesses for years with password managers, breach alerts, and two-factor codes, but the underlying shape never changed. Passkeys replace that shape. Instead of a shared secret you type, a passkey is a cryptographic key pair created for one specific website or app: a private key that never leaves your devices, and a public key that the website stores. Signing in becomes proving you hold the private key by signing a fresh challenge, usually after unlocking your device with your face, fingerprint, or PIN. There is nothing to type, nothing reusable to steal from a server, and nothing that works on a look-alike site. This guide explains how passkeys actually work underneath the friendly prompts: the WebAuthn and FIDO2 standards, the public-key cryptography, why they resist phishing by construction, how syncing differs from device-bound keys, where they are supported today, how account recovery works, and what developers need to implement them.
+
+![Illustration of a smartphone unlocking with a fingerprint beside a glowing cryptographic key pair, a public key shared with a website and a private key kept on the device](/images/how-passkeys-work.jpg)
+
+## The problem passkeys were designed to solve
+
+To appreciate passkeys, it helps to list the ways passwords fail, because passkeys address each failure in a different part of the design. First, passwords are phishable. A convincing copy of a sign-in page, reached from a text message or a search ad, collects whatever you type, and the attacker replays it on the real site within seconds. Training helps, but the system asks humans to spot subtle differences in domain names under time pressure, forever. Second, passwords are guessable and reusable. People pick memorable secrets, sites impose arbitrary composition rules that push everyone toward predictable patterns, and credential stuffing — trying leaked username and password pairs against other sites — remains one of the most effective attacks on the internet. Third, passwords put a dangerous asset on the server. Even a well-run site that stores only salted, slow hashes is storing something attackers can crack offline, and a badly run site may store passwords weakly or even in plain text. Fourth, passwords are miserable to use: forgotten, mistyped on phone keyboards, locked out after too many attempts, and reset through email links that become a back door of their own.
+
+Two-factor authentication improved this picture without changing its foundation. A code from an authenticator app or a text message proves, roughly, that you hold a second device, but codes can still be phished in real time: the fake page asks for the code, you type it, and the attacker relays it before it expires. Push approvals can be spammed until a tired user taps approve. Hardware security keys solved the phishing problem years ago, but they required buying, carrying, and not losing a separate object, which kept them mostly in the hands of journalists, executives, and the security-conscious. Passkeys are best understood as bringing the security model of those hardware keys into the phones and laptops people already own, and removing the friction that kept the model niche. The result is a sign-in that is simultaneously easier than a password — often a single biometric glance — and structurally resistant to the attacks that defeat passwords and codes.
+
+<Callout title="The core idea in one sentence" tone="green">
+A password is a secret you share with a website every time you sign in. A passkey is a private key you never share at all: the website only ever sees a public key and fresh signatures that cannot be replayed.
+</Callout>
+
+## WebAuthn and FIDO2: the standards underneath
+
+Passkeys are not a single company's invention, and that matters for whether they will still work in a decade. They are built on two open standards maintained by the FIDO Alliance and the World Wide Web Consortium. WebAuthn, short for Web Authentication, is the browser and platform API: it defines how a website asks a browser or operating system to create a credential and later to produce a signed assertion. The companion standard, CTAP, the Client to Authenticator Protocol, defines how a platform talks to an authenticator — the component that actually holds keys and performs signing — whether that authenticator is built into a phone, a laptop's secure hardware, or a separate security key connected by USB, NFC, or Bluetooth. FIDO2 is the umbrella name for WebAuthn plus CTAP. When people say passkey, they usually mean a FIDO2 credential that is discoverable — the authenticator can find it from the website's identity alone, without the site first telling it which credential to use — and, in the most common consumer form, synced between the user's devices through their platform account.
+
+This layered design is why passkeys work across an ecosystem rather than inside one app. A website implements WebAuthn once, using standard server libraries. Browsers expose the same JavaScript API. Operating systems provide built-in authenticators and the user interface for choosing and unlocking credentials. Password managers can also act as authenticators, storing passkeys alongside passwords and filling them in. Because the credential is bound to a relying party identifier, essentially the site's domain, the same passkey works across that site's subdomains according to rules the site sets, but cannot be exercised by a different domain. Cross-device sign-in is also part of the design: a laptop without your passkey can display a QR code, your phone scans it, a Bluetooth proximity check confirms the phone is nearby, and the phone signs the challenge. That hybrid flow is what lets a passkey created on a phone sign you in on a borrowed computer without typing anything.
+
+## Public-key cryptography: what is actually stored where
+
+Each passkey is an asymmetric key pair generated by the authenticator at registration time, using a modern signature algorithm such as ECDSA on the P-256 curve or Ed25519. The private key is created inside the authenticator and, in the device-bound case, never leaves its secure hardware; in the synced case, it is copied between your devices in end-to-end encrypted form through your platform account. The public key, along with a credential identifier and some metadata, is sent to the website, which stores it against your account. Crucially, the public key is not a secret. If the website's database is breached in full, attackers obtain public keys that let them verify signatures and nothing else. There is no hash to crack, no secret to replay, and no way to derive the private key from the public one with any feasible computation. A breach that would be catastrophic for passwords becomes, for the passkey portion of the account, close to a non-event.
+
+Signing in reverses the flow. The server generates a random challenge — a fresh, unpredictable value — and sends it through the browser to the authenticator. After you approve with biometrics or a PIN, the authenticator signs data that includes the challenge, the relying party identifier, and flags describing how you verified yourself. The server checks the signature against the stored public key, confirms the challenge matches the one it issued, and confirms the origin and relying party are its own. Because the challenge is fresh each time, a captured signature is worthless later; because the signed data names the site, a signature produced for one site cannot be presented to another. The authenticator also maintains a signature counter that increases with each use, which helps servers detect cloned authenticators, although synced passkeys complicate that signal and many platforms report a counter of zero. The whole exchange takes well under a second and involves no typing, yet it proves possession of the private key and, when user verification is required, that the person holding the device passed a biometric or PIN check.
+
+| Property | Password | One-time code (2FA) | Passkey |
+| --- | --- | --- | --- |
+| Secret shared with the site | Yes, every sign-in | Code relayed each time | No, only signatures |
+| Works on a phishing site | Yes, if you type it | Yes, if relayed quickly | No, bound to the real domain |
+| Server breach impact | Hashes can be cracked | Seeds may be exposed | Public keys are not secret |
+| Replay of captured data | Password reusable | Code valid briefly | Challenge is single-use |
+| User effort | Type from memory or manager | Read and type a code | Biometric glance or PIN |
+
+## Why passkeys resist phishing by construction
+
+Phishing resistance is the headline benefit, and it is worth understanding precisely, because it does not depend on user vigilance. When a browser asks an authenticator to sign, the browser supplies the actual origin of the page making the request, and the authenticator will only use a credential whose relying party identifier matches that origin. A look-alike domain, however convincing its design, is a different relying party. Your passkey for the real bank simply will not be offered on the fake bank's page, and there is no secret you could type even if you wanted to help the attacker. This is a categorical change from passwords and codes, where the credential is portable text that works wherever it is entered. Security teams sometimes call this origin binding, and it is the same property that made hardware security keys the gold standard for high-risk accounts.
+
+There are honest limits. Passkeys protect the sign-in ceremony; they do not stop an attacker who convinces you to approve a fraudulent transaction inside a legitimately signed-in session, nor do they fix malware already running on your device, nor a recovery process that lets an attacker reset the account through a weak email link. A site that offers passkeys but keeps a phishable password fallback has only raised its security for users who never fall back, which is why the strongest deployments eventually remove passwords entirely or treat fallback paths with the same care as the main door. Passkeys also do not, by themselves, prove who you are in any legal sense; they prove continuity — the same authenticator that registered is signing in now — which is exactly what account security needs and no more.
+
+<Callout title="Phishing resistance is structural, not educational" tone="blue">
+With passwords, safety depends on noticing a wrong domain. With passkeys, the browser and authenticator check the domain cryptographically, so the credential cannot be used on the wrong site even by a willing user.
+</Callout>
+
+## Synced passkeys versus device-bound passkeys
+
+The most important design choice inside the passkey world is whether a private key can move. A device-bound passkey is generated in one authenticator's secure hardware — a phone's secure enclave, a laptop's trusted platform module, or a hardware security key — and cannot be exported. That gives the strongest guarantee about where the key exists, which is why regulated industries and high-assurance enterprise policies often require device-bound credentials with attestation, a signed statement about the authenticator model. The cost is fragility: lose the device and that credential is gone, so accounts need multiple registered keys or a recovery path. A synced passkey, by contrast, is copied through your platform account — Apple, Google, or Microsoft — or through a third-party password manager, encrypted so that the provider cannot read it, and appears automatically on your other signed-in devices. Lose a phone, sign in to your account on a new one, and your passkeys come back. That convenience is the reason passkeys could plausibly replace passwords for ordinary people rather than remaining a specialist tool.
+
+The trade-off is a shift in where trust sits. With synced passkeys, the security of every account ultimately depends on the security of the sync account and its recovery process, so that account deserves the strongest protection you can give it, including its own passkeys, hardware keys, and careful recovery settings. Sync also raises questions enterprises ask about visibility: a synced credential may exist on personal devices outside company management, so some organizations restrict work accounts to device-bound keys while happily allowing synced ones for consumer services. Neither model is simply better. Device-bound maximizes control and assurance; synced maximizes survivability and ease. A sensible personal setup often uses synced passkeys for everyday accounts and adds a hardware security key, kept somewhere safe, for the most critical ones such as email, banking, and the sync account itself.
+
+## Platform support and the everyday experience
+
+Passkeys moved from announcement to broad availability remarkably quickly because the major platform vendors coordinated through the FIDO Alliance. Apple's operating systems support passkeys in iCloud Keychain across iPhone, iPad, and Mac, with Face ID or Touch ID as the unlock. Google supports them through Google Password Manager on Android and Chrome, and Microsoft through Windows Hello and its account ecosystem. Major browsers implement WebAuthn, and password managers from several vendors can store and sync passkeys across platforms, which softens the lock-in concern: a passkey created in one ecosystem can increasingly be used, via cross-device flows or a manager, in another. Large consumer services — including major technology, retail, banking, and social platforms — now offer passkey sign-in, and adoption figures reported by the FIDO Alliance show billions of accounts with passkeys enabled, even if many users still sign in the old way out of habit.
+
+The experience, when it works, is a glimpse of how sign-in should always have felt. You tap sign in, the system shows the account it found for this site, you glance at the phone or touch a fingerprint sensor, and you are in — no password to recall, no code to transcribe, no keyboard switching for symbols. Creating a passkey is usually offered right after a successful password sign-in, taking one confirmation. The rough edges are real, though. Prompts differ between platforms, some sites bury the option or label it confusingly, shared family devices raise questions about whose biometrics unlock whose credentials, and moving between ecosystems still occasionally requires the QR-code dance. None of these are flaws in the cryptography; they are the predictable friction of a transition period in which passwords, codes, and passkeys coexist and every site makes its own choices about how to present them.
+
+## Account recovery: the part that decides real-world security
+
+Every authentication system is only as strong as its recovery path, and passkeys force an honest conversation about it. If passkeys sync through a platform account, recovery largely becomes recovering that account, which is why platform vendors have invested in recovery contacts, recovery keys, and hardware-key options for the account itself. If a site keeps a password as backup, recovery is unchanged and so is much of the risk. If a site goes passkey-only, it must decide what happens when a user loses every device: options include registering multiple passkeys in advance, issuing printed or stored recovery codes, verifying identity through support channels, or delaying sensitive changes after a recovery so the real owner can intervene. Each option trades security against the risk of permanently locking out a legitimate user, and different services will land in different places depending on what the account protects.
+
+For individuals, a few habits make passkeys robust rather than brittle. Keep your platform account protected as carefully as your bank, because it now guards the keys to everything else. Register a second passkey or a hardware security key on critical accounts, and store recovery codes offline where a house fire or a lost phone cannot take them all at once. Review which devices are signed in to your sync account from time to time, and remove ones you no longer own. For services, the lesson is to design recovery before launch, communicate it plainly, and never let a forgotten-password email quietly become the weakest link in an otherwise phishing-resistant system.
+
+<Callout title="Recovery is part of authentication" tone="orange">
+A passkey system with a weak email reset is a strong door with an open window. Protect the sync account, register a backup key for critical accounts, and store recovery codes offline.
+</Callout>
+
+## Passkeys compared with passwords and two-factor authentication
+
+It is tempting to describe passkeys as a better second factor, but that undersells the change. A passkey with user verification combines two factors in one gesture: possession of the device holding the private key, and inherence or knowledge in the form of a biometric or PIN that unlocks it. That is why a passkey alone can legitimately replace a password plus a code, rather than merely supplementing the password. Compared with authenticator-app codes, passkeys remove transcription, clock synchronization problems, and real-time phishing. Compared with push approvals, they remove the approve-or-deny ambiguity that attackers exploit with notification spam. Compared with password managers — which remain excellent tools and now often store passkeys too — passkeys remove the shared secret entirely rather than managing it more safely.
+
+The comparison also clarifies what passkeys do not replace. They do not encrypt your messages, prove your identity to strangers, or authorize individual transactions; banks may still ask for confirmation of a payment's details, ideally by signing those details so what you see is what you approve. They do not remove the need for device security: a stolen, unlocked phone is dangerous with or without passkeys, which is why screen locks, remote wipe, and biometric timeouts still matter. And during the long transition, passwords are not going away everywhere at once, so a password manager with unique, generated passwords remains the right companion for sites that have not yet adopted passkeys. The direction of travel, though, is clear: the industry that spent decades teaching people to invent and guard shared secrets is moving to a model where there is no secret to guard.
+
+## How developers implement passkeys
+
+For developers, WebAuthn is a well-trodden path with mature libraries on every major platform, but it rewards care with details. Registration begins on the server, which creates a challenge and options describing the relying party, the user, acceptable algorithms, and whether a discoverable, synced credential is preferred. The browser passes these to the authenticator, the user confirms, and the browser returns an attestation object containing the new public key. The server verifies the challenge, origin, and relying party, then stores the credential identifier, public key, and counter. Authentication mirrors this: the server issues a challenge, the browser asks the authenticator to sign, and the server verifies the assertion against the stored public key. Libraries handle the cryptographic verification and the CBOR encoding; the application's job is correct challenge handling, session management, and user experience around errors and fallbacks.
+
+```js
+// Registration: ask the authenticator to create a passkey
+const options = await fetch('/webauthn/register/options', { method: 'POST' })
+  .then(r => r.json());
+// The server's base64url fields must be decoded to ArrayBuffers first
+options.challenge = base64urlToBuffer(options.challenge);
+options.user.id = base64urlToBuffer(options.user.id);
+
+const credential = await navigator.credentials.create({ publicKey: options });
+
+// Send credential.response (attestationObject, clientDataJSON)
+// to the server, which verifies and stores the public key.
+
+// Sign-in: ask the authenticator to sign a fresh challenge
+const authOptions = await fetch('/webauthn/login/options', { method: 'POST' })
+  .then(r => r.json());
+authOptions.challenge = base64urlToBuffer(authOptions.challenge);
+
+const assertion = await navigator.credentials.get({ publicKey: authOptions });
+// The server verifies the signature with the stored public key,
+// checks the challenge and origin, then creates the session.
+```
+
+Several implementation choices deserve deliberate thought. Conditional mediation — the browser offering passkeys inside the username field's autofill — dramatically improves discoverability and should be enabled where supported. User verification should be required for sensitive accounts so a stolen unlocked device is not enough on its own. Attestation can be ignored for consumer services but matters for enterprise policies that allow only certain authenticators. Error handling needs to distinguish a user cancelling from a genuine failure, and every fallback path should be reviewed as an attacker would review it. Finally, rollout strategy matters as much as code: prompt for passkey creation after successful sign-ins, explain the benefit in one plain sentence, let users manage and name their passkeys in settings, and measure completion rates rather than assuming the prompt is understood.
+
+## Conclusion
+
+Passkeys work by replacing a shared secret with a key pair: the website stores a public key that is useless to steal, your devices hold a private key that never travels, and each sign-in is a fresh signature bound to the real site's domain, unlocked by the same biometrics you already use dozens of times a day. The WebAuthn and FIDO2 standards make this interoperable across browsers, operating systems, password managers, and hardware keys, while syncing through platform accounts makes it survivable when a device is lost. The honest caveats are about everything around the cryptography — recovery paths, fallback passwords, and the security of the sync account — rather than the core mechanism. For users, the practical advice is simple: create passkeys where offered, protect the account that syncs them, and keep a backup key or recovery codes for what matters most. For the web as a whole, passkeys are the first widely deployed sign-in technology that is easier than passwords and safer than passwords at the same time, which is exactly the combination needed to finally retire the shared secret.
+
+## Frequently asked questions
+
+### What happens if I lose my phone?
+
+If your passkeys are synced through your platform account or password manager, signing in to that account on a new device restores them. If a passkey was device-bound to the lost phone, that credential is gone, which is why critical accounts should have a second registered passkey, a hardware key, or recovery codes stored offline.
+
+### Are passkeys tied to one company?
+
+No. Passkeys are built on the open WebAuthn and FIDO2 standards and are supported by Apple, Google, Microsoft, major browsers, and third-party password managers. Cross-device sign-in with a QR code and Bluetooth proximity check lets a passkey on your phone sign you in on another computer.
+
+### Can a website leak my passkey?
+
+A website only stores your public key, which is not a secret and cannot be used to sign in as you. A database breach therefore does not give attackers anything they can replay or crack, unlike leaked password hashes.
+
+### Do I still need two-factor authentication with a passkey?
+
+A passkey used with biometric or PIN verification already combines possession of your device with a check that it is you, so it can replace a password plus a code. Sites may still add extra confirmation for sensitive actions such as large payments.
+
+### Can passkeys be phished?
+
+Not in the usual way. The browser and authenticator bind each credential to the real site's domain, so a look-alike page cannot request or receive a signature from your passkey. Weak recovery or password fallback paths can still be attacked, so those deserve equal attention.
+
+## Try these free tools
+
+While you review your own account security, these free tools from MeridianParagon are useful companions for the passwords you still have and the identifiers you generate along the way.
+
+- [Password Generator](https://meridianparagon.com/password-generator)
+- [Password Strength Checker](https://meridianparagon.com/password-strength-checker)
+- [QR Code Generator](https://meridianparagon.com/qr-code-generator)
+- [SHA Hash Generator](https://meridianparagon.com/sha-hash-generator)
+- [UUID Generator](https://meridianparagon.com/uuid-generator)
+
+Generate a unique password for any site that has not adopted passkeys yet, check the strength of the ones you keep, and use hashes and UUIDs when you need identifiers that are hard to guess.

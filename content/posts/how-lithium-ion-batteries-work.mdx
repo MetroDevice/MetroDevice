@@ -1,0 +1,134 @@
+import { Callout } from '@/components/Callout';
+
+Almost everything portable now runs on the same quiet chemistry. Your phone, laptop, earbuds, power tools, and increasingly your car all store energy in lithium-ion cells. It feels mundane because it works invisibly: plug in a cable, a percentage climbs, and hours later the device still runs. Behind that simplicity, lithium ions shuttle between two host materials, electrons are forced the long way around through your device, and a small computer watches voltage, current, and temperature to keep everything safe. Arguments about fast charging, battery health, swelling packs, or why one electric car uses a different chemistry from another are really about trade-offs inside that shuttle. This guide explains the chemistry, charging stages, degradation, safety, and solid-state future, so you can judge battery claims with physics rather than marketing.
+
+![Illustration of a cutaway lithium-ion battery cell showing layered electrodes, a separator, and lithium ions moving between anode and cathode](/images/how-lithium-ion-batteries-work.jpg)
+
+## The basic idea: a rechargeable shuttle for lithium ions
+
+A rechargeable battery converts chemical energy into electrical energy and can run that conversion in both directions. In a lithium-ion cell, the lithium is not burned or consumed. Instead, lithium ions are stored inside the crystal structures of two electrode materials, and moving them from one side to the other charges and discharges the cell. This is called intercalation: ions slip into gaps in a host material, like guests moving into rooms in a hotel, without demolishing the building. Because the host structures survive, the process can repeat hundreds or thousands of times.
+
+Every cell has the same core components. The negative electrode (the anode during discharge) is usually graphite, a layered form of carbon. The positive electrode (the cathode) is a metal oxide or phosphate compound that holds lithium when discharged. Between them sits a thin, porous separator soaked in electrolyte, a lithium salt in organic solvents, which conducts lithium ions but blocks electrons. Copper and aluminium current-collector foils carry electrons to the external circuit, and a sealed pouch, can, or prismatic case keeps moisture out.
+
+Voltage comes from the difference in chemical potential between the electrodes: lithium would much rather sit in the cathode than in graphite, a preference worth roughly 3.2 to 3.7 volts depending on chemistry. Capacity in ampere-hours is how much charge the shuttle moves; energy in watt-hours is capacity multiplied by voltage. A 5,000 milliampere-hour phone battery at about 3.85 volts stores roughly 19 watt-hours.
+
+<Callout title="Ions take the shortcut, electrons take the scenic route" tone="green">
+Inside the cell, lithium ions cross the separator through the electrolyte. Electrons cannot, so they travel through the external circuit instead, powering your device on the way. That enforced detour is the entire point of a battery.
+</Callout>
+
+## Discharge and charge: ions one way, electrons the other
+
+During discharge, lithium ions leave the graphite anode, travel through the electrolyte and separator, and insert themselves into the cathode. Electrons leave the anode through the copper collector, flow through the phone, motor, or light, do useful work, and arrive at the cathode, where they balance the arriving ions. Voltage falls gradually as the anode empties and the cathode fills.
+
+Charging reverses the flow. The charger applies a voltage higher than the cell's own, pushing lithium ions out of the cathode, back across the electrolyte, and into the graphite, while electrons are driven around the external circuit in the opposite direction. Nothing is created or destroyed; the lithium simply commutes. Losses appear as heat, from electrical resistance and from forcing ions through the electrolyte and into the electrode structures. The warmth of a fast-charging phone is a direct measure of that imperfection.
+
+```text
+Discharging (powering a device)
+
+  Graphite anode        Separator        Cathode
+  [ Li in graphite ]  | electrolyte |  [ Li arriving ]
+         |                                   ^
+         |  Li+ ions move through electrolyte |
+         +-----------------------------------+
+         electrons travel the long way:
+         anode -> device -> cathode (doing work)
+
+Charging reverses both flows.
+```
+
+## Cathode chemistries: LFP versus NMC
+
+The anode is graphite in most cells, sometimes blended with silicon to raise capacity. The cathode is where manufacturers make their biggest choices, and those choices set energy density, cost, lifespan, and safety. Two families dominate. NMC cathodes combine nickel, manganese, and cobalt in a layered oxide. LFP cathodes use lithium iron phosphate. Older or niche chemistries include LCO, the cobalt oxide common in small consumer cells, and NCA, used in some electric vehicles.
+
+| Property | LFP (lithium iron phosphate) | NMC (nickel manganese cobalt) |
+| --- | --- | --- |
+| Nominal voltage | About 3.2 V | About 3.6-3.7 V |
+| Energy density | Lower, roughly 90-160 Wh/kg per cell | Higher, roughly 150-270 Wh/kg per cell |
+| Cycle life | Long, often 3,000-6,000+ cycles | Moderate, often 1,000-2,500 cycles |
+| Thermal stability | Very stable, resists thermal runaway | Less stable, especially high-nickel types |
+| Raw materials | Iron and phosphate, abundant and cheap | Nickel and cobalt, costlier, supply-constrained |
+| Typical uses | Entry EVs, home storage, buses, tools | Long-range EVs, phones, laptops |
+
+LFP's phosphate structure holds oxygen tightly, making it reluctant to feed a fire and giving outstanding cycle life, at the price of lower energy density. That suits standard-range cars and home storage. NMC packs more energy per kilogram, favouring long-range vehicles and thin phones, but high-nickel types are more reactive and cobalt brings cost and sourcing concerns. Neither is simply better; they are different points on a curve of energy, life, safety, and price.
+
+## How charging works: constant current, then constant voltage
+
+Charging is not one steady flow, even when a charger advertises a single wattage. It follows two stages. In the constant-current stage (CC), the charger pushes a fixed current and voltage climbs steadily. This is the fast part, covering roughly the first 70 to 80 percent. When voltage reaches its ceiling, commonly 4.2 volts for NMC-type cells or about 3.65 volts for LFP, the charger switches to constant voltage (CV): voltage is held at the ceiling and current tapers as the anode fills and accepts ions more reluctantly. The last portion therefore takes disproportionately long, which is why a phone can sprint to 80 percent and then crawl to 100.
+
+The ceiling exists for safety and longevity: higher voltage would store slightly more energy but accelerate side reactions and lithium plating. Manufacturers balance ceiling, current, and taper against speed and lifespan, and some devices offer an 80 percent limit because avoiding top voltage extends life. Once full, charging stops rather than trickling.
+
+<Callout title="Why the last 20 percent is slow" tone="blue">
+Above roughly 80 percent, charging switches from constant current to constant voltage and the current tapers. The slow finish is deliberate protection, not a weak charger, and unplugging at 80 percent often costs little usable time.
+</Callout>
+
+## The battery management system: the cell's bodyguard
+
+A lithium-ion cell is never left alone with a charger. Every pack contains a battery management system (BMS), sensors plus a small processor that supervises the cells. In a phone it may be one chip; in an electric car it monitors hundreds or thousands of cells. It measures each cell's voltage and the pack's current and temperature many times per second. It enforces limits: no charging above the voltage ceiling, no discharging below a floor around 2.5 to 3.0 volts, no charging below freezing, and reduced current when hot. It estimates state of charge, the percentage you see, by counting charge in and out and correcting against voltage during rest, and tracks state of health as capacity fades.
+
+In multi-cell packs the BMS also balances cells, bleeding charge from fuller ones so the weakest cell does not limit the pack. It also explains cold-weather shutdowns: low temperature raises resistance, voltage sags under load, and the BMS cuts power even though charge remains. A pack left flat for months may be locked out because its voltage fell too low for safe recharging.
+
+## Degradation: why every battery ages
+
+Batteries age from the day they are made, used or not. The central actor is the solid electrolyte interphase (SEI), a thin film that forms on the graphite anode during the first charges as electrolyte decomposes on its surface. A good SEI is essential: it passes lithium ions while blocking electrons, preventing continuous electrolyte breakdown. But it keeps growing slowly, and each bit of growth consumes lithium and electrolyte that can no longer shuttle, so capacity fades. Heat accelerates SEI growth dramatically, and high voltage accelerates side reactions at the cathode, so a cell kept hot and at 100 percent ages far faster than a cool one kept near the middle of its range.
+
+Cycling adds mechanical wear: graphite swells and shrinks by roughly ten percent, cathode particles crack, and fresh surfaces grow new SEI, consuming more lithium. Silicon anodes promise higher capacity but swell several-fold, so silicon is blended in small amounts. Lithium plating is another failure path: ions arriving faster than graphite can absorb them, especially fast charging in the cold, deposit as metallic lithium, losing capacity and risking needle-like dendrites that pierce the separator. Hence phones stop lasting the day after a few years, while well-managed LFP packs can retain most capacity for over a decade.
+
+## Fast charging and its trade-offs
+
+Fast charging means moving the same ions in less time, which needs higher current. Rate is described with the C-rate: 1C fills a battery in about an hour, 2C in about half an hour. Phones may peak above 2C, and some cars accept 3C or more for part of a session. The catch is that everything undesirable scales with current. Resistive heating rises with the square of current. Ions crowd at the anode surface and risk plating, particularly when the cell is cold or nearly full. Concentration gradients and mechanical stress build as lithium piles into electrode particles faster than it can diffuse inward.
+
+Manufacturers fight back with thinner electrodes, electrolyte additives, adaptive charging protocols, pack preconditioning, and liquid cooling. Still, occasional fast charging costs little lifespan, while habitual maximum-rate charging in heat or cold measurably accelerates aging. Advertised wattage is a peak in a narrow window; the average rate decides your waiting time.
+
+## Safety: thermal runaway and how it is prevented
+
+The energy density that makes lithium-ion useful makes its failure mode serious. Thermal runaway is a self-heating chain reaction: if a cell is crushed, punctured, overcharged, or develops an internal short, local heating triggers decomposition that releases more heat, which triggers more decomposition. The separator can melt, the cathode can release oxygen, flammable electrolyte vapour can vent and ignite, and neighbouring cells can be dragged in. Temperatures can exceed 600 degrees Celsius. Events are rare among billions of cells, but they are why safety engineering is so extensive.
+
+Prevention works in layers: separators shut their pores when hot, interrupt devices break the circuit as pressure rises, vents release gas controllably, the BMS enforces limits, and barriers slow propagation between cells. LFP runaway is far less violent than high-nickel NMC. Most incidents involve damaged, counterfeit, or modified batteries. A swollen battery signals internal gas generation; retire it through recycling and never puncture or charge it again.
+
+<Callout title="Swelling means stop" tone="orange">
+A puffy phone, laptop, or power bank battery has generated gas internally and is near the end of its safe life. Stop charging it, keep it away from heat, and take it to a battery recycling point rather than household waste.
+</Callout>
+
+## Solid-state batteries and practical care
+
+The most discussed successor replaces liquid electrolyte with a solid ceramic or sulfide conductor. In principle this removes the flammable solvent, may block dendrites well enough for a lithium-metal anode, and could raise energy density safely. In practice, solid layers make imperfect contact, resistance rises as materials expand and contract, and defect-free layers are hard to manufacture at scale. Semi-solid designs, silicon-rich anodes, denser LFP, and sodium-ion cells for cheap storage are arriving sooner. Expect evolution, not sudden replacement.
+
+Good care is applied chemistry. Keep batteries cool and out of hot cars. Avoid long periods at 100 percent or near zero; an 80 or 90 percent limit is genuinely useful. Charge moderately when time allows, never fast-charge a freezing battery, use reputable chargers, and recycle swollen or faded batteries so their lithium, nickel, cobalt, and graphite can be recovered.
+
+## Conclusion
+
+A lithium-ion battery is a reversible shuttle: lithium ions move between a graphite anode and a cathode through an electrolyte that blocks electrons, forcing those electrons through your device to do work. Charging drives the shuttle backwards, first at constant current, then at constant voltage. A battery management system supervises every limit, while aging comes from SEI growth, side reactions at high voltage and temperature, mechanical wear, and lithium plating under harsh charging. LFP trades energy density for safety, cost, and long life; NMC trades some stability for range and thinness. Fast charging buys time with heat and stress, thermal runaway is the failure all the protection layers exist to prevent, and solid-state cells promise safer, denser batteries once manufacturing matures. Keep a battery cool, mostly mid-charge, and charged at a sensible rate, and the quiet chemistry inside will serve for years.
+
+## Frequently asked questions
+
+### Why does my battery percentage drop faster at low charge?
+
+Voltage falls more steeply near empty, internal resistance causes extra sag under load, and the charge estimate becomes less certain. The last portion holds less usable energy than the same percentage in the middle, so the gauge appears to accelerate downward.
+
+### Is it bad to leave my phone charging overnight?
+
+Modern devices stop at full and run from the charger, so it is not dangerous in normal conditions. The cost is time spent at 100 percent plus any warmth, both of which speed aging slightly. A charge limit or scheduled charging reduces that cost.
+
+### Does fast charging ruin batteries?
+
+Not by itself. Well-designed systems control temperature and taper current, and occasional fast charging has a small effect. Habitual maximum-rate charging, especially while hot or cold, accelerates SEI growth and lithium plating and shortens lifespan over years.
+
+### Which is better, LFP or NMC?
+
+It depends on the job. LFP is cheaper, safer, and lasts far more cycles, suiting standard-range cars and home storage. NMC stores more energy per kilogram, suiting long-range vehicles and slim devices. Most people notice only the range, price, and lifespan each produces.
+
+### Can a powerful charger overcharge my battery?
+
+A proper charger and device negotiate power, and the BMS stops charging at the voltage ceiling regardless of charger capacity. Overcharge requires failed or bypassed protection, which is why damaged, counterfeit, or modified batteries and chargers are the real risk.
+
+## Try these free tools
+
+These calculators help with charge percentages and energy figures.
+
+- [Percentage Calculator](https://meridianparagon.com/percentage-calculator)
+- [Scientific Calculator](https://meridianparagon.com/scientific-calculator)
+- [Length Converter](https://meridianparagon.com/length-converter)
+- [Date Difference Calculator](https://meridianparagon.com/date-difference-calculator)
+- [Stopwatch](https://meridianparagon.com/stopwatch)
+
+Use them to estimate watt-hours, compare charge levels, or time each charging stage.

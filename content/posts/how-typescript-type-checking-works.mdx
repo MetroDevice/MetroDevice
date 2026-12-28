@@ -1,0 +1,239 @@
+import { Callout } from '@/components/Callout';
+
+TypeScript is often described as JavaScript with types, which is true in the same way that a spell-checker is a word processor with opinions. The interesting part is not that you can write annotations such as `name: string`; it is how the compiler reasons about programs that were never annotated at all, how it decides that two types are compatible even when they were declared in completely different places, and how it manages to catch a large class of real bugs while guaranteeing that, at runtime, not a single trace of its work remains. TypeScript's type checker is one of the most widely used pieces of program analysis software in the world, quietly running inside editors, build pipelines, and continuous integration for millions of developers. It is also unusual: unlike the type systems of Java, C#, or Rust, it was designed to describe JavaScript as it actually exists in the wild, with all its dynamic habits, rather than to force JavaScript into a tidier language. This guide explains how that checker works under the hood: static versus dynamic typing, structural compatibility, inference, generics, unions, strict mode, type erasure, the compilation pipeline, the pitfalls that let bugs slip through, and how TypeScript compares with alternatives such as Flow and Rust.
+
+![Illustration of a glowing type-checking pipeline where annotated code blocks pass through structural shape-matching gates, generic templates and union branches before emerging as plain JavaScript](/images/how-typescript-type-checking-works.jpg)
+
+## Static typing, dynamic typing, and where TypeScript sits
+
+Every programming language answers a basic question: when do you find out that an operation does not make sense, such as adding a number to a function or reading a property that does not exist? In a dynamically typed language such as plain JavaScript or Python, types belong to values at runtime. A variable can hold a number in one moment and a string in the next, and the mistake surfaces only when the offending line actually executes, which may be in production, on a code path your tests never touched. Dynamic typing is flexible and forgiving during prototyping, and it matches how data really arrives from networks and users: untyped, untrusted, and occasionally surprising.
+
+In a statically typed language, types belong to expressions and variables in the source code, and a checker verifies them before the program runs. If a function declares that it returns a number, every caller can rely on that promise, and the compiler rejects code that breaks it. The benefit is not merely catching typos, although it does that well. Static types are documentation that cannot drift out of date, they power reliable refactoring and autocompletion, and they let a compiler or a human reader reason about a function from its signature alone, without reading its body or hunting down its callers.
+
+TypeScript is a static type system layered over a dynamic language, and that layering shapes everything. It must accept ordinary JavaScript as valid input, because its founding promise was that any JavaScript program is already a TypeScript program. It must describe JavaScript's dynamic patterns, such as objects that gain properties over time, functions that accept several shapes of argument, and libraries written long before types existed. And because the output is plain JavaScript, the types can offer no runtime protection at all. TypeScript is therefore best understood as a very sophisticated static analysis tool with its own language for describing shapes of data, rather than as a new runtime. The checker proves things about your code before it runs; the JavaScript engine neither knows nor cares.
+
+<Callout title="Types are a proof, not a guardrail" tone="green">
+TypeScript verifies your program before it runs and then disappears. It cannot stop bad data arriving from an API, a file, or a user at runtime. Static checking and runtime validation solve different problems, and serious applications usually need both.
+</Callout>
+
+## Structural typing: compatibility by shape, not by name
+
+The single most important design decision in TypeScript is structural typing. In nominally typed languages such as Java or C#, two types are compatible mainly because they share a declared name or an inheritance relationship: a `Point` is not a `Vector` even if both have numeric `x` and `y` fields, because the declarations are different. TypeScript instead asks a simpler question: does this value have at least the members the target type requires, with compatible types? If yes, the assignment is allowed, regardless of where the value's type was declared or what it is called.
+
+```ts
+interface Point {
+  x: number;
+  y: number;
+}
+
+interface Vector {
+  x: number;
+  y: number;
+  magnitude(): number;
+}
+
+const p: Point = { x: 3, y: 4 };
+const v: Vector = { x: 3, y: 4, magnitude: () => 5 };
+
+// Allowed: a Vector has everything a Point needs.
+const q: Point = v;
+
+// Allowed even without any interface at all:
+function printPoint(pt: Point) {
+  console.log(pt.x, pt.y);
+}
+printPoint({ x: 10, y: 20 });
+```
+
+Structural typing matches how JavaScript programmers already think. JavaScript code is full of anonymous objects passed between functions that never agreed on a class name, and duck typing, if it walks like a duck, is the native idiom. A nominal system would have forced developers to wrap and rename everything before the checker became useful, which would have killed adoption. Structural typing also makes interoperability painless: a library can declare the shape it needs, and your objects satisfy it without importing or extending anything from that library.
+
+The trade-off is that structurally identical types are interchangeable even when they mean different things. A `UserId` and an `OrderId` that are both plain strings can be swapped by accident, and the checker will not complain. Developers who want nominal-like safety use branded types, intersecting a primitive with a unique marker property that only a deliberate constructor function can produce. There is also one famous exception to pure structural permissiveness: excess property checks. When you assign a fresh object literal directly to a typed location, TypeScript complains about unknown properties, because a misspelled field in a literal is almost always a bug. Assign the same object through an intermediate variable and the extra properties are allowed, since the value may legitimately be a richer subtype. Understanding that distinction explains many moments of confusion where the checker seems strict in one place and lax in another.
+
+## Type inference: the checker reads your mind, mostly
+
+If every variable required an annotation, TypeScript would be unbearable. Instead, the checker infers types from context and from initializers, and good TypeScript code annotates boundaries, function parameters, return types of public APIs, data models, while letting inference handle the interior. Inference works in both directions. Forward inference flows from a value to the variable that holds it: `const count = 42` gives `count` the literal type `42`, while `let count = 42` widens it to `number`, because a mutable binding is expected to change. Contextual typing flows the other way, from an expected type into an expression: when you pass a callback to a function that expects `(event: ClickEvent) => void`, the parameter of your arrow function is inferred without any annotation, and when you assign an object literal to an interface-typed variable, each property is checked against the corresponding member.
+
+```ts
+const scores = [10, 20, 30];        // number[]
+const doubled = scores.map(s => s * 2); // s inferred as number
+
+const user = { name: "Ada", age: 36 };
+// user: { name: string; age: number }
+
+function greet(name: string): string {
+  return `Hello, ${name}`;
+}
+const message = greet(user.name);   // string
+// greet(user.age);                 // Error: number is not assignable to string
+```
+
+Inference is also how the checker handles control flow. TypeScript performs control-flow analysis, narrowing a variable's type as your code tests it. After `if (typeof value === "string")`, inside that branch `value` is known to be a string; after an early return that handles the null case, the remainder of the function sees a non-null type. Narrowing understands `typeof`, `instanceof`, the `in` operator, equality checks against literals, truthiness, and user-defined type guard functions declared with a type predicate such as `value is string`. This is a large part of why TypeScript feels smart in an editor: the type of a variable is not a single fixed label but a fact that evolves as the program's logic rules possibilities in and out. The analysis is deliberately unsound in a few places, for example it trusts that a narrowed property will not be mutated by another function between the check and the use, because tracking that perfectly would reject too much ordinary code.
+
+## Generics: types that take parameters
+
+Generics let a type or function be parameterized by other types, so one definition can work safely with many kinds of data. Without generics, a function that returns the first element of an array would have to accept and return the escape-hatch type `any`, throwing away all information. With a type parameter, the checker connects input to output: give it an array of strings and it promises a string back.
+
+```ts
+function first<T>(items: T[]): T | undefined {
+  return items[0];
+}
+
+const n = first([1, 2, 3]);        // number | undefined
+const s = first(["a", "b"]);       // string | undefined
+
+interface ApiResponse<T> {
+  data: T;
+  status: number;
+  fetchedAt: Date;
+}
+
+type UserResponse = ApiResponse<{ id: number; name: string }>;
+```
+
+Type parameters can carry constraints, written with `extends`, that limit what may be substituted while still allowing the checker to rely on certain members. `function longest<T extends { length: number }>(a: T, b: T): T` accepts strings, arrays, or any object with a numeric length, and returns the same kind it was given. Inference usually figures out the type arguments from the call site, so explicit arguments are the exception. Generics also power the built-in utility types that transform existing types: `Partial<T>` makes every property optional, `Readonly<T>` freezes the surface, `Pick<T, K>` and `Omit<T, K>` select subsets of keys, and `Record<K, V>` builds dictionary types. Under the hood these are mapped types, which iterate over the keys of a type, combined with conditional types, which choose between two types based on a test, and `infer`, which extracts a piece of a type pattern. That machinery is expressive enough that people have implemented entire interpreters and parsers at the type level, which is a delightful party trick and occasionally a maintenance hazard. The practical lesson is that generics keep relationships between types intact across abstraction boundaries, which is exactly where untyped code loses track of what it is holding.
+
+## Unions and discriminated unions: modeling "or"
+
+JavaScript values are frequently one of several things: a string or a number, a success or an error, a loading state or a loaded one. Union types model that directly with the `|` operator, and the checker insists you handle each possibility before using members that only some of them have. The most powerful pattern built on unions is the discriminated union, where each variant carries a common literal tag, often called a discriminant, so a simple switch tells the checker exactly which variant it is looking at.
+
+```ts
+type Result =
+  | { kind: "ok"; value: number }
+  | { kind: "error"; message: string }
+  | { kind: "pending" };
+
+function describe(result: Result): string {
+  switch (result.kind) {
+    case "ok":
+      return `Got ${result.value}`;
+    case "error":
+      return `Failed: ${result.message}`;
+    case "pending":
+      return "Still working";
+    default: {
+      // Exhaustiveness check: if a new variant is added,
+      // this line stops compiling until it is handled.
+      const exhaustive: never = result;
+      return exhaustive;
+    }
+  }
+}
+```
+
+The `never` type, the type with no values, turns exhaustiveness into a compile-time guarantee. Add a fourth variant to `Result` and every switch that fails to handle it becomes an error pointing at the exact spot that needs updating. That is the type system working as a refactoring assistant across a large codebase. Unions also appear in everyday code as `string | undefined` for optional values, `string | number` for flexible identifiers, and literal unions such as `"small" | "medium" | "large"` that restrict a string to a known set of choices far more precisely than the plain `string` type. Intersection types, written with `&`, are the dual: a value that is both one type and another, commonly used to compose object shapes from mixins or to add properties to an existing type.
+
+| Concept | Syntax | Meaning |
+| --- | --- | --- |
+| Union | `string \| number` | One of several possibilities; must narrow before use |
+| Intersection | `A & B` | Both shapes at once; has all members of each |
+| Literal type | `"ok"` | Exactly this value, nothing else |
+| Discriminated union | variants sharing a `kind` tag | Switch on the tag to narrow safely |
+| `never` | `never` | No possible value; used for exhaustiveness checks |
+| `unknown` | `unknown` | Any value, but must be narrowed before use |
+
+## Strict mode: turning the checker up to full strength
+
+TypeScript can be configured along a spectrum from permissive to rigorous, and the `strict` flag in `tsconfig.json` enables a family of checks that most teams should treat as non-negotiable. The most consequential is `strictNullChecks`, which makes `null` and `undefined` distinct types that must be handled explicitly instead of silently inhabiting every type. This single setting eliminates the most common category of JavaScript runtime crash, reading a property of something that turned out to be absent, by forcing the question "can this be missing?" to be answered in the type. `noImplicitAny` requires that parameters and variables either have an annotation or an inferable type, preventing silent fallbacks to `any`. `strictFunctionTypes` checks function parameter compatibility in the safe direction, `strictPropertyInitialization` ensures class fields are actually assigned, and `useUnknownInCatchVariables` types caught errors as `unknown`, reflecting the JavaScript truth that anything can be thrown, not just `Error` objects.
+
+```json
+{
+  "compilerOptions": {
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "target": "ES2022",
+    "module": "NodeNext"
+  }
+}
+```
+
+Beyond the strict family, options such as `noUncheckedIndexedAccess`, which adds `undefined` to the result of indexing an array or record, close holes that strict mode leaves open. The reason these are opt-in rather than mandatory is historical and pragmatic: TypeScript had to remain usable on enormous existing JavaScript codebases where turning everything on at once would produce ten thousand errors. The intended path is gradual adoption, migrate file by file, tighten settings as the codebase allows, but a new project has little excuse to start anywhere except fully strict. A checker that is allowed to stay silent about null is a checker that will let the classic crash through while giving you false confidence.
+
+<Callout title="Start strict, stay strict" tone="blue">
+Enabling strict mode on day one costs almost nothing. Enabling it after two years of code means a long, painful migration through errors that were always latent bugs. New projects should turn on strict and the extra indexed-access checks immediately.
+</Callout>
+
+## Type erasure and the tsc pipeline
+
+When the TypeScript compiler, `tsc`, processes a project, it parses source files into an abstract syntax tree, binds names to declarations, runs the type checker over the whole program, and then emits JavaScript. The emission step performs type erasure: annotations, interfaces, type aliases, generics, and assertions are deleted, and what remains is JavaScript that the original author could plausibly have written by hand. A small number of TypeScript features do emit code, notably enums, namespaces, and parameter properties in constructors, which is one reason many style guides discourage them in favor of plain objects and unions that erase completely. Decorators have their own evolving emit story depending on configuration.
+
+```ts
+// TypeScript input
+interface User { id: number; name: string }
+function label(user: User): string {
+  return `#${user.id} ${user.name}`;
+}
+```
+
+```js
+// JavaScript output: every type is gone
+function label(user) {
+  return `#${user.id} ${user.name}`;
+}
+```
+
+Erasure has deep consequences. Because types do not exist at runtime, you cannot ask a value what its interface is, you cannot use a type as a value, and generic type arguments cannot influence behavior the way they might in a language with reified generics. Reflection over types requires generating runtime artifacts separately, such as validation schemas. Erasure is also what makes TypeScript's adoption story work: the output runs anywhere JavaScript runs, with no runtime library, no performance tax, and no lock-in, because deleting the types always yields a working program. Modern toolchains exploit this: transpilers such as esbuild, SWC, and Babel strip types without checking them, which is dramatically faster, and teams run `tsc --noEmit` separately for verification, often in an editor continuously and in continuous integration as a gate. The editor experience itself comes from the same compiler running as a language server, which is why hover types, go-to-definition, and rename refactoring are so accurate: they are answers from the real checker, not heuristics.
+
+It is worth understanding that the checker and the emitter are independent in an important way: `tsc` will emit JavaScript even when type errors exist, unless configured not to. Types are advisory at build time. That is a deliberate choice for gradual migration, but it means a pipeline that never runs the checker, only a fast transpiler, gets the syntax of TypeScript with none of the safety. The safety exists only where someone actually runs the analysis and treats its errors as failures.
+
+## Pitfalls: any, assertions, and the holes in the net
+
+TypeScript is intentionally unsound: there exist programs the checker accepts that still fail at runtime, and the team has consistently chosen developer ergonomics over theoretical purity. Knowing where the holes are is part of using the tool well. The biggest hole is `any`, the type that opts out of checking entirely. A value of type `any` can be assigned to anything, called as a function, and indexed with anything, and the contamination spreads silently through every expression it touches. `any` is sometimes necessary at boundaries with untyped libraries, but each use should be treated as a small loan against future debugging. Its safer sibling is `unknown`, which accepts any value but permits no operation until you narrow it with a check, making it the correct type for data from outside the program.
+
+Type assertions, written `value as SomeType`, are the second hole. An assertion is not a conversion and performs no runtime test; it is you instructing the checker to trust you. Assertions are legitimate when you genuinely know more than the checker, for example after a validation step it cannot see, but `as unknown as Target` double assertions can force any value into any shape and should set off alarms in code review. The non-null assertion `value!` similarly promises that something is present; used carelessly it reintroduces exactly the crashes strict null checks exist to prevent. Other gaps include unsound narrowing across function calls and closures, bivariant method parameters kept for compatibility with common patterns, array covariance that lets a `string[]` be viewed as an `(string | number)[]` and then polluted, and the fundamental fact that data crossing a network boundary arrives untyped no matter what your interfaces claim. A cast of parsed JSON to an interface is a hope, not a check, which is why runtime schema validators that also generate TypeScript types have become standard practice at application boundaries.
+
+<Callout title="Assertions are promises you make to the compiler" tone="orange">
+Writing `data as User` does not make data a user; it only silences the checker. If the shape is wrong, the failure moves to runtime, further from the cause. Validate external data at the boundary, and reserve assertions for cases you can justify in a comment.
+</Callout>
+
+## TypeScript versus Flow and Rust
+
+Flow, developed at Meta, is the closest relative: also a static type checker for JavaScript with structural object types, unions, and inference, historically with even stronger inference ambitions. The practical differences today are ecosystem and momentum. TypeScript ships as a compiler plus language server with enormous library type coverage through DefinitelyTyped and bundled types, while Flow's adoption is concentrated in a smaller set of codebases. Their type languages differ in details, Flow's exact-by-default objects versus TypeScript's inexact objects with excess property checks being a well-known example, but a developer fluent in one reads the other easily. The market largely settled the contest, and new JavaScript projects overwhelmingly choose TypeScript.
+
+Rust's type system is a different species. Rust is nominally typed, its types exist to guarantee memory safety and fearless concurrency as much as correctness, and its ownership and borrowing rules have no analogue in TypeScript. Rust generics are monomorphized, generating specialized machine code per instantiation, whereas TypeScript generics are erased. Rust's enums are algebraic data types much like discriminated unions, and both languages use exhaustive matching, but Rust additionally tracks lifetimes, mutability, and aliasing, rejecting whole categories of programs that TypeScript would never question because JavaScript's garbage collector makes them safe. The comparison clarifies TypeScript's niche: it optimizes for describing a dynamic language's existing ecosystem with minimal friction, accepting unsoundness where soundness would reject idiomatic code, while Rust optimizes for guarantees about resources and memory in systems code. Neither is a stricter version of the other; they answer different questions.
+
+| Aspect | TypeScript | Flow | Rust |
+| --- | --- | --- | --- |
+| Target | JavaScript, erased at runtime | JavaScript, erased at runtime | Native code, types shape compilation |
+| Compatibility | Structural | Mostly structural | Nominal, with traits |
+| Soundness | Intentionally unsound | Aims closer, still pragmatic | Sound for memory safety in safe code |
+| Generics | Erased, inferred | Erased, inferred | Monomorphized, constrained by traits |
+| Signature strength | Describing dynamic JS shapes | Inference depth | Ownership, borrowing, lifetimes |
+
+## Conclusion
+
+TypeScript's type checker works by describing JavaScript structurally, inferring as much as it can, narrowing types through control flow, and verifying relationships across generics and unions, all before erasing itself completely from the emitted program. Its power comes from that combination: structural typing fits JavaScript's object culture, inference keeps annotations at the boundaries where they document intent, discriminated unions turn state machines into compile-time guarantees, and strict mode closes the null-shaped hole where most crashes live. Its limits come from the same design: erasure means no runtime protection, `any` and assertions let determined developers bypass the analysis, and external data must still be validated where it enters. Used with strict settings, honest boundaries, and respect for its holes, the checker becomes what its best users experience daily, not a bureaucratic tax on writing JavaScript, but a tireless colleague who reads every call site, remembers every shape, and speaks up before the bug ships.
+
+## Frequently asked questions
+
+### Does TypeScript make my program run faster or slower?
+
+Neither, in general. Types are erased during compilation, so the emitted JavaScript runs at the same speed as equivalent hand-written JavaScript. The only exceptions are features that emit helper code, such as enums or certain decorator and downleveling settings, and those costs are small and visible in the output.
+
+### If types are erased, how do I validate data from an API?
+
+Validate at runtime with a schema library or hand-written checks, then let the validated value carry the TypeScript type. The pattern is: accept the response as `unknown`, run it through a validator that either throws or returns a properly typed value, and trust the type only after that gate. Casting parsed JSON directly to an interface skips the check entirely.
+
+### What is the difference between any and unknown?
+
+`any` disables checking: you can do anything with it and assign it anywhere, and errors surface only at runtime. `unknown` is the safe top type: every value can be assigned to it, but you must narrow it with a test such as `typeof` or a type guard before using it. Prefer `unknown` for external data and reserve `any` for rare, deliberate escapes.
+
+### Why does TypeScript allow extra properties sometimes but not others?
+
+Fresh object literals get excess property checks, so a misspelled or unexpected field is flagged where it is written. Values that arrive through variables are checked structurally, and extra properties are fine because the value may be a richer subtype used elsewhere. The rule targets likely typos without forbidding legitimate subtyping.
+
+### Should I annotate every variable and return type?
+
+No. Annotate function parameters, public API boundaries, and data models, where annotations document intent and catch mismatches early. Let inference handle local variables and obvious returns. Over-annotation adds noise and maintenance cost without adding safety, while annotating boundaries gives the checker strong anchors to reason from.
+
+## Try these free tools
+
+Working with typed code means constantly formatting JSON, comparing versions, testing patterns, and drafting documentation. These free tools from MeridianParagon fit naturally into that workflow.
+
+- [JSON Formatter](https://meridianparagon.com/json-formatter)
+- [Code Diff Checker](https://meridianparagon.com/code-diff-checker)
+- [Regex Tester](https://meridianparagon.com/regex-tester)
+- [Markdown Editor](https://meridianparagon.com/markdown-editor)
+- [UUID Generator](https://meridianparagon.com/uuid-generator)
+
+Format an API response before modeling its type, diff two versions of a definition, test a validation pattern, draft the documentation, and generate identifiers for test fixtures, all without installing anything.
