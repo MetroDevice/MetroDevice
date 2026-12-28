@@ -19,5 +19,6 @@ export default function ArchivePage() {
     <div className="article-breadcrumb"><Link href="/">Home</Link><span>/</span><span>Archive</span></div>
     <header className="article-header"><span className="tag">All articles</span><h1>Archive</h1><p>{description}</p></header>
     <div className="post-grid">{sorted.map(({ Content: _, ...post }) => <PostCard key={post.slug} post={post}/>)}</div>
+    <p>Every guide ends with free tools to try at <a className="article-link" href="https://meridianparagon.com" target="_blank" rel="noopener">MeridianParagon.com</a>.</p>
   </div></main>;
 }
