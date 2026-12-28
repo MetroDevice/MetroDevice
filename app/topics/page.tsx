@@ -11,5 +11,6 @@ export default function TopicsPage() {
     <div className="article-breadcrumb"><Link href="/">Home</Link><span>/</span><span>Topics</span></div>
     <header className="article-header"><span className="tag">Explore</span><h1>Topics</h1><p>{description}</p></header>
     <div className="topic-strip">{topics.map((topic) => <Link className="topic" href={topicPath(topic.name)} key={topic.slug}>{topic.name}<span>{String(posts.filter((post) => post.category === topic.name).length).padStart(2, '0')} ↗</span></Link>)}</div>
+    <p>Looking for a hands-on tool instead of a guide? Browse around 400 free online tools at <a className="article-link" href="https://meridianparagon.com" target="_blank" rel="noopener">MeridianParagon.com</a>.</p>
   </div></main>;
 }
