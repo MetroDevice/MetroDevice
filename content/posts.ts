@@ -94,6 +94,14 @@ import HowDatabaseReplicationWorks from './posts/how-database-replication-works.
 import HowUsbCWorks from './posts/how-usb-c-works.mdx';
 import HowNoiseCancellingWorks from './posts/how-noise-cancelling-headphones-work.mdx';
 import HowGarbageCollectionWorks from './posts/how-garbage-collection-works.mdx';
+import HowHttp2Http3Work from './posts/how-http2-and-http3-work.mdx';
+import HowDdosAttacksWork from './posts/how-ddos-attacks-work.mdx';
+import HowEdgeComputingWorks from './posts/how-edge-computing-works.mdx';
+import HowGraphDatabasesWork from './posts/how-graph-databases-work.mdx';
+import HowReinforcementLearningWorks from './posts/how-reinforcement-learning-works.mdx';
+import HowMicroservicesWork from './posts/how-microservices-architecture-works.mdx';
+import HowEInkDisplaysWork from './posts/how-e-ink-displays-work.mdx';
+import HowCaptchaWorks from './posts/how-captcha-works.mdx';
 
 export type Category =
   | 'Artificial Intelligence'
@@ -891,6 +899,70 @@ export const posts: Post[] = [
     description: 'How runtimes reclaim memory automatically: reachability, mark-and-sweep, generational collectors, stop-the-world pauses and leaks GC cannot fix.',
     category: 'Programming', date: '2026-12-29', readTime: 14, author: AUTHOR,
     authorInitials: INITIALS, image: '/images/how-garbage-collection-works.jpg', popular: 92, Content: HowGarbageCollectionWorks,
+  },
+  {
+    slug: 'how-http2-and-http3-work',
+    tags: ['HTTP/2', 'HTTP/3', 'QUIC', 'multiplexing', 'web performance'],
+    title: 'How HTTP/2 and HTTP/3 Work: Multiplexing, QUIC and the End of Head-of-Line Blocking',
+    description: 'Binary framing, HPACK and QPACK compression, QUIC over UDP, 0-RTT resumption and connection migration: how modern HTTP got fast.',
+    category: 'Web Development', date: '2026-12-29', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-http2-and-http3-work.jpg', popular: 95, Content: HowHttp2Http3Work,
+  },
+  {
+    slug: 'how-ddos-attacks-work',
+    tags: ['DDoS', 'botnets', 'anycast', 'scrubbing', 'network security'],
+    title: 'How DDoS Attacks Work: Botnets, Amplification and How Defenses Absorb the Flood',
+    description: 'Volumetric, protocol and application-layer floods explained, plus anycast, scrubbing centres, rate limiting and incident response that keep sites up.',
+    category: 'Cybersecurity', date: '2026-12-29', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-ddos-attacks-work.jpg', popular: 94, Content: HowDdosAttacksWork,
+  },
+  {
+    slug: 'how-edge-computing-works',
+    tags: ['edge computing', 'CDN', 'latency', 'MEC', 'cloud'],
+    title: 'How Edge Computing Works: Processing Data Where It Is Born',
+    description: 'Why computation is moving closer to devices: latency, bandwidth and privacy drivers, CDN edge, MEC, fog layers and the consistency trade-offs.',
+    category: 'Systems & Hardware', date: '2026-12-29', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-edge-computing-works.jpg', popular: 93, Content: HowEdgeComputingWorks,
+  },
+  {
+    slug: 'how-graph-databases-work',
+    tags: ['graph databases', 'Neo4j', 'Cypher', 'knowledge graphs', 'traversal'],
+    title: 'How Graph Databases Work: Nodes, Edges and Queries That Follow Relationships',
+    description: 'Index-free adjacency, property graphs vs RDF, Cypher traversals, supernodes and when a relational database still wins.',
+    category: 'Data & Databases', date: '2026-12-29', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-graph-databases-work.jpg', popular: 92, Content: HowGraphDatabasesWork,
+  },
+  {
+    slug: 'how-reinforcement-learning-works',
+    tags: ['reinforcement learning', 'Q-learning', 'policy gradient', 'RLHF', 'agents'],
+    title: 'How Reinforcement Learning Works: Agents, Rewards and Learning by Trial and Error',
+    description: 'MDPs, exploration vs exploitation, Q-learning, actor-critic methods, AlphaGo, RLHF, reward hacking and the sim-to-real gap.',
+    category: 'Artificial Intelligence', date: '2026-12-29', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-reinforcement-learning-works.jpg', popular: 95, Content: HowReinforcementLearningWorks,
+  },
+  {
+    slug: 'how-microservices-architecture-works',
+    tags: ['microservices', 'architecture', 'sagas', 'observability', 'distributed systems'],
+    title: 'How Microservices Architecture Works: Small Services, Big Trade-Offs',
+    description: 'Bounded contexts, data per service, events, sagas, observability and the platform tax: when microservices help and when a monolith wins.',
+    category: 'Programming', date: '2026-12-29', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-microservices-architecture-works.jpg', popular: 94, Content: HowMicroservicesWork,
+  },
+  {
+    slug: 'how-e-ink-displays-work',
+    tags: ['E Ink', 'e-readers', 'electrophoresis', 'displays', 'low power'],
+    title: 'How E Ink Displays Work: Charged Pigments, Paper-Like Screens and Weeks of Battery',
+    description: 'Electrophoretic microcapsules, waveforms, colour e-paper, frontlights, ghosting and why bistable screens sip power.',
+    category: 'Systems & Hardware', date: '2026-12-29', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-e-ink-displays-work.jpg', popular: 92, Content: HowEInkDisplaysWork,
+  },
+  {
+    slug: 'how-captcha-works',
+    tags: ['CAPTCHA', 'reCAPTCHA', 'bots', 'accessibility', 'web security'],
+    title: 'How CAPTCHA Works: Proving You Are Human in the Age of AI',
+    description: 'From distorted text to risk scoring, Turnstile and proof-of-work: how human checks evolved, why they frustrate, and what replaces them.',
+    category: 'Cybersecurity', date: '2026-12-29', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-captcha-works.jpg', popular: 93, Content: HowCaptchaWorks,
   },
 ];
 
