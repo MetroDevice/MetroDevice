@@ -1,0 +1,130 @@
+import { Callout } from '@/components/Callout';
+
+Most databases store things. A graph database stores things and the connections between them, and treats those connections as first-class data rather than something to reconstruct at query time. That single decision changes which questions are easy. Ask a relational database for customers who bought a product and it is in its element; ask for people who share an address, a device, and a payment card with a known fraudster, within three hops, and the joins multiply until the query crawls. Ask a graph database the same question and it simply walks from node to neighbouring node, following relationships that are already stored as direct links. This guide explains how graph databases work underneath — property graphs and RDF, index-free adjacency, traversals and query languages such as Cypher and the newer GQL standard — and, just as importantly, where relational databases still win, why graph scaling is genuinely hard, and how to tell whether your problem is really a graph problem.
+
+![Illustration of a glowing network of circular nodes connected by bright edges, with one highlighted orange traversal path winding through the graph on a dark navy background](/images/how-graph-databases-work.jpg)
+
+## Nodes, edges, and properties
+
+The vocabulary is borrowed from graph theory. A node represents an entity: a person, an account, a product, a city, a gene. An edge, also called a relationship, connects two nodes and usually has a type and a direction: a person FOLLOWS another person, an account TRANSFERRED_TO another account, a part BELONGS_TO an assembly. Both nodes and edges can carry properties, which are key-value pairs such as a name, a timestamp, an amount, or a weight. Direction matters for meaning but rarely limits querying; most graph query languages can traverse an edge in either direction or ignore direction entirely when the question calls for it.
+
+The crucial contrast with tables is where relationships live. In a relational schema, a many-to-many relationship becomes a junction table, and answering a question about connections means joining tables and matching keys, repeatedly, for every hop. In a graph database, the relationship is stored once, as a direct reference between the two nodes, with its own properties attached. There is no junction table to maintain and no foreign key to resolve at query time. Adding a new kind of relationship is equally undramatic: you create edges of a new type, without altering a schema or migrating existing rows. That flexibility is a blessing for evolving domains and a discipline problem for teams who like their data model enforced, a tension we will return to.
+
+### A small example
+
+Consider a social and payments network. Nodes are people, accounts, devices, and addresses. Edges say who owns which account, who logged in from which device, who lives at which address, and who sent money to whom. A fraud analyst's question — which accounts are within two hops of this flagged account, sharing a device or address, and received money in the last week — is a short walk through that structure. In tables, the same question is a stack of self-joins whose cost grows with table size; in a graph, the cost grows with the neighbourhood actually visited. That difference, local cost instead of global cost, is the heart of the graph value proposition.
+
+## Property graphs versus RDF
+
+Two data models dominate. The labelled property graph, used by Neo4j, Amazon Neptune's property graph mode, TigerGraph, and others, is the model described above: nodes with labels, typed directed edges, and properties on both. It maps naturally to how developers think about domain objects, and query languages such as Cypher and Gremlin were designed around it.
+
+RDF, the Resource Description Framework from the W3C semantic web stack, models everything as triples: subject, predicate, object. A person has a name is one triple; a person knows another person is another. Entities are identified by IRIs, vocabularies and ontologies define shared meaning, and the query language is SPARQL. RDF shines where data from many sources must be merged under shared definitions — scientific data, public sector datasets, knowledge graphs that need formal semantics and reasoning, where a reasoner can infer new triples from rules. Its uniformity is also its friction: a simple property becomes a triple, lists and nested structures need encoding conventions, and application developers often find it less direct than property graphs.
+
+| Aspect | Labelled property graph | RDF |
+| --- | --- | --- |
+| Basic unit | Node and edge, both with properties | Subject-predicate-object triple |
+| Identity | Internal ids, labels | Global IRIs |
+| Typical queries | Cypher, Gremlin, GQL | SPARQL |
+| Strengths | Application development, traversals | Data merging, ontologies, reasoning |
+| Common uses | Fraud, recommendations, networks | Knowledge graphs, linked data |
+
+The two worlds are converging in practice. Some databases store both models, conversion tools translate between them, and the GQL standard, discussed below, gives property graphs the kind of formal foundation RDF always had. Choose based on the questions and the ecosystem you need, not on ideology.
+
+## Index-free adjacency: the engine trick
+
+The phrase that explains graph database performance is index-free adjacency. In a native graph store, each node record holds direct references — effectively pointers — to its incident edges and neighbouring nodes. Traversing from a node to its neighbours means following those references, not consulting a global index to find matching rows. The cost of a hop therefore depends on how many neighbours the node has, not on how large the whole database is. A query that starts at one flagged account and expands three hops touches only that neighbourhood, whether the graph holds a million nodes or a billion.
+
+Contrast this with a relational join, where each hop is an index lookup or a hash join over tables, and intermediate result sets can explode before filtering prunes them. It also contrasts with graph layers built on top of other stores — a graph API over a key-value or document database — where adjacency may be simulated with indexes and each hop costs a lookup. Those systems can still be useful, especially at very large scale, but the constant factor per hop is higher and deep traversals feel it. When vendors claim graph performance, the useful question is whether adjacency is truly stored as direct references, and what a hop costs as the dataset grows.
+
+<Callout title="Local questions, local cost" tone="green">
+The graph advantage appears when a query starts at a specific node and explores its neighbourhood. Cost follows the size of that neighbourhood, not the size of the database. Queries that must scan everything — global aggregates, full-text search over all records — gain little from graph storage and often belong elsewhere.
+</Callout>
+
+## Traversals and query languages
+
+A traversal is a walk through the graph: start at some nodes, follow edges matching a pattern, filter, repeat, and collect results. Graph query languages exist to express patterns declaratively, so the engine can choose an efficient walk. Cypher, created by Neo4j and now the basis of openCypher, uses ASCII-art patterns that read like the structure they match. The fraud question from earlier might look like this:
+
+```cypher
+MATCH (flagged:Account {id: $accountId})<-[:OWNS]-(person:Person)
+MATCH (person)-[:USED_DEVICE|HAS_ADDRESS]->(shared)<-[:USED_DEVICE|HAS_ADDRESS]-(other:Person)
+MATCH (other)-[:OWNS]->(suspect:Account)
+WHERE suspect <> flagged
+RETURN DISTINCT suspect.id, other.name
+LIMIT 50
+```
+
+Read it as a picture: from the flagged account up to its owner, across a shared device or address to another person, and down to that person's accounts. Variable-length patterns, written with a range such as `*1..3`, express paths of several hops, and path-finding functions handle shortest paths, weighted routes, and reachability. Gremlin, from the Apache TinkerPop project, takes the opposite style: an imperative, step-by-step traversal language embedded in host code, powerful for complex walks but less declarative. SPARQL, for RDF, matches triple patterns and adds federation across endpoints. Underneath, engines differ — some interpret patterns into traversals over adjacency lists, others compile to relational-style operators — but all of them live or die by how cheaply they can expand a frontier of nodes hop by hop, and how well they prune that frontier with filters and indexes on starting points.
+
+### The supernode problem
+
+Traversals have a natural enemy: the supernode, a node with an enormous number of edges. A celebrity account with ten million followers, a popular product bought by half the customer base, or a country node connected to every citizen will explode any traversal that passes through it, because expanding that one node produces millions of candidates. Graph databases mitigate this with relationship type and direction filtering, property indexes, and query hints, and data modellers help by avoiding modelling choices that create accidental hubs — for example, connecting every event to a single date node. But no engine makes a ten-million-edge expansion free. Recognising supernodes in your data, and designing queries and models around them, is a core graph engineering skill.
+
+## When relational databases win
+
+Graph databases are specialised, and specialisation has edges. If your questions are set-based — totals by month, averages by category, reports over all rows — a relational database with its query optimiser, columnar analytics siblings, and decades of tooling will beat a graph store comfortably. If your data is naturally tabular, with stable schema, strong integrity constraints, and transactions spanning many records, relational systems remain the default for good reason. They enforce types, uniqueness, and referential integrity in the schema; graph databases vary widely in how much they enforce, and many historically enforced little, leaving discipline to the application. Maturity matters too: backup, replication, monitoring, hiring, and operational knowledge are deeper for mainstream relational systems.
+
+The honest comparison is about question shape. Deep, variable-length, relationship-heavy queries starting from specific points favour graphs. Shallow lookups, scans, aggregations, and rigidly structured records favour tables. Many real systems use both: a relational store as the system of record, with a graph database fed from it for relationship queries, or a multi-model database that offers graph traversal alongside documents. Polyglot persistence is not indecision; it is matching storage to access pattern.
+
+## Scaling and sharding: the hard part
+
+Relational databases shard awkwardly but predictably: split rows by a key, and most queries stay within a shard. Graphs resist this, because the whole point is following edges, and edges cross any partition you draw. Cut a social graph into pieces and a large fraction of relationships will span pieces, since communities overlap and hubs connect everywhere; graph partitioning that minimises edge cuts is a famously hard optimisation problem, and real graphs have structure — power-law degree distributions, dense clusters — that fights clean division. A traversal that crosses shards becomes network hops between machines, and the local-cost advantage evaporates.
+
+Vendors respond in several ways. Some keep the whole graph on one large machine with fast storage and scale vertically, which works surprisingly far because adjacency traversal is memory-friendly. Some replicate for read scaling and accept a single writer. Some shard with careful placement and accept cross-shard traversal cost, optimising for workloads whose queries stay mostly within a partition, such as tenant-isolated graphs. Others build graph layers over distributed stores and trade hop cost for horizontal scale. There is no free lunch here, only choices about which cost to pay. Before adopting a graph database for a dataset that will outgrow one machine, test traversals at realistic scale and ask exactly how the system partitions, what a cross-shard hop costs, and how supernodes are handled.
+
+<Callout title="Ask how it shards before you need it to" tone="blue">
+A graph database that is blazing on one machine may behave very differently when partitioned. Ask vendors how edges that cross shards are traversed, what happens around supernodes, and whether your query patterns stay local under their partitioning scheme. Test with data shaped like yours, hubs included.
+</Callout>
+
+## Where graph databases earn their place
+
+Fraud detection is the canonical case, because fraud is a network activity: rings share devices, addresses, cards, and accounts, and the signal lies in connections a few hops apart that no single record reveals. Traversals surface those rings in milliseconds, fast enough to score transactions as they happen. Recommendations are another natural fit — people who bought this also bought that, friends of friends who share your interests — because the answer is literally a neighbourhood pattern, and graph algorithms such as PageRank, community detection, and similarity measures run directly on the stored structure. Knowledge graphs organise entities and facts for search, assistants, and enterprise data integration, often with RDF and ontologies where shared meaning matters. Identity and access management, network and IT infrastructure mapping, supply chains, drug discovery, and master data management all share the same shape: entities whose relationships are the interesting part, and questions that walk those relationships to variable depth.
+
+### Graph algorithms
+
+Beyond queries, graph databases and their companion libraries run algorithms over the whole structure: shortest paths for routing and dependency analysis, centrality measures that find influential nodes, community detection that finds clusters, and embeddings that turn nodes into vectors for machine learning. Some of this runs inside the database, some in separate analytics engines fed from it. The important point is that storing relationships explicitly makes these algorithms natural to express, whereas deriving the graph from tables for every analysis is a recurring tax.
+
+## GQL: a standard query language arrives
+
+For years, graph query languages were vendor-specific, which made skills and code hard to move. That changed with GQL, the Graph Query Language published as an ISO standard (ISO/IEC 39075) in 2024, drawing heavily on Cypher and SQL's property graph extensions. GQL standardises pattern matching, graph types and schemas, and transactional behaviour for property graphs, giving the field what SQL gave relational databases: a common language that vendors can implement and users can learn once. Adoption is still rolling out across products, and dialects will differ at the edges for a while, just as SQL dialects do. But the direction is set, and it lowers the long-term risk of adopting graph technology: models, queries, and expertise become portable in a way they were not when every vendor spoke its own language.
+
+## Modelling well: practical guidance
+
+Good graph modelling starts from questions, not entities. List the traversals the application must answer, then design nodes and edges so those walks are short and selective. Make relationships explicit and typed rather than encoding them in property values. Put properties on edges when the relationship itself has attributes — amount, timestamp, role — instead of inventing intermediate nodes, unless that relationship needs its own relationships, in which case a node is right. Index the properties you start traversals from, such as account ids and email addresses, because finding the starting node is the one place a global index is essential. Watch for supernodes during design and load testing. And keep the relational store in the picture where it belongs: many teams stream changes from their primary database into the graph, treating the graph as a purpose-built index over relationships rather than the system of record. That division of labour plays to both strengths and keeps integrity where the tooling for it is strongest.
+
+## Conclusion
+
+Graph databases work by storing relationships as direct, traversable links — index-free adjacency — so questions that follow connections cost in proportion to the neighbourhood explored, not the size of the whole dataset. Property graphs suit application development and traversal-heavy workloads; RDF suits merged data, ontologies, and reasoning. The costs are equally clear: weaker schema enforcement in many products, supernodes that explode naive traversals, and sharding that fights the very connectedness that makes graphs valuable. Where relationships are the data — fraud rings, recommendations, knowledge graphs, infrastructure maps — a graph database turns painful multi-join queries into simple walks. Where questions are set-based and structure is tabular, relational systems remain king. Matching the store to the shape of your questions, now with GQL standardising the language, is the whole art.
+
+## Frequently asked questions
+
+### When should I use a graph database instead of a relational one?
+
+When your important questions follow relationships to variable depth — friends of friends, shared devices, dependency chains — and start from specific entities. If your questions are mostly aggregations, reports, and lookups over stable tabular data, a relational database is usually the better and simpler choice.
+
+### What is index-free adjacency?
+
+It means each node stores direct references to its neighbouring nodes and edges, so traversing a hop follows a pointer instead of performing an index lookup. Traversal cost therefore depends on neighbourhood size rather than total database size, which is the main source of graph query speed.
+
+### What is the difference between a property graph and RDF?
+
+A property graph has nodes and edges that both carry key-value properties, queried with languages such as Cypher and GQL. RDF models everything as subject-predicate-object triples with global identifiers and ontologies, queried with SPARQL. Property graphs suit applications; RDF suits data merging and formal semantics.
+
+### Why is sharding a graph database difficult?
+
+Because edges cross any partition. Real graphs have hubs and overlapping communities, so many relationships span shards, and traversals crossing shards pay network costs that erase the local-traversal advantage. Vendors scale vertically, replicate, partition carefully, or layer graphs over distributed stores, each with trade-offs.
+
+### What is GQL?
+
+GQL is the ISO standard graph query language for property graphs, published in 2024 and influenced by Cypher. It standardises pattern matching and graph schemas across vendors, making graph skills and queries more portable, much as SQL did for relational databases.
+
+## Try these free tools
+
+Graph projects constantly move data between tabular exports and nested structures while you model nodes and edges. These free tools from MeridianParagon handle those conversions in the browser.
+
+- [CSV to JSON](https://meridianparagon.com/csv-to-json)
+- [JSON to CSV](https://meridianparagon.com/json-to-csv)
+- [JSON Validator](https://meridianparagon.com/json-validator)
+- [JSONPath Tester](https://meridianparagon.com/jsonpath-tester)
+- [XML to JSON](https://meridianparagon.com/xml-to-json)
+
+Convert CSV node and edge lists into JSON for import, flatten JSON results back to CSV for analysis, validate payloads before loading them, test JSONPath expressions against nested exports, and turn legacy XML data into JSON your graph pipeline can consume.

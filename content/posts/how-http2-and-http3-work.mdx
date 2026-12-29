@@ -1,0 +1,131 @@
+import { Callout } from '@/components/Callout';
+
+Open a modern web page and your browser may fetch dozens or even hundreds of resources: HTML, stylesheets, scripts, fonts, images, API responses, and analytics beacons. For roughly two decades, HTTP/1.1 handled that workload with a design built for a simpler web, and developers invented elaborate workarounds — domain sharding, sprite sheets, concatenated bundles, and inline everything — to disguise its limits. HTTP/2, standardised in 2015, attacked the problem by multiplexing many requests over one connection. HTTP/3, standardised in 2022, went further and replaced TCP itself with QUIC, a transport protocol built on UDP. Together they changed not just how fast pages load, but how we should build, bundle, cache, and debug web applications. This guide explains how HTTP/2 and HTTP/3 actually work: binary framing, header compression, flow control, the rise and fall of server push, QUIC streams, 0-RTT resumption, connection migration, and the situations where plain HTTP/1.1 is still perfectly fine.
+
+![Illustration of a browser connected to a server by many parallel glowing data streams flowing through a single conduit, showing HTTP multiplexing](/images/how-http2-and-http3-work.jpg)
+
+## The problem HTTP/1.1 left behind
+
+HTTP/1.1 is a text protocol with a strict request-response rhythm. On a single connection, the client sends a request, waits for the complete response, and only then sends the next request. Browsers open around six parallel connections per origin to compensate, but each connection needs its own TCP handshake and TLS negotiation, each competes for bandwidth with its own congestion window, and each still processes its queue one response at a time. If the first response on a connection is a large, slow image, every smaller resource queued behind it waits, even though the network itself is idle enough to carry them. This is head-of-line blocking at the HTTP layer: one slow response blocks unrelated work simply because of ordering.
+
+Pipelining was meant to fix this by letting clients send several requests before responses arrived, but it never worked reliably in practice. Responses still had to return in request order, intermediaries handled pipelined requests inconsistently, and a single slow response reintroduced the same blocking. Headers made things worse. Every HTTP/1.1 request repeats largely identical headers — cookies, user agent, accept lists — often hundreds or thousands of bytes of uncompressed text, sent again and again for every tiny file. On high-latency mobile networks, these round trips and repetitions, not raw bandwidth, dominated page load time. The web had outgrown a protocol designed when a page was one document and perhaps a handful of images.
+
+## HTTP/2: one connection, many streams
+
+HTTP/2 keeps the familiar semantics of HTTP — methods, status codes, headers, and bodies mean exactly what they meant before — but changes how those messages travel on the wire. Instead of text, HTTP/2 uses a binary framing layer. Every message is chopped into frames, each with a nine-octet header stating its length, type, flags, and the stream identifier it belongs to. A request becomes a HEADERS frame followed by zero or more DATA frames; a response follows the same pattern. Because each frame names its stream, frames from many different requests and responses can interleave on a single TCP connection. The browser can ask for the stylesheet, the script, and twelve images at once, and the server can send pieces of whichever response is ready first.
+
+This multiplexing is the headline feature, and it dissolves the old workarounds. Domain sharding becomes harmful, because splitting resources across hostnames fragments the single connection that now does the heavy lifting. Concatenating every script into one giant bundle is no longer necessary for request-count reasons, though caching considerations may still favour some bundling. Small files stop being expensive. A single connection also means a single congestion window that the network can tune accurately, a single TLS session to negotiate, and fairer sharing of bandwidth between the resources of one page. Prioritisation mechanisms let the browser hint which streams matter most — render-blocking CSS before below-the-fold images — although the original priority tree proved complicated enough that a simpler scheme was later specified.
+
+### Binary framing and flow control
+
+Binary framing brings quieter benefits beyond multiplexing. Text protocols invite parsing ambiguities and smuggling attacks; a strict binary format with explicit lengths is easier to parse safely and quickly. Frames also carry control information that HTTP/1.1 lacked. SETTINGS frames negotiate connection parameters such as maximum frame size and concurrent stream limits. PING frames measure round-trip time and detect dead connections. WINDOW_UPDATE frames implement flow control: each stream, and the connection as a whole, has a credit window, and a sender may only transmit DATA up to the credit the receiver has granted. Flow control stops a fast server from overwhelming a slow client with a huge response while other streams starve, letting the receiver allocate bandwidth deliberately. GOAWAY frames allow graceful shutdown, telling the client which streams were processed so the rest can be retried safely on a new connection.
+
+```text
+One HTTP/2 connection, three interleaved streams
+
+Client -> Server   HEADERS  stream 1   GET /index.html
+Client -> Server   HEADERS  stream 3   GET /style.css
+Client -> Server   HEADERS  stream 5   GET /hero.jpg
+Server -> Client   DATA     stream 3   (stylesheet, sent first)
+Server -> Client   DATA     stream 1   (HTML, first chunk)
+Server -> Client   DATA     stream 5   (image, first chunk)
+Server -> Client   DATA     stream 1   (HTML, remainder, END_STREAM)
+Server -> Client   DATA     stream 3   (END_STREAM)
+Server -> Client   DATA     stream 5   (image continues)
+
+Frames name their stream, so no response waits
+behind an unrelated slow response.
+```
+
+## HPACK: compressing the headers
+
+Multiplexing made small requests cheap, but header repetition would still have wasted bandwidth, so HTTP/2 introduced HPACK, a header compression scheme designed specifically for HTTP. HPACK maintains a dynamic table on both sides of the connection: when a header field is sent, it can be added to the table, and later requests refer to it by a small integer index instead of repeating the text. Common fields such as method, scheme, and typical accept values live in a static table defined by the specification. Literal values that do appear are encoded with a Huffman code tuned for header text. The result is dramatic: a typical request header block of several hundred bytes shrinks to a few dozen bytes after the first exchange, and cookie-heavy sites benefit most of all.
+
+HPACK was shaped by a security lesson. Earlier attempts to compress HTTP traffic with general-purpose algorithms, notably TLS compression, leaked information through compressed length and enabled attacks such as CRIME, where an attacker guessed secrets byte by byte by watching ciphertext size. HPACK avoids compressing across arbitrary attacker-controlled boundaries in that dangerous way and gives senders explicit control over what enters the dynamic table, including a never-indexed representation for sensitive fields. Compression, in other words, had to be designed for the threat model, not borrowed off the shelf.
+
+<Callout title="Multiplexing changes bundling advice" tone="green">
+Under HTTP/1.1, every extra file cost a request slot, so bundling and spriting were rational. Under HTTP/2 and HTTP/3, many small files travel in parallel on one connection, so splitting code by route or component improves caching: changing one module invalidates one small file instead of a megabyte bundle. Keep files reasonably sized, but stop optimising for request count alone.
+</Callout>
+
+## Server push: the feature that faded
+
+HTTP/2 also introduced server push, letting a server send resources before the client asked — pushing the stylesheet alongside the HTML, in theory saving a round trip. In practice, push disappointed. Servers rarely knew what the client already had cached, so they pushed bytes the browser already owned, wasting bandwidth and sometimes delaying the resources that mattered. Cache digests and other coordination schemes were proposed but never widely deployed, and measuring a benefit proved difficult. Chrome removed support for HTTP/2 server push, and the industry moved on to preload hints and early hints (the 103 status code), which tell the browser what to fetch while leaving caching decisions with the client. Push is a useful cautionary tale: a mechanism can be elegant in the specification and still fail because it guesses at state only the other endpoint truly knows.
+
+## The remaining block: TCP head-of-line blocking
+
+For all its improvements, HTTP/2 still runs over TCP, and TCP delivers a single ordered byte stream. If one packet is lost in transit, TCP holds back every byte after it until the retransmission arrives, even if those bytes belong to completely independent HTTP/2 streams. On a clean network this rarely matters, but on lossy mobile connections a single dropped packet can stall every resource on the page at once. Ironically, HTTP/1.1 with six connections could sometimes degrade more gracefully, because a loss on one connection stalled only that connection's queue. HTTP/2 had removed head-of-line blocking at the HTTP layer only to expose it, more starkly, at the transport layer. Fixing that required questioning TCP itself.
+
+## HTTP/3 and QUIC: rebuilding the transport
+
+HTTP/3 carries the same HTTP semantics and a similar framing model, but runs over QUIC instead of TCP. QUIC, originally developed at Google and standardised by the IETF in 2021, is a transport protocol implemented on top of UDP. Building on UDP sounds like giving up reliability, but QUIC reimplements everything TCP provided — reliable delivery, ordering where needed, congestion control, flow control — in user space, where it can evolve quickly and be tailored to HTTP's needs. Crucially, QUIC provides independent streams: each HTTP/3 request occupies its own QUIC stream, and packet loss affecting one stream does not block delivery of data on the others. The receiver can hand complete streams to the application while a lost packet for a different stream is still being retransmitted. Head-of-line blocking, at last, is gone at both layers.
+
+QUIC also folds encryption into the transport. TLS 1.3 is integrated into the QUIC handshake, so a new connection establishes cryptographic keys and transport parameters together, typically in one round trip instead of the two or three that TCP plus TLS required. Almost everything is encrypted, including most transport headers, which limits middlebox interference and metadata leakage but also means network operators lose some visibility they once used for debugging and traffic management. Header compression changes too: QPACK replaces HPACK, because HPACK assumed in-order delivery of the header stream, an assumption QUIC deliberately breaks. QPACK uses separate encoder and decoder streams and careful rules about table references so that a blocked header block cannot stall unrelated streams.
+
+### 0-RTT, migration, and other QUIC advantages
+
+Two QUIC features matter especially on mobile networks. The first is 0-RTT resumption: a client that has connected before can send application data in its very first flight of packets, using cached session keys, so a returning visitor's request reaches the server with effectively no handshake delay. The catch is replay risk — early data can theoretically be captured and resent — so servers should only accept 0-RTT for idempotent requests such as GETs, and browsers and servers enforce limits accordingly. Used carefully, 0-RTT makes repeat visits feel dramatically faster, particularly on high-latency links.
+
+The second is connection migration. A TCP connection is identified by the pair of IP addresses and ports at each end, so when a phone moves from Wi-Fi to cellular, its address changes and every TCP connection breaks and must be rebuilt. A QUIC connection is identified by connection IDs chosen by the endpoints, independent of the network path. When the address changes, the client simply continues the same connection from the new address, proving ownership through path validation challenges. Downloads survive tunnels, lift rides, and network switches without restarting. For anyone who has watched a page die while walking out of a building, migration is the most tangible improvement HTTP/3 brings.
+
+| Feature | HTTP/1.1 | HTTP/2 | HTTP/3 |
+| --- | --- | --- | --- |
+| Transport | TCP | TCP | QUIC over UDP |
+| Framing | Text | Binary frames | Binary frames |
+| Multiplexing | No, one response per connection | Yes, streams on one connection | Yes, independent QUIC streams |
+| Head-of-line blocking | HTTP layer | TCP layer on packet loss | Removed at both layers |
+| Header compression | None | HPACK | QPACK |
+| Handshake | TCP, then TLS | TCP, then TLS | Combined, often 1-RTT or 0-RTT |
+| Connection migration | No | No | Yes, via connection IDs |
+| Encryption | Optional | Practically required by browsers | Always, TLS 1.3 built in |
+
+## Negotiation, fallback, and deployment realities
+
+Clients discover HTTP/3 through the Alt-Svc header or DNS HTTPS records, which advertise that a server also speaks HTTP/3 on a given UDP port. A browser typically connects over HTTP/2 first, learns about HTTP/3, and upgrades on subsequent connections, remembering the advertisement for a while. If UDP is blocked by a firewall or a middlebox — still common on some corporate and hotel networks — the browser falls back to HTTP/2 or HTTP/1.1 automatically, so enabling HTTP/3 is safe from a compatibility standpoint. Servers and CDNs have broadly adopted it, and a large share of major web traffic now travels over HTTP/3, especially to mobile clients where its advantages are greatest.
+
+Deployment has operational wrinkles. UDP load balancing, packet pacing, and CPU cost differ from TCP; QUIC's user-space implementation historically consumed more CPU per byte than kernel TCP, though optimisation and hardware offload keep narrowing the gap. Debugging changes as well: encrypted transport headers make passive packet inspection far less informative, so endpoint logging and tools such as qlog become the way to understand connection behaviour. None of this blocks adoption, but teams should measure rather than assume: enable HTTP/3, watch real-user metrics by network type, and confirm that fallback works cleanly for clients on restrictive networks.
+
+<Callout title="Fallback is a feature, not a failure" tone="blue">
+HTTP/3 is negotiated, not assumed. Browsers advertise support, servers announce availability through Alt-Svc or DNS records, and clients fall back to HTTP/2 whenever UDP is blocked or QUIC fails. A healthy deployment therefore serves all three versions at once and lets each connection use the best protocol the path allows.
+</Callout>
+
+## When HTTP/1.1 is still fine
+
+For all this progress, HTTP/1.1 has not become useless. Simple APIs with modest request rates, internal services behind a load balancer, health checks, webhooks, and machine-to-machine calls with large payloads gain little from multiplexing, because there are few parallel resources to interleave. Debugging text traffic with basic tools is easier. Some older clients, embedded devices, and specialised proxies speak nothing else, and interoperability beats elegance. Even on the public web, a single large download — a software package, a video segment fetched sequentially — is bounded by bandwidth and congestion control, not by request parallelism. The right question is not which protocol is newest, but where your latency actually comes from: many small resources and lossy networks reward HTTP/3, while a handful of large, predictable transfers are served perfectly well by HTTP/1.1 or HTTP/2.
+
+## Conclusion
+
+HTTP/2 multiplexed many streams over one connection with binary framing and HPACK header compression, ending the era of domain sharding and request-count anxiety, though server push faded and TCP packet loss could still stall everything at once. HTTP/3 kept the semantics, replaced TCP with QUIC over UDP, and thereby removed head-of-line blocking entirely while adding one-round-trip handshakes, 0-RTT resumption for returning clients, and connection migration across network changes. Developers should respond by splitting resources for caching rather than bundling for request count, enabling HTTP/3 where their platform supports it, measuring real-user performance, and remembering that HTTP/1.1 remains a sensible tool for simple, low-parallelism workloads. The protocol underneath the web changed twice in a decade; understanding why helps you build sites that are fast on the networks people actually use.
+
+## Frequently asked questions
+
+### Do I need to change my website code to use HTTP/2 or HTTP/3?
+
+Usually not. HTTP semantics are unchanged, so your HTML, APIs, and application code stay the same. You enable the protocols on your server or CDN, ensure TLS is configured, and then revisit old optimisations such as domain sharding or excessive bundling that multiplexing makes counterproductive.
+
+### Why does HTTP/3 use UDP instead of TCP?
+
+UDP is a minimal foundation that lets QUIC implement reliability, ordering, congestion control, and encryption in user space, with independent streams that TCP's single ordered byte stream cannot provide. This avoids head-of-line blocking, speeds up handshakes, enables connection migration, and allows faster protocol evolution without waiting for operating system updates.
+
+### Is 0-RTT safe to enable?
+
+It is safe when handled correctly. Early data can be replayed in theory, so servers should accept 0-RTT only for idempotent requests, apply anti-replay measures, and reject early data for state-changing operations. Browsers and major servers already enforce sensible defaults, but application teams should confirm their stack does too.
+
+### Does HTTP/3 always make sites faster?
+
+No. Gains are largest on high-latency or lossy networks, for pages with many resources, and for returning visitors who benefit from resumption. On fast, stable connections the difference may be small, and a poorly tuned QUIC deployment can underperform mature TCP. Measure with real-user data before and after enabling it.
+
+### What happened to HTTP/2 server push?
+
+It was rarely beneficial because servers pushed resources clients already had cached, wasting bandwidth. Browsers removed or deprecated support, and the industry adopted preload and 103 early hints instead, which communicate priorities while leaving cache decisions to the client.
+
+## Try these free tools
+
+Checking how clients reach your server is easier with a few focused utilities. These free tools from MeridianParagon help you inspect network ranges, browser details, and server configuration in the browser.
+
+- [CIDR Calculator](https://meridianparagon.com/cidr-calculator)
+- [User Agent Detector](https://meridianparagon.com/user-agent-detector)
+- [Htaccess Generator](https://meridianparagon.com/htaccess-generator)
+- [MIME Type Lookup](https://meridianparagon.com/mime-type-lookup)
+- [Webhook Tester](https://meridianparagon.com/webhook-tester)
+
+Calculate network ranges for firewall and CDN rules, see what a browser reports about itself, generate server configuration snippets, confirm the correct content type for a file extension, and test webhook deliveries end to end.

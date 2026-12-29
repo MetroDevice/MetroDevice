@@ -1,0 +1,130 @@
+import { Callout } from '@/components/Callout';
+
+A distributed denial-of-service attack does not try to break into a system, steal data, or guess a password. It tries to make a service unreachable by overwhelming some finite resource — bandwidth, connection slots, CPU, memory, or an expensive application operation — with traffic from so many sources at once that legitimate users cannot get through. The word distributed is the key: instead of one machine flooding a target, thousands or millions of compromised devices send traffic simultaneously, so simply blocking a single address accomplishes nothing. DDoS attacks range from brief nuisance floods against small websites to record-setting assaults measured in terabits per second against major platforms, and they are used for extortion, competition, protest, distraction, and sheer vandalism. This guide explains how these attacks work at each layer of the network stack, where the traffic comes from, why amplification makes small requests produce enormous floods, and how modern defences — scrubbing centres, anycast networks, rate limiting, CDNs, and web application firewalls — absorb attacks that would flatten an unprotected server.
+
+![Illustration of a shielded server absorbing and filtering a flood of incoming packets from many directions](/images/how-ddos-attacks-work.jpg)
+
+## What denial of service really means
+
+Every service depends on resources that can be exhausted. A server has a network link of fixed capacity, a finite number of connection table entries, a pool of worker threads, and downstream dependencies such as databases that can only answer so many queries per second. A denial-of-service attack succeeds when attack traffic consumes one of those resources faster than it can be replenished, so real requests queue, time out, or are dropped. The target software may be completely free of bugs; the attack exploits arithmetic, not vulnerabilities. That is what makes DDoS so stubborn to defend: the traffic often looks, packet by packet, much like legitimate use, and the only difference is volume, distribution, and intent.
+
+It helps to separate three broad families of attack, because each exhausts a different resource and demands a different defence. Volumetric attacks saturate bandwidth. Protocol attacks exhaust state in network equipment and operating systems. Application-layer attacks exhaust the work a server does per request. Real incidents frequently blend all three, shifting between vectors as defenders block each one, which is why effective protection is layered rather than a single filter.
+
+## Volumetric attacks: filling the pipe
+
+The most intuitive attack simply sends more bits than the target's connection can carry. If a site sits behind a 1 gigabit-per-second link and attackers direct 10 gigabits per second at it, nine tenths of all arriving traffic — legitimate requests included — is discarded upstream before it ever reaches the server. No tuning on the server itself can help, because the bottleneck is the pipe. Volumetric floods often use connectionless UDP traffic, since the sender needs no handshake and can generate packets as fast as its own link allows. The largest attacks ever recorded have been volumetric, reaching several terabits per second, volumes only the biggest backbone and cloud networks can absorb.
+
+### Amplification and reflection
+
+Attackers rarely generate those volumes from their own machines alone. Instead they exploit amplification: certain UDP services reply to a small request with a much larger response. If a request of a few dozen bytes triggers a response many times bigger, the amplification factor multiplies the attacker's bandwidth for free. Reflection adds concealment: the attacker forges the source address on the request so it appears to come from the victim, and the innocent third-party server sends its large response to the victim instead. The victim sees a flood arriving from thousands of legitimate servers, none of which are the true attacker, and blocking them would mean blocking real infrastructure. Historically abused services include DNS, NTP, memcached, and various discovery protocols. Defences include disabling open resolvers and unnecessary UDP services, rate limiting responses, and source-address validation by network operators so forged packets cannot leave a network in the first place — a measure whose uneven adoption keeps reflection viable.
+
+## Protocol attacks: exhausting state
+
+Protocol attacks target the bookkeeping that network stacks maintain for each connection. The classic example is the SYN flood. Opening a TCP connection begins with a SYN packet, to which the server replies and then reserves state while waiting for the final acknowledgement. An attacker sends vast numbers of SYN packets, often with forged source addresses, and never completes the handshake. Each half-open connection occupies an entry in the server's backlog queue until it times out; fill the queue and legitimate connection attempts are refused. The traffic volume needed is modest compared with a volumetric flood, because the scarce resource is memory and table slots, not bandwidth. Related attacks fragment packets to exhaust reassembly buffers, or exploit other stateful middleboxes such as firewalls and load balancers, whose connection tables are finite and whose failure takes every service behind them offline together.
+
+Modern operating systems blunt SYN floods with SYN cookies, a technique that encodes connection state into the server's reply sequence number instead of storing it, so no memory is committed until the client proves it received the reply by completing the handshake. Firewalls and cloud load balancers apply similar stateless validation. Protocol attacks nevertheless remain effective against equipment that was never hardened, and they remind defenders that every stateful component in the path is a potential exhaustion point.
+
+```text
+A SYN flood in outline (defensive view)
+
+Normal handshake:
+  Client -> SYN -> Server   (server reserves a slot)
+  Client <- SYN-ACK <- Server
+  Client -> ACK -> Server   (connection established)
+
+Flood pattern:
+  Forged SYN x 100,000 -> Server
+  Server replies to addresses that never answer
+  Half-open entries fill the backlog queue
+  Legitimate SYN arrives -> refused, queue full
+
+Defence: SYN cookies avoid storing state until
+the client completes the handshake.
+```
+
+## Application-layer attacks: expensive requests
+
+The subtlest family operates at layer 7, the application layer, sending requests that are perfectly valid HTTP but expensive to serve. A search endpoint that scans a database, a report generator, a login form that performs costly password hashing, or an API route with no caching can be brought down by request rates that look trivial beside a volumetric flood. Because the traffic comes from real browsers or browser-like clients completing full connections, distinguishing attack requests from genuine users is genuinely hard: the difference may be only in timing, header fingerprints, navigation patterns, or the absence of the asset requests a real page load would trigger. Slow attacks stretch the idea further, holding connections open by sending request data extremely slowly, tying up worker threads with minimal bandwidth. Application-layer attacks are often the weapon of choice against sites that have solved the bandwidth problem with a CDN, because the CDN faithfully forwards the expensive requests to the origin.
+
+## Where the traffic comes from: botnets
+
+Distributed attacks need distributed senders, and those come overwhelmingly from botnets: networks of compromised devices controlled remotely by an attacker. The devices are rarely servers. They are home routers with default credentials, unpatched IP cameras, digital video recorders, and other internet-of-things hardware that is always on, rarely updated, and connected to broadband links. Malware scans for such devices, logs in with known default passwords or exploits known flaws, and enrols them into a botnet that can be rented out by the hour. A botnet of a few hundred thousand devices, each contributing a trickle, aggregates into a flood no single victim link can carry. Because each device sends at a modest rate from a genuine residential address, per-address blocking and reputation lists struggle: the sources look like ordinary households, and they number in the hundreds of thousands.
+
+This economics explains the persistence of DDoS as a service. Attack capacity is rented cheaply, targets are chosen for extortion or rivalry, and the owners of the compromised devices usually never notice. Defending the ecosystem therefore includes securing consumer devices — unique default passwords, automatic updates, and manufacturers taking responsibility for patching — alongside defending individual targets.
+
+| Attack family | Resource exhausted | Typical traffic | Primary defences |
+| --- | --- | --- | --- |
+| Volumetric | Bandwidth | UDP floods, amplified reflection | Anycast, scrubbing, upstream capacity |
+| Protocol | Connection state tables | SYN floods, fragmentation | SYN cookies, stateless validation |
+| Application layer | CPU, database, worker threads | Valid but expensive HTTP requests | WAF, rate limiting, caching, bot management |
+| Slow attacks | Worker threads, connection slots | Deliberately trickled requests | Timeouts, connection limits, reverse proxies |
+
+<Callout title="Volume is not the only measure of an attack" tone="green">
+The biggest attacks make headlines in terabits per second, but a small application-layer flood can down an unprotected site with a tiny fraction of that traffic. What matters is the ratio between attack load and the scarcest resource in the path — bandwidth, state tables, threads, or database capacity. Defenders should find that scarcest resource before an attacker does.
+</Callout>
+
+## Defence one: absorb with anycast and scrubbing
+
+Because volumetric attacks exceed any single link, the fundamental defence is to make the target effectively bigger than the attack. Anycast does this by announcing the same IP address from many locations worldwide; routing naturally delivers each packet to a nearby site, so a flood aimed at one address is spread across dozens of points of presence, each absorbing a share. Large CDN and cloud networks combine anycast with enormous aggregate capacity, so even terabit-scale attacks become a manageable load per site. Scrubbing centres add filtering: traffic destined for the protected service is diverted through specialised facilities that inspect it, discard attack packets using signatures, behaviour analysis, and rate controls, and forward only clean traffic to the origin through a tunnel. Enterprises typically contract this as an always-on service for critical systems or an on-demand diversion triggered when monitoring detects an attack, trading cost against reaction time.
+
+## Defence two: reduce what reaches the origin
+
+A content delivery network helps beyond raw capacity. By caching static and cacheable dynamic content at the edge, a CDN answers most requests without touching the origin at all, so the origin's exposure shrinks to cache misses and genuinely dynamic operations. Shielding the origin — accepting connections only from the CDN, hiding its real address, and rotating it if it leaks — prevents attackers from bypassing the edge and flooding the origin directly. Rate limiting adds a finer control: cap requests per address, per account, per API key, or per endpoint over a sliding window, with stricter limits on expensive routes such as search, login, and export. Good rate limiting is graduated, slowing or challenging suspicious clients before outright blocking, because aggressive limits can punish legitimate users who share an address through carrier-grade NAT or a corporate gateway.
+
+### Web application firewalls and bot management
+
+A web application firewall inspects HTTP requests for attack patterns and policy violations: malformed requests, known exploit signatures, impossible header combinations, and request rates inconsistent with human browsing. Modern bot management goes further, fingerprinting browsers through TLS and HTTP characteristics, JavaScript challenges, and behavioural signals such as mouse movement and navigation order, to separate automated clients from people. These tools are the main line of defence against application-layer floods, where volume-based filtering cannot tell friend from foe. They must be tuned carefully, because false positives during a traffic spike — a product launch, a viral moment — can turn a defence into a self-inflicted outage. Allowing known good automation, such as search crawlers and monitoring services, while challenging unknown automation is the usual balance.
+
+## Defence three: design for graceful degradation
+
+Resilient architecture assumes some attack traffic will get through and plans to shed load intelligently. Caching aggressively, serving slightly stale content during overload, queueing non-essential work, and disabling expensive features under pressure all keep the core service alive. Timeouts and connection limits at the reverse proxy neutralise slow attacks. Database protection — connection pooling, query timeouts, read replicas, and precomputed results for popular queries — stops a layer 7 flood from cascading into the data tier. Capacity planning should treat attack headroom as a requirement, not a luxury, and load testing should include hostile patterns, not only friendly traffic growth. The goal is not to serve everyone perfectly during an attack; it is to serve real users adequately while attack traffic is filtered, throttled, or dropped.
+
+<Callout title="Hide the origin, or the edge cannot help you" tone="blue">
+Anycast, scrubbing, and CDN caching only protect traffic that actually flows through them. If attackers learn the origin server's real IP address — from old DNS records, certificate logs, or outbound connections — they can flood it directly and bypass every edge defence. Restrict origin access to your CDN or scrubbing provider, and change the origin address if it has ever been exposed.
+</Callout>
+
+## Incident response during an attack
+
+When an attack begins, minutes matter and improvisation hurts. A prepared response plan names who decides, who communicates, and which provider to call, with contact details and account references kept somewhere reachable even if internal systems are down. Monitoring should distinguish attack types quickly — bandwidth saturation, connection exhaustion, or application overload — because the mitigations differ: divert to scrubbing for volumetric floods, enable stricter rate limits and WAF rules for layer 7, and shed non-essential features to protect the core. Communication matters as much as engineering: a brief public status note, updated honestly, prevents customers from flooding support channels and stops speculation from filling the silence. Afterward, a blameless review should capture the attack vectors, volumes, duration, what worked, and what to automate, and evidence should be preserved in case law enforcement or the provider needs it. Extortion demands accompanying attacks should be reported rather than paid, since payment funds further attacks and guarantees nothing.
+
+## The wider ecosystem: prevention upstream
+
+Target-side defence, however good, treats symptoms. The root causes are insecure devices and networks that allow forged source addresses. Source-address validation, described in BCP 38, asks every network operator to drop outbound packets whose source address does not belong to their network, which would cripple reflection attacks; adoption remains partial because the benefit accrues to others. Device security regulation, unique per-device passwords, and automatic updates shrink the botnet supply. Providers increasingly filter amplification-prone services and notify customers whose machines are participating in attacks. Progress is real but slow, which is why organisations that depend on being online should assume attacks will happen and budget for mitigation as routinely as they budget for backups.
+
+## Conclusion
+
+DDoS attacks overwhelm finite resources from many sources at once: volumetric floods saturate bandwidth, often multiplied by reflection and amplification; protocol attacks exhaust connection state; application-layer attacks burn CPU and database capacity with valid but expensive requests; and botnets of compromised everyday devices supply the distribution that makes blocking individual addresses futile. Defence is correspondingly layered — anycast and scrubbing to absorb volume, CDNs and caching to shrink origin exposure, rate limiting and web application firewalls to separate bots from people, resilient design to degrade gracefully, and a rehearsed incident response plan to act in minutes rather than hours. No single control suffices, but together they turn even very large attacks into a manageable operational event instead of an outage.
+
+## Frequently asked questions
+
+### How is a DDoS attack different from a DoS attack?
+
+A denial-of-service attack comes from a single source, which makes it comparatively easy to block. A distributed denial-of-service attack comes from many sources at once, typically a botnet, so blocking addresses one by one cannot keep up and the aggregate volume is far larger.
+
+### Can a small website protect itself affordably?
+
+Yes. Putting the site behind a reputable CDN with built-in DDoS mitigation, caching aggressively, hiding the origin address, and enabling rate limiting on expensive endpoints covers the common cases. Most small-site outages come from having no edge protection at all rather than from attacks too large to mitigate.
+
+### Why do attackers use compromised cameras and routers?
+
+They are always online, connected to broadband, rarely patched, and often protected only by default passwords. Individually they contribute little, but hundreds of thousands together produce enormous aggregate traffic, and their owners usually never notice.
+
+### Does a web application firewall stop volumetric attacks?
+
+Not by itself. A WAF inspects application requests and is essential against layer 7 floods, but a volumetric attack saturates the network link before requests reach the WAF. Volumetric defence requires upstream capacity: anycast networks, scrubbing centres, or a provider with more bandwidth than the attack.
+
+### Should a business pay an extortion demand to stop an attack?
+
+No. Payment does not guarantee the attack stops, marks the business as willing to pay, and funds further attacks. The recommended response is to activate mitigation, preserve evidence, inform the provider, and report the extortion to law enforcement.
+
+## Try these free tools
+
+Understanding your network footprint is the first step toward defending it. These free tools from MeridianParagon help you inspect address ranges, network ownership, and request details in the browser.
+
+- [Subnet Calculator](https://meridianparagon.com/subnet-calculator)
+- [ASN Lookup](https://meridianparagon.com/asn-lookup)
+- [Cron Expression Explainer](https://meridianparagon.com/cron-expression-explainer)
+- [cURL to Code Converter](https://meridianparagon.com/curl-to-code-converter)
+- [GraphQL Formatter](https://meridianparagon.com/graphql-formatter)
+
+Work out subnet boundaries for firewall rules, identify which network an address belongs to, decode scheduled job expressions used in monitoring, convert test requests into code, and format API queries while you test how your endpoints behave under load.

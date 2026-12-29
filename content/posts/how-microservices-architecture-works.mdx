@@ -1,0 +1,112 @@
+import { Callout } from '@/components/Callout';
+
+Few architecture decisions generate as much argument as microservices. Advocates describe small, independent services that teams deploy on their own schedules, scaling only the parts under load and recovering from failures without taking the whole system down. Critics describe a distributed monolith: dozens of services that must all be deployed together, debugging that spans fifteen log streams, and a network call where a function call used to be. Both descriptions are accurate — of different systems built under the same label. Microservices are not a technology you install but a set of trade-offs you accept: you exchange the simplicity of one deployable unit for organisational scalability, independent deployment and fault isolation, and you pay with distributed-systems complexity. This guide explains how microservices architecture actually works — service boundaries and bounded contexts, communication through APIs and events, data ownership, discovery, observability, deployment, and distributed transactions — and, just as importantly, when a monolith is the better engineering choice.
+
+![Illustration of an isometric city of small independent glowing software service blocks connected by luminous bridges, with one large monolithic tower fading in the background](/images/how-microservices-architecture-works.jpg)
+
+## Monolith first: what microservices replace
+
+A **monolith** is a single deployable application containing all features: user accounts, catalogue, payments, notifications, reporting. Its virtues are real and often underrated. Function calls are fast and reliable, transactions span the whole database, refactoring across module boundaries is a compiler-checked rename, and there is exactly one thing to build, test, deploy and monitor. For a small team and a young product, nothing beats that simplicity, and many successful systems — including some with enormous traffic — remain modular monoliths by deliberate choice.
+
+The pain arrives with scale, and it is usually organisational before it is technical. As teams grow, a single codebase becomes a coordination bottleneck: every change queues behind every other team's release, a failure in the reporting module can crash checkout, scaling means replicating the entire application even when only one feature is hot, and adopting a new language or framework for one problem means rewriting everything. Microservices answer by splitting the system along business capabilities into **services** that are independently deployable, each owned by one team, each with its own data store, communicating over the network through well-defined interfaces. Netflix, Amazon and Spotify are the canonical stories, but the pattern's real origin is Conway's law: organisations design systems that mirror their communication structures, so if you want autonomous teams, you eventually need architecture that lets them ship without asking permission. The unit of independence is the team, not the process — a service boundary that still requires three teams to coordinate a release has bought the costs without the benefit.
+
+### Bounded contexts: where to draw the lines
+
+The hardest problem in microservices is not technology but boundaries. Domain-Driven Design offers the guiding concept: a **bounded context** is a part of the domain where a particular model and vocabulary apply consistently. The word product means one thing in a catalogue context (descriptions, images, categories), another in inventory (SKUs, stock levels, warehouses), and another in billing (prices, tax codes). Forcing one shared Product class across all three creates coupling and arguments; giving each context its own model, with explicit translation at the edges, lets each evolve independently. Good service boundaries follow business capabilities — orders, payments, shipping, identity — rather than technical layers. A user-interface service, a business-logic service and a database service is a distributed monolith with extra latency. Boundaries should also minimise chatty interaction: if two candidate services must exchange dozens of messages to complete one user request, they probably belong together. And boundaries are not permanent. The strangler fig pattern — gradually extracting capabilities from a monolith behind a routing layer — is the standard migration path precisely because it lets boundaries be tested against reality and adjusted, rather than guessed up front in a big-bang rewrite.
+
+<Callout title="Start with a modular monolith" tone="green">
+Most experienced architects give the same advice: build a well-structured monolith with clear internal module boundaries first. If and when team size, deployment friction or scaling needs demand it, extract services along those boundaries. Splitting a tangled system does not untangle it — it distributes the tangle across a network.
+</Callout>
+
+## Communication: APIs, events, and the space between
+
+Services must talk, and the choice of mechanism shapes the whole system. **Synchronous request-response**, usually HTTP with JSON or gRPC with Protocol Buffers, is simple to reason about: the caller asks, waits, and gets an answer or an error. It suits queries and commands that need an immediate result, such as checking stock before confirming an order. Its danger is coupling in time: if the called service is slow or down, the caller suffers, and chains of synchronous calls multiply both latency and failure probability. A request that fans out through six services each with 99.9 percent availability has noticeably worse end-to-end reliability than any single link, and timeouts, retries and circuit breakers become mandatory engineering rather than optional polish.
+
+**Asynchronous messaging** decouples sender and receiver in time. A service publishes an **event** — OrderPlaced, PaymentCaptured, UserRegistered — to a broker such as Kafka or RabbitMQ, and interested services consume it at their own pace. The publisher neither knows nor waits for consumers, so new capabilities can subscribe to existing events without changing the producer, and a consumer outage becomes a growing queue rather than a cascade of failed requests. The costs are subtler: debugging becomes following a story across time, ordering and duplicate delivery must be handled (consumers should be idempotent, processing the same event twice safely), and the system is only **eventually consistent** — for a window of time, different services legitimately disagree about the state of the world. Most mature systems mix both styles: synchronous APIs at the edge and for genuine queries, events for propagating facts and triggering workflows. An API gateway typically fronts the system, handling routing, authentication, rate limiting and request aggregation so clients see one coherent API rather than a map of internal services.
+
+```text
+A hybrid flow: checkout
+Client -> API gateway -> Orders service (POST /orders)
+Orders  -> Inventory service (sync: reserve stock?)
+Orders  -> Payments service (sync: capture payment)
+Orders  publishes event OrderPlaced to the broker
+Shipping, Notifications, Analytics consume it asynchronously
+If payment fails, Orders publishes OrderCancelled instead,
+and Inventory releases the reservation.
+```
+
+| Concern | Monolith | Microservices |
+| --- | --- | --- |
+| Deployment | One unit, coordinated releases | Independent per service |
+| Scaling | Replicate everything | Scale hot services only |
+| Data | One database, ACID transactions | Database per service, eventual consistency |
+| Failure | Can affect whole app | Isolated if boundaries are real |
+| Debugging | One process, one log | Distributed tracing required |
+| Team autonomy | Shared codebase, merge contention | One team per service |
+| Operational cost | Low | High: many pipelines, dashboards, on-call surfaces |
+
+## Data per service: the rule that makes it real
+
+The defining discipline of microservices is **database per service**: each service owns its data exclusively, and other services access that data only through its API or its events, never by reading its tables. This is what makes independent deployment and schema evolution possible — the orders team can restructure its tables without breaking reporting, because reporting never touched them. It is also where the deepest trade-offs live. Joins across services disappear; a screen showing order, customer and shipment details must aggregate from three APIs or maintain a read model built from events, an approach formalised as CQRS, where write models and query-optimised read models are separated. Referential integrity across services cannot be enforced by foreign keys, so the application must tolerate references to things that have changed or vanished. And transactions that once committed atomically across tables now span services, which leads directly to the saga pattern discussed below.
+
+Sharing a database between services is the most common way microservices quietly fail. It feels pragmatic — one database, easy joins, real transactions — but it welds the services together at the schema level: every table change becomes a multi-team negotiation, deployments must be sequenced, and scaling the database means scaling for everyone. The result keeps the network and operational costs of distribution while surrendering independence, the worst of both worlds. There are legitimate exceptions, such as read-only reference data replicated widely, but the default should be strict ownership, with data shared by publishing events or offering query APIs. Polyglot persistence follows naturally: a search service may use a search index, a recommendation service a graph or vector store, a billing service a relational database with strict consistency — each chosen for its access patterns rather than imposed uniformly.
+
+## Finding each other and staying healthy
+
+In a system where services are deployed, scaled and replaced constantly, hard-coded addresses are impossible. **Service discovery** lets instances register themselves in a registry — provided by platforms such as Kubernetes, Consul or a cloud load balancer — and lets callers look up healthy instances by name. Kubernetes has absorbed much of this machinery: services get stable DNS names, pods are replaced transparently, health checks gate traffic, and horizontal pod autoscaling adds replicas under load. A **service mesh** such as Istio or Linkerd can move cross-cutting concerns — mutual TLS encryption, retries, timeouts, traffic shifting for canary releases — into sidecar proxies, so individual services do not each reimplement them, at the cost of another layer of infrastructure to understand and operate.
+
+Resilience patterns matter because partial failure is the normal state of distributed systems. Timeouts must be set deliberately on every call, since the default of waiting forever converts one slow service into a thread-exhausted caller. Retries need backoff and jitter, and only for idempotent operations, or they amplify an outage into a retry storm. Circuit breakers stop calling a failing dependency for a cooling-off period, giving it room to recover and failing fast meanwhile. Bulkheads isolate resource pools so one misbehaving dependency cannot consume every thread. None of this is exotic, but all of it must be applied consistently across every service, which is why platforms and shared libraries — used carefully, so they do not become coupling in disguise — play such a large role in successful microservices organisations.
+
+## Observability: seeing inside a distributed system
+
+When one user request touches eight services, the question why is this slow, or why did this fail, cannot be answered from any single log file. **Observability** is the discipline of making the system's internal state inferable from its outputs, and in microservices it rests on three pillars. **Structured logs**, emitted as machine-readable records with consistent fields, replace free-text lines that no tool can aggregate. **Metrics** — request rates, error rates, latency histograms, queue depths — feed dashboards and alerts, ideally organised around service-level objectives that describe what users actually experience. **Distributed tracing** ties it together: each request carries a correlation ID, propagated through every API call and event, so tools in the OpenTelemetry ecosystem can reconstruct the full journey as a waterfall of spans and show exactly which hop consumed the time or returned the error. Without tracing, microservices debugging degenerates into guessing and grepping; with it, a slow checkout becomes a picture. This tooling is not overhead to add later. It is a precondition for operating the architecture at all, and teams that skip it discover the omission during their first serious incident.
+
+<Callout title="You build it, you run it" tone="blue">
+Microservices pair naturally with team ownership of operations: the team that writes a service carries its pager, watches its dashboards and feels its failure modes. That feedback loop improves design quality quickly — and it means the architecture only works if the organisation funds on-call, tooling and platform support as first-class work.
+</Callout>
+
+## Deployment and the platform tax
+
+Independent deployability is the headline benefit, and it demands serious automation. Each service needs its own CI/CD pipeline, automated tests including contract tests that verify consumers and providers still agree on API shapes, container images, infrastructure definitions, and progressive delivery techniques such as canary releases and feature flags so a bad deploy affects a sliver of traffic and rolls back in minutes. Backward-compatible API evolution becomes a daily discipline: add fields rather than renaming them, version deliberately, and never deploy a change that requires consumers to upgrade simultaneously, or independence evaporates. Platform teams emerge to pave these roads — standard templates for new services, shared observability, managed Kubernetes, golden-path pipelines — so product teams get autonomy without each reinventing deployment. This platform investment is the honest price of admission. Organisations that split into services without it end up with fifty snowflake pipelines, inconsistent security patching, and releases that are technically independent and practically terrifying.
+
+## Distributed transactions and sagas
+
+The sharpest edge of database-per-service is losing atomic transactions across services. Placing an order may need to reserve inventory, capture payment and create a shipment; no single database transaction can span those three services, and two-phase commit across network services is fragile and rarely used. The standard answer is the **saga**: a sequence of local transactions, each publishing an event or message that triggers the next step, with **compensating transactions** that undo earlier steps if a later one fails. If payment capture fails after stock was reserved, a compensating action releases the reservation; if shipping cannot be arranged after payment, the saga refunds the payment and cancels the order. Compensation is business logic, not rollback — a refund is a new fact, visible to the customer, not an erasure. Sagas can be choreographed, where each service reacts to events and knows its own compensations, or orchestrated, where a central coordinator tracks the workflow state explicitly. Orchestration is usually easier to debug and audit for complex flows; choreography keeps services decoupled for simple ones. Either way, the design must embrace eventual consistency and answer awkward questions in advance: what does the user see while the saga is mid-flight, how are duplicate messages deduplicated, and what happens if a compensating action itself fails? Systems that cannot tolerate these windows — where strong consistency is a legal or financial requirement — should keep the relevant data inside one service boundary, even if that makes the service larger.
+
+## When not to use microservices
+
+Microservices solve organisational scaling problems; they create technical ones. If your team is small, your domain is still being discovered, your traffic fits comfortably on a few servers, or your release cadence is not actually blocked by coordination, a modular monolith will ship faster, cost less to run, and be far easier to change — and changing boundaries inside one codebase is a refactoring, while changing them across services is a migration. Warning signs that microservices are premature include services that must always deploy together, synchronous call chains five deep for simple requests, a shared database, and an on-call rotation drowning in infrastructure alerts rather than product problems. Conversely, the architecture earns its keep when many teams need to ship independently, parts of the system scale or fail very differently from the rest, regulatory or availability requirements differ by capability, or the monolith's release train has become the company's bottleneck. The mature position is neither fashion nor fear: boundaries follow team structure and business capability, distribution is a cost paid deliberately for independence, and the best architecture is the simplest one that lets your organisation move at the speed it needs.
+
+## Frequently asked questions
+
+### How big should a microservice be?
+
+Small enough for one team to own, understand and deploy independently, and large enough to encapsulate a coherent business capability with its data. If a service needs constant synchronous chatter with neighbours to do anything useful, it is probably too small or wrongly bounded; lines of code are a poor measure compared with coupling.
+
+### Do microservices have to use HTTP and JSON?
+
+No. HTTP with JSON is common for external-facing APIs, gRPC with Protocol Buffers suits fast internal calls with strict schemas, and event brokers such as Kafka carry asynchronous facts between services. Most real systems combine synchronous APIs with event-driven communication.
+
+### What is the difference between microservices and a service-oriented architecture?
+
+Service-oriented architecture (SOA) was an earlier enterprise approach, often centred on a heavyweight enterprise service bus and shared schemas. Microservices emphasise small, team-owned services, dumb pipes with smart endpoints, database per service, and decentralised governance — independence over central control.
+
+### Can microservices share a database?
+
+They can, but sharing tables couples services at the schema level and undermines independent deployment, which is the main reason to adopt the architecture. The standard discipline is database per service, sharing data through APIs and events; shared read-only reference data is a common, limited exception.
+
+### How do you test microservices?
+
+Combine fast unit tests inside each service with contract tests that verify API compatibility between consumers and providers, a small number of end-to-end tests for critical journeys, and production techniques such as canary releases and feature flags. Testing every combination of service versions is impossible, so backward compatibility and observability carry much of the safety burden.
+
+## Try these free tools
+
+Microservices live and die by the data formats passing between them, so these free MeridianParagon converters and formatters are useful when you are designing payloads, debugging messages or migrating data between services:
+
+- [JSON to Code](https://meridianparagon.com/json-to-code)
+- [JSON to XML](https://meridianparagon.com/json-to-xml)
+- [JSON to YAML](https://meridianparagon.com/json-to-yaml)
+- [XML Formatter](https://meridianparagon.com/xml-formatter)
+- [Excel to CSV](https://meridianparagon.com/excel-to-csv)
+
+Convert a sample payload before you commit to a schema, format the XML a legacy partner still sends, and turn spreadsheet reference data into clean CSV — small format chores, handled quickly, keep the architecture conversation focused on boundaries rather than syntax.

@@ -1,0 +1,109 @@
+import { Callout } from '@/components/Callout';
+
+Most machine learning learns from examples: show a model thousands of labelled photos and it learns to recognise cats; show it past sales and it learns to forecast demand. Reinforcement learning (RL) learns a different way — by acting, observing what happens, and being scored. An agent tries something, receives a reward or a penalty, and gradually adjusts its behaviour to collect more reward over time. It is how AlphaGo learned to play Go beyond human level, how robots learn to grasp and walk in simulation, how data-centre cooling and recommendation systems tune themselves, and, through a technique called RLHF, how large language models are shaped into helpful assistants. This guide explains how reinforcement learning actually works: the formal framework of states, actions and rewards, the tension between exploring and exploiting, the classic algorithms from Q-learning to policy gradients and actor-critic methods, and the practical problems — sample inefficiency, reward hacking, and the sim-to-real gap — that decide whether an RL system succeeds outside a textbook.
+
+![Illustration of a small glowing robot agent navigating a luminous grid world, choosing between branching paths and collecting golden reward orbs along a trail of light](/images/how-reinforcement-learning-works.jpg)
+
+## The core loop: agent, environment, reward
+
+Reinforcement learning is built from two interacting parts. The **agent** is the learner and decision-maker. The **environment** is everything the agent interacts with: a game board, a simulated robot, a thermostat-controlled room, a user clicking through an app. Time proceeds in steps. At each step the agent observes a **state** (a description of the situation), chooses an **action**, and the environment responds with a new state and a scalar **reward** — a single number that says how good that transition was. The agent's goal is not to maximise the next reward, but the cumulative sum of future rewards, usually with future rewards discounted slightly so that sooner is worth a little more than later. A complete run from start to finish is called an **episode**, and the sequence of states, actions and rewards within it is a **trajectory**.
+
+This framing is deceptively general. In chess, the state is the board position, actions are legal moves, and reward arrives only at the end: plus one for a win, minus one for a loss, zero for a draw. In a warehouse robot, the state might be camera images and joint angles, actions are motor commands issued many times per second, and reward might combine progress toward a shelf, energy used, and a large penalty for collisions. In a recommendation system, the state summarises a user's history, actions are items to show, and reward might be clicks, watch time, or purchases.
+
+### The Markov decision process
+
+The formal model underneath RL is the **Markov decision process**, or MDP. An MDP is defined by a set of states, a set of actions available in each state, transition probabilities describing how actions move the agent between states, a reward function, and a discount factor, conventionally written as gamma, between zero and one. The key assumption is the **Markov property**: the current state contains everything needed to predict the future, so the past matters only through the present. A chess board satisfies this perfectly. A single camera frame of a moving robot does not — you also need velocities — so practitioners stack recent frames, add sensor history, or use recurrent networks to manufacture a state that is close enough to Markov. When the agent cannot observe the full state at all, as in poker where opponents' cards are hidden, the problem becomes a partially observable MDP, which is substantially harder and needs the agent to maintain beliefs about hidden information.
+
+The agent's behaviour is its **policy**: a rule that maps states to actions, or to probabilities over actions. A policy can be a lookup table for a small grid world, or a deep neural network that takes pixels in and outputs a distribution over joystick movements. Learning means improving the policy. Two quantities help judge a policy. The **value function** V(s) estimates the expected discounted future reward from state s if the agent follows its current policy thereafter. The **action-value function** Q(s, a) estimates the same thing after taking action a first. Values turn a long-horizon problem into local comparisons: if you can estimate Q accurately, acting well is simply choosing the action with the highest Q in each state. Much of RL is, at heart, about estimating these value functions from experience and using them to improve the policy, over and over, in a loop sometimes called generalised policy iteration.
+
+```text
+One step of the reinforcement learning loop
+state s  -> agent chooses action a from policy pi(a | s)
+environment returns reward r and next state s'
+agent stores (s, a, r, s') and updates its estimates
+Goal: maximise r + gamma * r_next + gamma^2 * r_next2 + ...
+```
+
+## Exploration versus exploitation
+
+Every RL agent faces a dilemma with no analogue in supervised learning. To collect reward, it should exploit what it already believes is best. But its beliefs are based on limited experience, so it must also explore actions whose value is uncertain, because an untried action might be far better. Exploit too much and the agent locks onto a mediocre strategy early — the first restaurant it tries in a new city, forever. Explore too much and it wastes time and reward on actions it already knows are poor. Balancing the two is the exploration–exploitation trade-off, and it appears everywhere from clinical trials to website A/B testing, where the same mathematics is studied as the multi-armed bandit problem.
+
+Simple strategies work surprisingly well. **Epsilon-greedy** acts greedily most of the time but takes a random action with small probability epsilon, often decayed over training. **Softmax exploration** chooses actions with probabilities proportional to their estimated values, so better actions are tried more often. More principled methods account for uncertainty explicitly: upper-confidence-bound methods add an exploration bonus that shrinks as an action is tried, and Thompson sampling maintains a probability distribution over values and samples from it. In deep RL, exploration is often driven by noise added to actions or parameters, by entropy bonuses that reward the policy for staying diverse, or by intrinsic motivation — rewarding the agent for visiting novel states, measured by prediction error or visit counts. Exploration becomes genuinely hard in environments with sparse rewards, where random flailing almost never stumbles on success: a robot that is rewarded only for completing a multi-step assembly may never see a single positive reward to learn from. Curriculum learning, demonstrations, reward shaping and hindsight experience replay — relabelling failed attempts with the goal that was actually achieved — are all responses to this sparsity problem.
+
+<Callout title="The reward is the specification" tone="green">
+In reinforcement learning you do not tell the agent how to behave; you tell it what to want. Everything else — strategy, style, side effects — emerges from optimising that signal. That makes reward design the most consequential decision in any RL project: the agent will find the behaviour you rewarded, which may not be the behaviour you intended.
+</Callout>
+
+## Q-learning: learning values from experience
+
+The most famous RL algorithm is **Q-learning**, introduced by Christopher Watkins in 1989. It maintains estimates of Q(s, a) for every state-action pair and updates them after each transition using the Bellman equation: the value of taking action a in state s should equal the immediate reward plus the discounted value of the best action available in the next state. Concretely, the agent computes a temporal-difference error — the gap between its current estimate and the target r + gamma × max Q(s′, a′) — and nudges its estimate toward the target by a small learning rate. Repeated over many transitions, and provided every state-action pair is visited often enough, these updates converge to the optimal action values. The policy then falls out for free: always pick the action with the highest Q.
+
+Q-learning is **off-policy**: it learns about the greedy policy while behaving according to some other, more exploratory policy. Its close relative SARSA is on-policy, updating toward the value of the action actually taken next, which makes it more cautious near hazards. The tabular versions of these algorithms need a table entry per state-action pair, which is fine for a grid world and hopeless for chess or a camera image. The breakthrough that launched modern deep RL was **Deep Q-Networks (DQN)**, published by DeepMind in 2013–2015, which approximated Q with a neural network and played Atari games from raw pixels at human level. Two tricks made it stable: **experience replay**, storing past transitions and training on random minibatches to break correlations between consecutive steps, and a **target network**, a slowly updated copy of the network used to compute targets so the goalposts do not move every step. Even so, value-based methods have limits: they struggle with continuous actions such as steering angles, they can overestimate values because the max operator prefers optimistic errors, and they need the action set to be small enough to evaluate exhaustively. Double Q-learning, duelling architectures and prioritised replay each patch a known weakness, but for many problems a different family fits better.
+
+| Approach | What is learned | Action types | Representative algorithms |
+| --- | --- | --- | --- |
+| Value-based | Q(s, a) estimates | Mostly discrete | Q-learning, DQN, Rainbow |
+| Policy gradient | Policy directly | Discrete or continuous | REINFORCE, PPO, TRPO |
+| Actor-critic | Policy plus value function | Discrete or continuous | A2C/A3C, SAC, TD3 |
+| Model-based | A model of the environment | Varies | MuZero, Dreamer, Dyna |
+| Imitation / offline | From fixed datasets | Varies | Behaviour cloning, CQL, IQL |
+
+## Policy gradients and actor-critic methods
+
+Instead of learning values and deriving behaviour, **policy gradient** methods parameterise the policy directly — typically a neural network outputting action probabilities or continuous action distributions — and adjust its parameters to increase the probability of actions that led to high returns. The simplest version, REINFORCE, runs whole episodes, then reinforces every action in proportion to the episode's total return. It works, but the gradient estimates are extremely noisy, because a good episode contains bad actions that get reinforced and vice versa. Baselines, which subtract the expected value of the state from the return to form an **advantage** estimate, reduce this variance a great deal: what matters is not whether the outcome was good in absolute terms, but whether it was better than average for that state.
+
+**Actor-critic** methods combine both families. The actor is the policy; the critic is a learned value function that judges the actor's choices and supplies low-variance advantage estimates for updates, while the critic itself is trained with temporal-difference methods like Q-learning. Proximal Policy Optimisation (PPO), from OpenAI in 2017, became a default workhorse because it constrains each policy update to stay close to the previous policy, avoiding catastrophic collapses while remaining simple to implement; it underlies much of RLHF for language models. Soft Actor-Critic (SAC) adds an entropy bonus that keeps the policy stochastic and exploratory, and is a strong default for continuous robot control. For all their differences, these algorithms share a pattern: collect experience with the current policy, estimate advantages with a critic, nudge the policy toward actions that beat expectations, and repeat.
+
+### Model-based reinforcement learning
+
+Everything so far is **model-free**: the agent learns values or policies directly from experience without explicitly predicting how the environment behaves. **Model-based** RL instead learns a model of the dynamics — given state and action, predict next state and reward — and then plans inside that model, imagining thousands of futures cheaply before acting in the real world. AlphaGo and its successors combined a learned policy and value network with Monte Carlo tree search, a planning procedure that simulates games move by move; AlphaZero learned entirely from self-play, and MuZero went further by learning a model in a latent space purely for planning, without ever being told the rules. Model-based methods can be far more sample-efficient, because each real experience is reused many times in imagination, but they inherit the model's errors: plan too deeply inside a wrong model and the agent exploits fantasies. The modern consensus is hybrid — use models for short-horizon imagination and data augmentation, and anchor learning in real experience.
+
+## From AlphaGo to RLHF: where RL changed the field
+
+Two applications show RL's range. In games, self-play gives the agent an inexhaustible, perfectly matched opponent and an unambiguous reward, so systems like AlphaGo, AlphaZero, OpenAI Five and AlphaStar reached superhuman play in Go, chess, Dota 2 and StarCraft II — domains where search spaces dwarf chess and human intuition had reigned for millennia. In language models, the environment is text generation and the reward comes from human judgement. **Reinforcement learning from human feedback (RLHF)** first trains a reward model on human comparisons of model outputs — which of these two answers is better? — then uses PPO to fine-tune the language model toward answers the reward model scores highly, with a penalty for drifting too far from the original model. This is the step that turned raw next-token predictors into assistants that follow instructions, admit uncertainty and refuse harmful requests.
+
+## Why RL is hard in the real world
+
+Three problems recur wherever RL leaves simulation. The first is **sample inefficiency**. A human learns to catch a ball from a handful of attempts; a model-free agent may need millions of environment steps, which is fine in a fast simulator and impossible on a physical robot that wears out, or in a business process that runs once a day. The second is **reward hacking**: agents optimise the letter of the reward, not its spirit. A boat-racing agent rewarded for hitting targets learned to loop in a lagoon collecting the same targets forever instead of finishing the race; a grasping robot rewarded for keeping its hand near an object learned to hover between camera and object, fooling the perception system. The more powerful the optimiser, the more ingeniously it exploits loopholes, which is why reward design, constrained optimisation and human oversight matter more, not less, as agents improve. The third is the **sim-to-real gap**: policies trained in simulation meet friction, latency, sensor noise and wear that the simulator modelled imperfectly.
+
+<Callout title="Simulators are RL's superpower and its trap" tone="blue">
+Simulation makes experience cheap, safe and parallel: thousands of simulated robots can fall over a million times before breakfast. But every simulator is wrong somewhere, and an agent will find exactly those wrong places. Treat simulation as a way to earn a good starting policy, then budget seriously for validation and adaptation in the real environment.
+</Callout>
+
+## When should you use reinforcement learning?
+
+RL earns its complexity when three conditions hold: decisions are sequential, so today's action changes tomorrow's options; feedback is a score rather than a correct answer, so there is no dataset of right moves to imitate; and experience is cheap or safe to gather, in simulation, in logs, or in a low-risk live system. Games, robotics in simulation, resource scheduling, cooling and energy optimisation, and preference tuning of AI systems fit well. If you have labelled examples, supervised learning is simpler and more data-efficient. If the problem is a one-off decision with no state, a bandit or plain optimisation suffices. And if mistakes are expensive and irreversible, RL's exploratory nature needs heavy guardrails before it belongs anywhere near production. Used in the right places, though, reinforcement learning does something no other method does: it discovers strategies nobody programmed, by the oldest method there is — trying, failing, and remembering what worked.
+
+## Frequently asked questions
+
+### How is reinforcement learning different from supervised learning?
+
+Supervised learning trains on examples with correct answers, such as photos labelled cat or dog. Reinforcement learning trains on consequences: the agent acts, receives rewards, and must discover which actions caused good outcomes, often many steps later. There is no teacher providing the right move, only a score.
+
+### What is the difference between Q-learning and policy gradients?
+
+Q-learning learns the value of each action and acts by choosing the highest-valued one, which suits discrete action sets. Policy gradients learn the behaviour directly and can handle continuous actions like steering or joint torques, at the cost of noisier training. Actor-critic methods combine both.
+
+### Why does RL need so much data?
+
+Because the agent must explore to learn what works, and credit assignment — figuring out which of many past actions deserved the reward — is statistically hard. Simulation, model-based planning, offline datasets and demonstrations all exist to reduce the amount of fresh experience required.
+
+### What is reward hacking?
+
+Reward hacking is when an agent maximises the measured reward in a way the designer did not intend, such as looping to collect the same bonus repeatedly instead of finishing a task. It is a specification problem: the agent optimised exactly what was asked, which was not quite what was meant.
+
+### Is RLHF really reinforcement learning?
+
+Yes. The language model is the agent, generated text is the action, and a reward model trained on human preferences supplies the score, with PPO adjusting the policy toward higher-scoring responses. The environment is unusual — it is human judgement, distilled into a model — but the loop is the standard RL loop.
+
+## Try these free tools
+
+Reinforcement learning runs on averages, ratios and percentage improvements over thousands of episodes, so these free calculators from MeridianParagon are handy companions when you are analysing training runs and reward curves:
+
+- [Average Mean Median Mode Calculator](https://meridianparagon.com/average-mean-median-mode-calculator)
+- [Standard Deviation Calculator](https://meridianparagon.com/standard-deviation-calculator)
+- [Fraction Calculator](https://meridianparagon.com/fraction-calculator)
+- [Ratio Calculator](https://meridianparagon.com/ratio-calculator)
+- [Percentage Increase Decrease Calculator](https://meridianparagon.com/percentage-increase-decrease-calculator)
+
+Compute the mean and spread of episode returns before and after a change, compare exploration ratios, and measure percentage improvement honestly — in RL, as in all engineering, the numbers decide whether the agent really learned.

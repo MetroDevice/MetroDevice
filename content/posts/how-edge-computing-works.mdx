@@ -1,0 +1,124 @@
+import { Callout } from '@/components/Callout';
+
+For two decades, the default answer to almost every computing problem was to send the data somewhere else. A phone captured a photo, a sensor recorded a temperature, a car saw a pedestrian, and the interesting work happened in a distant data centre, with the result travelling back over the network. That model built the modern cloud, and it still works beautifully for email, documents, training large models, and anything that can wait a few hundred milliseconds. Edge computing starts from the opposite instinct: process data where it is born, or as close to that place as physics and economics allow, and send only what genuinely needs to travel. The idea sounds simple, almost obvious, yet it reshapes architecture from the chip inside a camera to the way global networks route requests. This guide explains how edge computing actually works, why latency, bandwidth, and privacy push computation outward, how content delivery networks, mobile edge computing, fog computing, and device intelligence differ, and where the trade-offs bite hard enough that the cloud remains the right answer.
+
+![Illustration of a city at dusk with glowing edge server nodes on rooftops serving a factory, a self-driving car and augmented reality glasses locally while a distant cloud data centre sits on the horizon](/images/how-edge-computing-works.jpg)
+
+## Why distance became the bottleneck
+
+Cloud computing won on scale. A handful of enormous data centres can buy electricity, cooling, fibre, and hardware more cheaply than a thousand small rooms, and they can pool demand so that idle capacity in one region serves a spike in another. For a long time, the network between user and data centre was fast enough that nobody noticed the geography. Two changes broke that comfortable arrangement. First, the things generating data multiplied: cameras, vehicles, industrial sensors, wearables, and phones now produce continuous streams rather than occasional requests. Second, expectations tightened. A web page that loads in two seconds is annoying; an augmented reality overlay that lags behind your head movement makes you nauseous; a robot arm that waits for a remote decision can damage a product or a person.
+
+The hard limit underneath all of this is the speed of light. In fibre, signals travel at roughly 200,000 kilometres per second, about two thirds of their speed in vacuum. A round trip across a continent therefore costs tens of milliseconds before any software runs at all, and a round trip to another continent costs well over a hundred. Routers, queues, TLS handshakes, and server processing add more. No amount of clever coding removes propagation delay; the only way to beat it is to shorten the journey. Edge computing is, at heart, an admission that geography is a performance feature.
+
+### Latency: the budget you cannot negotiate
+
+Latency is the time between an event and a useful response, and different applications have wildly different budgets. Human conversation tolerates about 150 milliseconds of one-way delay before people start talking over each other. Interactive gaming feels responsive below roughly 50 milliseconds of round-trip time and sluggish above 100. Motion-to-photon latency in virtual and augmented reality ideally stays under 20 milliseconds. Industrial control loops can demand single-digit milliseconds, and protection systems in power grids or vehicles may need decisions in less time than a network packet needs to leave the building. When the budget is smaller than the round trip to the nearest cloud region, centralised processing is not slower — it is disqualified. Moving compute to a nearby edge node, a factory gateway, or the device itself is the only way to fit inside the budget.
+
+### Bandwidth: moving everything is expensive
+
+Latency gets the headlines, but bandwidth quietly drives just as many edge deployments. A single high-resolution camera can generate several megabits per second, around the clock. A factory with a thousand cameras, a fleet of vehicles each carrying a dozen sensors, or a wind farm instrumented end to end can produce far more data than any affordable uplink can carry, and most of that data is boring: empty corridors, normal vibration, uneventful road. Edge processing acts as a filter and a summariser. It detects the anomaly, counts the objects, extracts the features, and sends a small message instead of a raw stream. This reduces backhaul cost, avoids saturating shared links, and often improves reliability, because a system that only needs to send summaries can keep working through connectivity that would choke on raw video.
+
+### Privacy, sovereignty, and working while disconnected
+
+The third driver is control over data itself. Faces, voices, health signals, location traces, and industrial process data are sensitive, and in many jurisdictions they are regulated. Processing them locally means raw data never leaves the premises, the vehicle, or the country, which simplifies compliance with data residency rules and reduces the damage from a breach of a central store. Local processing also keeps working when connections fail — on ships, in mines, or in disaster zones — and synchronises when the link returns.
+
+<Callout title="The edge is a continuum, not a place" tone="green">
+Edge computing is not one product or one location. It is a spectrum from the sensor itself, through a gateway in the same room, a server in the same city, and a regional facility, all the way to a central cloud. Good architectures place each task at the closest point on that spectrum that still has enough compute, storage, and context to do it well.
+</Callout>
+
+## The layers of the edge
+
+Because the word edge covers so much, it helps to separate the layers by distance and capability. At the very bottom sits device edge: computation inside the phone, camera, vehicle, or sensor itself, often on a specialised chip such as a neural processing unit. One step out is the local or premises edge: a gateway or small server on the same site, aggregating many devices. Further out is the network or metro edge: facilities in a city or at a mobile operator's aggregation points, serving many customers within a few milliseconds. Beyond that lie regional cloud zones and, finally, central cloud regions optimised for scale rather than proximity.
+
+| Layer | Typical distance | Strengths | Limits |
+| --- | --- | --- | --- |
+| Device edge | On the sensor or phone | Zero network delay, works offline, private | Tiny compute and battery, hard to update |
+| Premises edge | Same building or factory | Aggregates devices, local control | You own the hardware and its upkeep |
+| Metro / network edge | Same city, operator facility | Low latency at shared scale | Less capacity than central cloud |
+| Regional cloud | Hundreds of kilometres | Large capacity, managed services | Tens of milliseconds away |
+| Central cloud | Continent scale | Cheapest bulk compute and storage | Highest latency, data must travel |
+
+## CDN edge: where most people met the edge first
+
+The oldest and largest edge system is the content delivery network, or CDN. CDNs began by caching static files — images, scripts, video segments — on servers near users, so a request travelled to a nearby point of presence instead of the origin. Modern CDNs go much further: they terminate TLS close to the user, which removes handshake round trips from the long-haul path; they run small pieces of code at the edge, in isolates or lightweight functions, to personalise responses, check authentication, rewrite requests, and assemble pages; and they store data in globally replicated key-value stores that read locally and converge eventually. For a website, this turns geography into an advantage: the first byte arrives quickly almost everywhere, and the origin sees only cache misses and writes. CDN edge functions are deliberately constrained — short execution limits, small memory, no long-lived connections — because they run on shared machines in hundreds of locations. Within those constraints, they are extraordinarily effective at shaving latency off request-response workloads.
+
+## Mobile edge computing and 5G
+
+Mobile networks add a twist: the user moves, and the radio link itself is part of the latency. Multi-access edge computing, usually shortened to MEC, places compute inside or beside the mobile operator's network, near the base stations and aggregation points where traffic first lands. A phone or vehicle can then reach an application server in a few milliseconds without its packets touring a distant core network. This matters for cloud gaming, augmented reality, vehicle-to-infrastructure messages, and private 5G deployments in ports and factories, where a local network plus local compute gives predictable performance that the public internet cannot promise. MEC also exposes network context — location, bandwidth estimates, quality-of-service controls — that an ordinary cloud server never sees.
+
+## Fog computing, and how it differs
+
+Fog computing is an older term, popularised in the Internet of Things world, for the layers between devices and cloud — gateways and local servers that filter, aggregate, and act on sensor data before anything goes upstream. In practice, fog and edge overlap heavily, and vendors use the words loosely. A useful distinction is emphasis: fog usually describes a hierarchical architecture for many constrained devices, with intelligence spread through gateways, while edge often describes pushing a specific workload as close to its data or user as possible, including inside a CDN or a mobile network. Neither term is a standard you can buy; both describe the same underlying move of distributing computation outward. When evaluating a product, ignore the label and ask concrete questions: where exactly does code run, how far is that from the data, who operates the hardware, and what happens when the connection to the centre fails?
+
+### Device edge and on-device intelligence
+
+The closest edge of all is the device. Modern phones, cameras, and vehicles carry accelerators that run neural networks locally for face recognition, object detection, speech commands, and sensor fusion. On-device inference gives instant response, works in aeroplane mode, and keeps raw biometric data on the hardware, which is why unlocking a phone with your face never involves a server. The constraints are energy and heat: a phone battery and a fanless enclosure set a strict budget, models must be compressed through quantisation and pruning, and updating a model across millions of devices is a release-management exercise.
+
+## Consistency: the price of spreading out
+
+Centralising data makes consistency easy: one database, one order of writes, one truth. Distributing computation across many edge sites breaks that simplicity, and every edge architecture must decide how much inconsistency it can tolerate. If two edge nodes accept writes for the same record while disconnected from each other, they will diverge, and something must reconcile them later — last-writer-wins timestamps, version vectors, conflict-free replicated data types, or a rule that only one site may write a given record at a time. Many edge systems avoid the problem by design: devices write append-only events, each event carries a unique identifier and a timestamp, and the centre merges streams without conflict. Others keep authoritative state in the cloud and treat edge copies as caches that may be briefly stale, which is fine for product catalogues and disastrous for bank balances. The honest question to ask of any edge design is not whether it is consistent, but which reads may be stale, for how long, and what the user sees when two versions collide.
+
+```text
+Camera -> gateway: raw frames stay local
+Gateway: detect, count, summarise
+Gateway -> cloud: small event (3 people, gate B, 09:41:07)
+Cloud -> gateway: updated model and configuration
+```
+
+## Deployment models: who runs the edge?
+
+Edge hardware has to live somewhere, be powered, cooled, patched, and replaced, and that physical reality shapes the business models. In the first model, a cloud or CDN provider runs edge locations and rents you capacity, so you deploy functions or containers and never touch a machine; this is the easiest path and the least customisable. In the second, a mobile operator or infrastructure provider offers edge capacity inside its network, often with private connectivity guarantees. In the third, you own the edge: gateways and servers in your factories, stores, or vehicles, managed remotely with over-the-air updates, staged rollouts, and health monitoring. Owning gives control and works offline, but turns a software team into a fleet operator responsible for failed disks in distant places. Hybrid models mix all three — device inference for immediacy, owned gateways for site autonomy, provider edge for user-facing latency, central cloud for training and storage.
+
+### Security at the edge
+
+Distributing compute also distributes attack surface. An edge node in a shop or on a pole can be physically accessed, stolen, or tampered with in ways a guarded data centre cannot. Serious edge designs therefore assume the hardware is exposed: encrypted storage, secure boot that verifies firmware signatures, hardware roots of trust, per-device identities and certificates, and short-lived credentials so a captured node cannot impersonate the fleet for long.
+
+## Where edge computing earns its keep
+
+Augmented and virtual reality illustrate the latency case. Rendering a convincing overlay requires tracking head movement and updating the image within milliseconds; offloading parts of that pipeline to a nearby edge server — with a powerful GPU the headset cannot carry — only works if the round trip stays tiny, which is why MEC and metro edge feature in so many AR roadmaps. Industrial automation illustrates the bandwidth and autonomy cases together: cameras inspect parts on a production line, vibration sensors watch motors for failure signatures, and control decisions happen on site in milliseconds, while summaries and exceptions flow to the cloud for planning and model training. Vehicles combine everything: perception and braking decisions are made on board, because no network is fast or reliable enough for them, while map updates, fleet learning, and traffic coordination happen at network edge and cloud layers. Retail, healthcare, energy grids, and smart buildings follow the same pattern — local decisions, filtered data upward, models and configuration downward.
+
+### When the cloud still wins
+
+Edge computing is not a replacement for the cloud, and treating it as one leads to expensive disappointment. Training large models, running big analytical queries over years of data, serving users whose latency budget is generous, and workloads with spiky demand that benefits from pooling all belong centrally. Edge capacity is fragmented by definition: a server in one city cannot help a surge in another, so utilisation is lower and unit cost higher.
+
+<Callout title="Measure the budget before buying the edge" tone="blue">
+Write down the latency budget, the data rate, and the disconnection requirement for each workload before choosing hardware. If a regional cloud already fits inside the budget, use it. Edge infrastructure earns its cost only where physics, bandwidth, or privacy rules the centre out.
+</Callout>
+
+## Conclusion
+
+Edge computing works by moving processing toward data and users instead of forcing every byte on a long journey to a central data centre. Latency budgets set by human perception and machine control, bandwidth costs set by multiplying sensors, and privacy and reliability requirements all push computation outward, onto devices, gateways, CDN points of presence, and mobile network facilities. The price is real: fragmented capacity, harder consistency, exposed hardware, and fleet operations. Systems that respect both sides of that bargain — local decisions and filtered events at the edge, training and global truth in the cloud — get responsiveness that centralisation cannot offer at any price, because they stop fighting the speed of light and start designing around it.
+
+## Frequently asked questions
+
+### Is edge computing the same as fog computing?
+
+They overlap heavily. Fog usually describes hierarchical gateways between many constrained devices and the cloud, while edge describes placing a workload as close to its data or user as possible, including in CDNs and mobile networks. In practice both mean distributing computation outward; judge a system by where code runs and who operates it, not by the label.
+
+### Does edge computing replace the cloud?
+
+No. Edge and cloud are complementary layers. The edge handles latency-critical decisions, filtering, and offline operation; the cloud handles training, large-scale analytics, long-term storage, and workloads that benefit from pooled capacity. Most production systems use both, with each task placed at the layer that fits its budget.
+
+### How much latency does edge computing actually save?
+
+It depends on distance. Moving processing from a distant cloud region to the same city can cut round-trip time from over a hundred milliseconds to under ten; moving it onto the device removes network delay entirely. The saving is bounded by propagation physics, which is exactly why shortening the path works when optimising code cannot.
+
+### What are the biggest challenges of running edge systems?
+
+Fleet operations, consistency, and security. Thousands of small sites must be provisioned, patched, monitored, and replaced; distributed writes can conflict and need a reconciliation rule; and physically exposed hardware needs secure boot, encrypted storage, and per-device identity. These are solvable, but they must be designed in early.
+
+### Which applications benefit most from the edge?
+
+Those with tight latency budgets, huge raw data volumes, sensitive data, or unreliable connectivity: augmented reality, industrial inspection and control, vehicles, video analytics, and remote infrastructure. Applications that tolerate a few hundred milliseconds and need massive central compute usually belong in the cloud.
+
+## Try these free tools
+
+Edge systems live on configuration, schemas, and event formats, so tidy data plumbing matters as much as placement. These free tools from MeridianParagon help prepare those pieces in the browser.
+
+- [JSON to TypeScript](https://meridianparagon.com/json-to-typescript)
+- [JSON Schema Generator](https://meridianparagon.com/json-schema-generator)
+- [YAML to JSON](https://meridianparagon.com/yaml-to-json)
+- [TOML INI Converter](https://meridianparagon.com/toml-ini-converter)
+- [ULID Nanoid Generator](https://meridianparagon.com/ulid-nanoid-generator)
+
+Generate TypeScript types and a JSON Schema for your edge event payloads, convert YAML and TOML configuration into JSON your gateways can consume, and mint sortable unique identifiers for events that must merge cleanly after a disconnection.
