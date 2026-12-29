@@ -1,0 +1,133 @@
+import { Callout } from '@/components/Callout';
+
+Speech recognition feels almost magical when it works: you talk, and words appear on screen a fraction of a second later, complete with punctuation. Behind that simple experience sits one of the hardest problems in computing. Human speech is a continuous, noisy, deeply variable signal. The same sentence spoken by two people produces waveforms that look almost nothing alike, and even one speaker never repeats a word in exactly the same way twice. Turning that signal into text requires a system to solve several problems at once — separating voice from background noise, slicing sound into meaningful units, guessing which words those units form, and using context to resolve the many ambiguities that sound alone cannot settle. This guide explains how modern speech recognition works end to end: how audio is sampled and turned into features, how acoustic and language models evolved from hidden Markov models to Transformers and Whisper-style systems, how streaming differs from batch transcription, and why accents, noise, privacy, and evaluation still shape what these systems can and cannot do.
+
+![Illustration of a human voice waveform transforming into a colorful spectrogram and then into lines of transcribed text, showing the stages of modern speech recognition](/images/how-speech-recognition-works.jpg)
+
+## Step one: turning sound into numbers
+
+A microphone converts air pressure changes into a fluctuating electrical voltage, and an analog-to-digital converter samples that voltage thousands of times per second. Each sample is a number representing the amplitude of the sound wave at that instant. Consumer voice systems typically sample at 16,000 hertz, or 16 kilohertz, which captures frequencies up to about 8 kilohertz — enough for the consonants and vowels that distinguish words, even though human hearing extends higher and music is usually recorded at 44.1 or 48 kilohertz. Sampling faster would capture more detail but also more data, more computation, and more high-frequency noise that rarely helps identify words. Before sampling, an anti-aliasing filter removes frequencies above half the sampling rate so they do not fold back into the recording as false tones.
+
+## Features: from spectrograms to MFCCs and learned representations
+
+Early systems compressed each frame further into a compact feature vector. The classic choice was mel-frequency cepstral coefficients, or MFCCs. The frequency axis is warped onto the mel scale, which spaces frequencies roughly the way human hearing perceives pitch, giving more resolution to low frequencies where much of speech identity lives. The log energies in mel-spaced filter banks are then transformed with a discrete cosine transform, producing a dozen or so coefficients that describe the spectral envelope — the shape imposed by the tongue, lips, and jaw — while discarding fine pitch detail. Adding the rate of change of these coefficients, and the rate of change of that rate, gave models a sense of motion between sounds. MFCCs powered speech recognition for decades because they were compact, robust, and matched the statistical tools available at the time.
+
+Modern neural systems usually skip hand-designed compression and feed log-mel spectrograms directly into a neural network, letting the model learn its own features from data. A log-mel spectrogram with 80 frequency bins, computed every 10 milliseconds, becomes an image-like grid that convolutional layers or Transformer encoders can process. Learned features capture subtleties MFCCs threw away, including cues about speaker and environment that help the model adapt. The trade-off is data: hand-designed features encoded human knowledge, while learned features need large amounts of transcribed speech to discover equivalent structure. The history of speech recognition is largely the story of data and computation growing until learning beat hand-engineering at every stage of the pipeline.
+
+<Callout title="Why 16 kilohertz is enough for words" tone="green">
+Word identity lives mostly below 8 kilohertz. Sampling speech at 16 kilohertz captures that band, halves the data compared with music rates, and still preserves the consonant cues that separate words like cap, cat, and cash.
+</Callout>
+
+## The classic architecture: acoustic models, language models, and decoding
+
+For roughly thirty years, speech recognition was built from separate statistical components. The acoustic model estimated how likely a sequence of sounds was, given the audio features. The pronunciation dictionary mapped words to sequences of phonemes, the smallest sound units of a language — English has roughly 40. The language model estimated how likely a sequence of words was, based on counts from large text collections. A decoder then searched for the word sequence that best balanced acoustic evidence against language plausibility. This division was principled: sound tells you what could have been said, and language statistics tell you what probably was said. When the audio is ambiguous between "recognize speech" and "wreck a nice beach," the language model rescues the sensible reading.
+
+The acoustic model of that era was usually a hidden Markov model, or HMM. Speech was modeled as a chain of hidden states — typically three states per phoneme — where each state generated feature vectors according to a probability distribution, often a mixture of Gaussians. The model captured the fact that phonemes unfold over time at variable speed: you can stay in a state for several frames or move on quickly, which naturally handles fast and slow speakers. Training required aligning transcribed audio to phoneme states, a bootstrapping process that was painstaking and error-prone. Language models were n-gram models, predicting each word from the previous few words using counted frequencies, smoothed to handle unseen combinations. The whole system worked, and by the 1990s dictation software was commercially viable, but it was brittle: every component was tuned separately, errors compounded, and accuracy plateaued far from human performance, especially in noise.
+
+## The deep learning turn: CTC, attention, and Transformers
+
+Deep neural networks first replaced the Gaussian mixtures inside HMM systems around 2010, and error rates fell sharply. Then end-to-end models began removing the separate components altogether. A key enabler was connectionist temporal classification, or CTC, a training objective that solves the alignment problem: given audio frames and a transcript, CTC sums over all the ways the transcript could align to the frames, so the model learns without anyone marking where each phoneme or character begins and ends. A CTC model emits, for each frame, probabilities over characters or subword units plus a special blank symbol, and decoding collapses repeats and blanks into text. CTC models are fast and stream well because each output depends mostly on nearby audio, but they assume outputs are independent given the audio, so they often still benefit from an external language model.
+
+Attention-based encoder-decoder models took a different path. An encoder network reads the whole spectrogram into a sequence of rich representations, and a decoder generates text token by token, attending to whichever parts of the audio are relevant for each word — effectively learning its own alignment. Because the decoder is also a language model, it uses context powerfully, producing fluent, well-punctuated text. The Transformer architecture, built entirely on attention, made these models scalable, and training on ever-larger corpora pushed accuracy toward and sometimes past human levels on clean benchmark speech. Whisper-style systems illustrate the modern recipe: a Transformer encoder-decoder trained on hundreds of thousands of hours of weakly supervised audio paired with transcripts gathered from the web, across many languages and tasks, including transcription, translation, and language identification. Training at that scale with messy real-world audio made the models strikingly robust to accents, noise, and varied recording conditions compared with earlier systems trained on carefully curated studio speech.
+
+| Era | Acoustic approach | Language modeling | Alignment |
+| --- | --- | --- | --- |
+| 1980s–2000s | HMM with Gaussian mixtures | N-gram counts | Manual and iterative |
+| Early 2010s | Neural networks inside HMMs | N-gram, later neural | Still required |
+| Mid 2010s | End-to-end CTC models | Optional external model | Learned via CTC |
+| Late 2010s onward | Transformer encoder-decoders | Built into the decoder | Learned via attention |
+| 2020s | Large weakly supervised models | Multilingual, multitask | Learned at scale |
+
+## Streaming versus batch transcription
+
+How a system is used shapes its architecture as much as accuracy does. Batch transcription processes a complete recording — a podcast, a meeting, a lecture — and can look at the entire file before deciding any word. That freedom allows large models, multiple passes, and rescoring of candidate transcripts with a powerful language model, yielding the best accuracy. Latency does not matter when the result is needed minutes or hours later. Streaming recognition, by contrast, must emit words while the person is still speaking, as in live captions, voice assistants, and dictation. It can only use audio heard so far, plus perhaps a short lookahead of a few hundred milliseconds, and it must keep up in real time on whatever hardware is available.
+
+## Beyond words: punctuation, diarization, and timestamps
+
+Raw recognition output is a stream of words, but useful transcripts need structure. Punctuation and capitalization are usually predicted by the model itself in modern end-to-end systems, learned from transcripts that include them, or added by a separate model that reads the word stream and the pauses. This is harder than it sounds: a pause may signal a comma, a sentence end, or merely a breath, and question marks depend on intonation and syntax together. Inverse text normalization converts spoken forms into written ones — turning "twenty twenty six" into a year, formatting currency, dates, and measurements, and expanding or contracting abbreviations according to style. Errors here are common and conspicuous, because numbers and names are often the most important content in a transcript.
+
+Speaker diarization answers a different question: who spoke when. A diarization system segments audio by voice characteristics, clustering segments that sound like the same person, without necessarily knowing their names. Combined with recognition, it produces the familiar meeting transcript with speaker labels and timestamps. Diarization struggles with overlapping speech, short interjections like "yeah," and similar-sounding voices, and errors cascade: a misassigned segment attributes words to the wrong person. Word-level timestamps, estimated from attention alignments or CTC paths, enable captions, search within audio, and editing tools that cut audio by deleting text. Each of these layers — punctuation, normalization, diarization, timing — is a model with its own error rate, which is why a transcript can have nearly perfect words and still feel wrong.
+
+<Callout title="A transcript is a stack of models" tone="blue">
+Words, punctuation, speaker labels, and timestamps often come from different components. Judging a transcription product means checking all of them, not just whether the words are right.
+</Callout>
+
+## Wake words and always-listening devices
+
+Voice assistants add a special front end: wake-word detection. A small, efficient model runs continuously on the device, listening only for a specific phrase and ignoring everything else. It must run for days on a battery or indefinitely on a plugged-in speaker, so it is tiny compared with a full recognizer — often a compact neural network over MFCC-like features, tuned to balance false accepts, where the device wakes uninvited, against false rejects, where it ignores you. Only after the wake word fires does the device start streaming audio to a larger recognizer, traditionally in the cloud and increasingly on the device itself. This design is as much about privacy and power as accuracy: the always-on component hears everything but understands almost nothing, and ideally discards audio that does not contain the trigger phrase.
+
+## Accents, noise, and robustness
+
+Speech varies along every dimension a model could overfit to: accent, dialect, age, speaking rate, microphone, room reverberation, background noise, and language switching mid-sentence. Models trained mostly on one population perform worse on others, a well-documented fairness issue: error rates can be dramatically higher for speakers whose accents are underrepresented in training data. The remedies are data and augmentation. Training sets are deliberately diversified across speakers and conditions, and existing audio is augmented with added noise, simulated reverberation, speed perturbation, and channel effects so the model learns invariance. Multilingual training helps too, because representations learned for many languages transfer to lower-resource ones, though performance still tracks how much data each language contributes.
+
+Signal processing helps before recognition begins: microphone arrays beamform toward the speaker, noise suppression estimates and subtracts background sound, and echo cancellation removes a device's own audio during calls. Even so, moving the microphone closer to the speaker improves the signal-to-noise ratio in a way no algorithm can fully replicate after the fact.
+
+## On-device versus cloud, and the privacy trade-off
+
+Where recognition runs determines its privacy, latency, and capability. Cloud systems can deploy enormous models, update them continuously, and personalize vocabulary, but they require connectivity and send voice — biometric data that can identify a speaker — to a server. On-device systems keep audio local, work offline, and respond with lower latency, but must fit within phone or laptop memory, power, and thermal budgets, which historically meant smaller models and higher error rates. Neural accelerators and model compression techniques such as quantization, distillation, and pruning have narrowed that gap considerably; a distilled model can retain much of a large teacher's accuracy at a fraction of the size. Many products now run a capable on-device model by default and escalate to the cloud only for difficult audio or when the user opts in.
+
+## Measuring quality: word error rate and its limits
+
+The standard metric is word error rate, or WER: count the substitutions, deletions, and insertions needed to turn the recognized transcript into the reference, divide by the number of reference words, and express it as a percentage. A WER of 5 percent means roughly one error in twenty words. Benchmarks such as LibriSpeech, drawn from audiobooks, report WER in the low single digits for top systems on clean speech, while conversational telephone speech and far-field meeting audio remain several times harder. WER is useful for comparing systems on the same test set, but it treats all errors equally: mistranscribing "not" counts the same as mistranscribing "um," though one reverses meaning and the other barely matters. It also depends on normalization choices — whether numbers, contractions, and punctuation must match exactly — so WER figures from different sources are rarely comparable without care.
+
+```text
+A simplified recognition pipeline
+
+Microphone audio (16 kHz samples)
+        |
+        v
+Frames every 10 ms  ->  log-mel spectrogram (80 bins)
+        |
+        v
+Encoder (Transformer)  ->  contextual audio representations
+        |
+        v
+Decoder  ->  words with punctuation, token by token
+        |
+        v
+Post-processing  ->  numbers formatted, speakers labeled,
+                     timestamps attached, low-confidence
+                     segments flagged for review
+```
+
+<Callout title="The microphone beats the model" tone="orange">
+The cheapest accuracy upgrade is physical: get the microphone closer to the speaker and reduce competing noise. No model can recover consonants that were buried under a television or a ceiling fan.
+</Callout>
+
+## Conclusion
+
+Speech recognition converts a variable acoustic signal into text through a pipeline that has been rebuilt several times: sampling and framing, spectrograms and MFCCs, HMM acoustic models paired with n-gram language models, then CTC and attention-based end-to-end systems, and finally large Transformer models trained on hundreds of thousands of hours of real-world audio. Around that core sit the components that make transcripts usable — streaming decoders for live captions, punctuation and normalization, diarization, wake-word detection, noise handling, and careful choices about on-device versus cloud processing. Word error rate tracks progress but hides where errors remain: accents underrepresented in training, overlapping speakers, far-field microphones, and languages with little data. Understanding the pipeline explains both the fluency of modern dictation and its characteristic failures, and it points to the most effective improvements available to anyone recording speech: better audio in, appropriate model for the mode, and a critical eye on the layers beyond the words themselves.
+
+## Frequently asked questions
+
+### How accurate is modern speech recognition?
+
+On clean, single-speaker audio in major languages, top systems reach word error rates in the low single digits, comparable to professional human transcription. Accuracy drops with background noise, distant microphones, overlapping speakers, strong accents underrepresented in training data, and specialized vocabulary, where error rates can be several times higher.
+
+### What is the difference between CTC and attention-based models?
+
+CTC models predict characters or subwords frame by frame and learn alignment by summing over all possible alignments, which makes them fast and naturally streaming. Attention-based encoder-decoder models generate text token by token while attending to the audio, using stronger language context and producing punctuation naturally, at the cost of more computation and trickier streaming.
+
+### Why does speech recognition struggle with some accents?
+
+Models learn the speech patterns in their training data. If certain accents, dialects, or age groups are underrepresented, the model has seen fewer examples of their vowel shifts and pronunciation patterns, so error rates rise. Diverse training data, augmentation, and multilingual training reduce but do not eliminate this gap.
+
+### Is my voice sent to the cloud when I dictate?
+
+It depends on the product and settings. Many phones and laptops now run capable on-device models that keep audio local and work offline, while cloud services offer larger models at the cost of sending voice data to servers. Check whether audio is stored, used for training, and deletable, since voice is biometric data.
+
+### What is word error rate, and what does it miss?
+
+Word error rate counts substitutions, deletions, and insertions against a reference transcript as a percentage of reference words. It misses severity — losing the word "not" counts the same as losing "um" — and it says nothing about punctuation, speaker labels, latency, or hallucinations during silence, so it should be read alongside task-level evaluation.
+
+## Try these free tools
+
+If you record, clean up, or transcribe audio, a few simple utilities make the workflow smoother. These free tools from MeridianParagon run in your browser and pair well with any speech recognition setup.
+
+- [Voice Recorder](https://meridianparagon.com/voice-recorder)
+- [Audio Converter](https://meridianparagon.com/audio-converter)
+- [Audio Compressor](https://meridianparagon.com/audio-compressor)
+- [Noise Reducer](https://meridianparagon.com/noise-reducer)
+- [Text Summarizer](https://meridianparagon.com/text-summarizer)
+
+Record a clean take with the voice recorder, convert it to the format your transcription tool expects, compress large files before uploading, reduce background noise to help recognition accuracy, and summarize the finished transcript into key points.

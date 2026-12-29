@@ -1,0 +1,123 @@
+import { Callout } from '@/components/Callout';
+
+Tap a card or phone against a terminal, wait for a beep, and walk away. The gesture takes less than a second, yet inside that second a radio link is established, two devices agree on a protocol, a payment application is selected, cryptographic proof is generated, and a network of banks decides whether to approve the transaction. Contactless payment feels like magic precisely because so much engineering is hidden behind a simple tap. The technology underneath is called Near Field Communication, or NFC, and it is also the reason your phone can read a transit card, pair with headphones, or open a smart lock. This guide explains how NFC actually works at the radio level, how a contactless payment flows from antenna to approval, why tokenization makes a tap safer than handing over a card number, where the secrets live inside a phone, and what attacks researchers have demonstrated against the system — along with the defenses that keep those attacks mostly theoretical.
+
+![Close-up illustration of a smartphone and a contactless payment card tapping a payment terminal, with concentric radio waves at 13.56 MHz linking the devices and a shield symbol representing tokenized credentials](/images/how-nfc-contactless-payments-work.jpg)
+
+## The radio layer: inductive coupling at 13.56 MHz
+
+NFC operates at a single worldwide frequency, 13.56 megahertz, in a band reserved for industrial, scientific, and medical uses. Unlike Wi-Fi or Bluetooth, which radiate electromagnetic waves that travel across rooms, NFC is built on inductive coupling — the same principle as a transformer. The reader, such as a payment terminal, drives an alternating current through a loop antenna, producing an oscillating magnetic field around it. When a card or phone comes within a few centimetres, its own loop antenna sits inside that field, and the changing magnetic flux induces a voltage in the loop. A passive contactless card has no battery at all: it literally harvests its operating power from the terminal's field, rectifies the induced alternating current into direct current, and boots its tiny chip in milliseconds. Magnetic field strength from a small loop falls off with the cube of distance, so the usable zone is typically under four centimetres, and practical taps happen at one to two centimetres.
+
+Communication back from card to reader uses a trick called load modulation. The card cannot generate its own strong field, so instead it switches a load across its antenna in a pattern, slightly changing how much energy it draws from the reader's field. The reader detects those tiny fluctuations in its own antenna current and decodes them as data. Data rates are modest by modern standards — 106, 212, or 424 kilobits per second for the common payment modes — but a payment exchange only needs a few hundred bytes, so the conversation finishes in a few hundred milliseconds. The short range and magnetic coupling are deliberate: the interaction feels physical and intentional, and eavesdropping distance is sharply limited.
+
+<Callout title="Why the range is so short" tone="green">
+NFC uses magnetic inductive coupling, not radio waves travelling through space. Field strength collapses with the cube of distance, so a passive card can only harvest enough power and answer within a few centimetres of the reader. Short range is a feature, not a limitation.
+</Callout>
+
+## Reader, card emulation, and peer modes
+
+An NFC controller in a phone can play three roles. In reader/writer mode, the phone acts like the terminal: it generates the field and interrogates passive tags and cards, which is how you check the balance on a transit card or program a sticker. In card emulation mode, the phone behaves like a passive card, answering a terminal's field — this is the mode used for payments, transit passes, and digital keys. In peer-to-peer mode, two powered devices take turns generating the field and exchanging data, historically used for beaming contacts or pairing, though most of that work has moved to Bluetooth and QR codes. A physical payment card only ever does card emulation, because it has no power source or user interface.
+
+Underneath these modes sit layered standards. ISO/IEC 14443 defines the air interface for proximity cards, including the two modulation variants, Type A and Type B, that payment cards use. ISO/IEC 18092 covers the peer-to-peer interface, and the NFC Forum publishes specifications for tags and data formats that sit on top. When a terminal powers up a card, the first exchange is anti-collision: the terminal asks any cards in the field to identify themselves, and if two cards answer at once — the classic problem of tapping a whole wallet — the protocol sorts them out or the terminal asks you to present one card. Each card then reports an identifier and its capabilities, and the two sides agree on data rate and framing before any application data moves.
+
+## The EMV contactless flow, step by step
+
+Payment cards and phones speak EMV, the standard maintained by EMVCo for chip payments, in its contactless form. The conversation is a sequence of commands from terminal to card, called APDUs, each answered by the card. First the terminal selects a payment application by its identifier, the AID — a value that distinguishes, for example, one card network's application from another's. Next, the terminal reads the card's records: the account reference, expiry, cardholder name or its tokenized equivalent, and cryptographic certificates that let the terminal verify the card is genuine and its data has not been altered.
+
+Then comes the heart of the transaction: the terminal sends transaction details — amount, currency, date, terminal type, and a fresh unpredictable number generated for this purchase — and asks the card to generate a cryptogram. The card's chip computes a message authentication code over those details using a secret key that never leaves the chip, and returns it along with a transaction counter that increments with every tap. This dynamic cryptogram is the crucial difference from the old magnetic stripe, which contained static data that could be copied perfectly. A recorded contactless exchange cannot be replayed for a different amount or a later purchase, because the cryptogram binds the amount, the terminal's random number, and the ever-increasing counter together. The terminal forwards everything to the merchant's acquirer and onward to the card issuer, which verifies the cryptogram with its copy of the key and decides to approve or decline, usually within a second or two. For small amounts, many regions allow the terminal to approve offline or skip a PIN entirely under floor limits; above set thresholds, the phone asks for fingerprint or face verification, or the card requires a PIN, adding a second factor.
+
+```text
+Simplified EMV contactless exchange
+Terminal -> Card : SELECT application (AID)
+Card -> Terminal : application data, certificates
+Terminal -> Card : READ RECORD (account reference, expiry)
+Terminal -> Card : GENERATE AC (amount, currency, date,
+                   unpredictable number, terminal data)
+Card -> Terminal : dynamic cryptogram + transaction counter
+Terminal -> Acquirer -> Issuer : authorization request
+Issuer verifies cryptogram and counter, approves or declines
+```
+
+## Tokenization: why your real card number never travels
+
+When you add a card to a phone wallet, the wallet does not store your actual card number for payments. Instead, the issuer provisions a device-specific substitute called a payment token, sometimes marketed as a device account number, through a token service provider. Each device gets its own token: your phone, watch, and physical card all present different numbers, even though they draw on the same account. Every tap sends that token plus the one-time dynamic cryptogram, and the token service maps the token back to the real account only inside the payment network, under strict controls about which merchant, channel, and device may use it.
+
+Tokenization changes the value of stolen data completely. A merchant that suffers a data breach leaks tokens and expired cryptograms, not reusable card numbers. A token captured from one device cannot be loaded onto another, and if a phone is lost, the issuer can suspend that device's token without cancelling the underlying card.
+
+| Layer | What it protects | How |
+| --- | --- | --- |
+| Inductive coupling | Physical intent | Works only within a few centimetres |
+| ISO/IEC 14443 | Reliable radio link | Anti-collision, framing, error checks |
+| EMV cryptogram | Transaction authenticity | Keyed code over amount and random number |
+| Tokenization | Account number secrecy | Device-specific substitute number |
+| Biometric unlock | Cardholder verification | Fingerprint or face before payment |
+| Issuer risk checks | Fraud detection | Velocity, location, and pattern analysis |
+
+## Where secrets live: secure elements, TEEs, and HCE
+
+A phone is a general-purpose computer running millions of lines of code, which makes it a hostile place to store payment keys unless they are isolated. Three architectures solve this. A secure element is a separate tamper-resistant chip, similar to a SIM card, with its own processor and memory; payment applets and keys live there, and the main operating system can only ask it to perform operations, never read the keys out. A trusted execution environment, or TEE, carves out an isolated secure world inside the main processor using hardware separation such as ARM TrustZone, running small trusted applications apart from the rich operating system. Host card emulation, or HCE, takes the opposite approach: the NFC controller routes payment commands to an app on the main processor, and security comes from limited-use keys and cloud provisioning — the phone periodically fetches a small batch of single-use or short-lived credentials, so even a fully compromised device only exposes keys that expire quickly.
+
+Each approach trades cost, control, and risk differently. Secure elements offer the strongest isolation and can work in low-power reserve mode, but add hardware cost. HCE made mobile payments possible on ordinary Android phones without special hardware, at the price of depending on operating system integrity and frequent key refresh. In every design, the principle is the same: the application processor that runs your apps and browser never holds a long-lived payment secret in readable form.
+
+<Callout title="The key never leaves" tone="blue">
+Whether the secret sits in a secure element, a trusted execution environment, or a batch of limited-use HCE keys, the design rule is identical: software can request a cryptogram, but it cannot extract the key that produced it. That is what makes a phone at least as trustworthy as a plastic card.
+</Callout>
+
+## Relay attacks, eavesdropping, and distance bounding
+
+The most discussed NFC attack is the relay. Because a card proves possession of a key but not physical proximity, an attacker can place one device near the victim's card and another near a distant terminal, forwarding messages between them in real time. The terminal believes the card is present; the card believes it is talking to a nearby terminal. The cryptography is not broken — it is simply being carried over a longer wire. Researchers demonstrated relay attacks against contactless cards years ago, and the same concept applies to keyless car entry systems, where it has caused real thefts. Defenses are partly practical: transaction timing limits make long relays harder, phones require biometric unlock before paying, and issuers watch for impossible patterns. A more fundamental defense is distance bounding, a protocol family that measures round-trip signal timing at nanosecond scale to prove the other device is physically near; it is elegant but hard to retrofit, because payment chips were not designed to answer that fast or that predictably.
+
+Eavesdropping is the quieter concern. A sensitive receiver can pick up the terminal's strong field from metres away and, with more difficulty, the card's weak load modulation from perhaps tens of centimetres. What the eavesdropper gets, however, is a token and a spent cryptogram, plus some static data such as the card's application identifier and, on older cards, the cardholder name. Skimming a card in a pocket to clone it, the fear behind many RFID-blocking wallets, does not work against EMV contactless because the dynamic cryptogram cannot be reused and the key cannot be read out. The realistic risks are privacy leakage of static identifiers and relay in specific settings, not wholesale cloning — a distinction worth keeping in mind when evaluating dramatic headlines.
+
+## Beyond payments: tags, NDEF, and everyday uses
+
+Payments are only the most visible NFC application. Cheap passive tags — stickers, wristbands, posters — store small data records in the NFC Data Exchange Format, or NDEF, a simple container for typed records such as a URL, a Wi-Fi credential, a phone number, or plain text. Tap a tag on a museum exhibit and the phone opens the right page; tap a tag on your desk and the phone silences itself or starts a focus mode; tap a tag on a washing machine and it opens the manual. Tag chips vary in memory from under a hundred bytes to several kilobytes, and some support password protection and counters. Because tags are writable and unauthenticated by default, a tag that tells your phone to join a Wi-Fi network or open a URL deserves the same skepticism as a QR code on a random poster: the phone usually shows what it is about to do, and that prompt is worth reading.
+
+NFC also quietly bootstraps other connections: headphones exchange Bluetooth pairing information with a tap, digital car and hotel keys use card emulation with the same secure hardware as payments, electronic passports hold signed chip data unlocked by information printed on the document page, and transit systems use taps because they are faster than inserting a card. In each case NFC provides the intentional, physical, short-range handshake, and cryptography or another radio does the heavy lifting afterward.
+
+## Privacy: what a tap reveals and to whom
+
+A contactless tap reveals different things to different observers, and it is worth separating them. The merchant sees the token, amount, and time, and can link repeat visits made with the same device token. The issuer sees the full picture, as it must to authorize and detect fraud. A passive eavesdropper near the terminal may capture static identifiers; older cards broadcast a fixed unique identifier during anti-collision, which could in principle let someone track a card's presence, while modern phones randomize identifiers where the standards allow and present device tokens rather than account numbers. Phone wallets also withhold the cardholder name from merchants in many implementations, a small but real improvement over plastic.
+
+
+<Callout title="Reading the risk correctly" tone="orange">
+Contactless cards cannot be cloned by skimming, because each tap uses a one-time cryptogram and the key never leaves the chip. The genuine risks are relay attacks in specific contexts and minor privacy leakage from static identifiers — real, but far narrower than popular fears suggest.
+</Callout>
+
+## Conclusion
+
+NFC contactless payment is a stack of careful compromises. Inductive coupling at 13.56 MHz gives a passive card power and a deliberately tiny range. ISO/IEC 14443 manages the radio conversation, EMV defines the payment dialogue, and a dynamic cryptogram binds each approval to a specific amount, terminal, and moment. Tokenization ensures the number that travels is a device-specific stand-in, and secure elements, trusted execution environments, or limited-use HCE keys keep secrets out of reach of ordinary software. The known attacks — relay, eavesdropping, identifier tracking — are real but bounded, and each has practical mitigations already deployed. Understanding that stack explains both why tapping feels effortless and why, despite years of scrutiny, it has proven remarkably hard to abuse at scale.
+
+## Frequently asked questions
+
+### Can someone steal money by brushing a reader against my pocket?
+
+A rogue reader can wake a contactless card and start a transaction, which is why issuers set per-transaction and cumulative limits before requiring a PIN, and why phones demand biometric unlock. In practice, such attacks are rare, traceable through the merchant account that receives the funds, and reversible through normal dispute processes.
+
+### Why does my phone still work for transit when the battery is dead?
+
+Many phones keep the NFC controller and secure element powered from a small reserve even after the main system shuts down, allowing a few hours of express transit or key use. The secure hardware needs very little energy, and the terminal's field supplies part of it during the tap itself.
+
+### What is the difference between NFC and RFID?
+
+RFID is the broad family of radio identification technologies across many frequencies and ranges, used for warehouse tags, tolls, and animal chips. NFC is a specific short-range subset at 13.56 MHz with standardized modes for reading tags, emulating cards, and peer exchange, designed for intentional close-up interactions.
+
+### Is contactless safer than inserting the chip?
+
+The cryptography is essentially the same EMV technology, with the same dynamic cryptograms. Contactless adds a small radio exposure and removes the physical insertion step, while phone wallets add tokenization and biometrics that plastic lacks. Overall, phone-based contactless is generally considered among the safest ways to pay in person.
+
+### Why does my card sometimes ask for a PIN for a small purchase?
+
+Issuers and regulators cap the total value or number of consecutive contactless taps without cardholder verification. Once you cross that cumulative limit, the next transaction requires a PIN or biometric check to confirm the card is still in its owner's hands, after which the counter resets.
+
+## Try these free tools
+
+Payment technology runs on codes, tokens, and hashes, and the same ideas appear in everyday utilities. These free tools from MeridianParagon let you generate and scan codes and create strong credentials of your own.
+
+- [QR Code Generator](https://meridianparagon.com/qr-code-generator)
+- [QR Code Scanner](https://meridianparagon.com/qr-code-scanner)
+- [Password Generator](https://meridianparagon.com/password-generator)
+- [SHA Hash Generator](https://meridianparagon.com/sha-hash-generator)
+- [Barcode Generator](https://meridianparagon.com/barcode-generator)
+
+Create a QR code for a link or Wi-Fi network, scan codes you encounter with the scanner, generate a strong unique password for your wallet account, check how hash functions turn input into fixed-length fingerprints, and produce barcodes for labels or inventory.

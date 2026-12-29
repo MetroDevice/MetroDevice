@@ -1,0 +1,139 @@
+import { Callout } from '@/components/Callout';
+
+Email feels instant and simple: you write a message, press Send, and seconds later it appears in someone else's inbox, even if that person is on another continent, using a different provider, and offline at the moment you sent it. Behind that simplicity sits one of the oldest distributed systems on the internet: a chain of components that hand a message from your device to a submission server, across relay servers, into a mailbox store, and finally to the recipient. Along the way it is authenticated, scanned, queued when servers are unreachable, retried for days if needed, and protected by encryption. This guide explains how email actually works: the roles of the MUA, MSA, MTA and MDA, how SMTP moves mail, how MX records direct it, how IMAP and POP3 retrieve it, how MIME carries attachments, how SPF, DKIM and DMARC fight forgery, and why email was designed as a store-and-forward system in the first place.
+
+![Diagram of an email journey from a sender device through submission and relay servers to a recipient mailbox, with authentication checks for SPF, DKIM and DMARC shown along the path](/images/how-email-works-smtp-imap-dkim.jpg)
+
+## The four roles: MUA, MSA, MTA and MDA
+
+Every email passes through four kinds of software, and separating their roles explains almost everything else about the system. The first is the Mail User Agent, or MUA. That is the program you interact with directly: Outlook, Apple Mail, Thunderbird, the Gmail app, or a webmail page in a browser. The MUA lets you compose, read, search and organize messages. It does not, by itself, deliver mail to the internet. When you press Send, the MUA hands the message to the second component, the Mail Submission Agent, or MSA. The MSA is your provider's front door for outgoing mail. It authenticates you — proving you are entitled to send from that account — checks that the message is well formed, applies your provider's sending policies and rate limits, and accepts responsibility for getting the message onward.
+
+The third component, the Mail Transfer Agent, or MTA, does the heavy lifting of moving mail between organizations. MTAs talk to each other using SMTP, the Simple Mail Transfer Protocol. Your provider's MTA looks up where the recipient's domain receives mail, opens a connection to that domain's server, and transfers the message. If the recipient is at the same provider, the handoff may be internal; if not, it crosses the public internet, sometimes through intermediate relays. The fourth component is the Mail Delivery Agent, or MDA, sometimes called the local delivery agent. Once a message reaches the recipient's provider, the MDA places it into the correct mailbox, applies server-side filters and rules, files it into folders, and makes it available for the recipient's MUA to read. The logical separation remains: compose, submit, transfer, deliver.
+
+<Callout title="Why separate submission from relay?" tone="green">
+Submission is about trust in the sender: your provider verifies who you are before accepting mail. Relay is about trust between organizations. Keeping them separate lets providers enforce authentication and abuse limits on their own users without slowing down mail arriving from the rest of the internet.
+</Callout>
+
+## SMTP: how mail moves between servers
+
+SMTP, defined originally in 1982 and standardized today in RFC 5321, is a text-based protocol built around a simple conversation. A sending server connects, usually on port 25 for server-to-server relay, greets the receiving server, states who the mail is from and who it is for, then transmits the message content. The receiving server replies with numeric codes at each step: accepted, temporarily unavailable, or permanently rejected. That envelope — the sender and recipient addresses exchanged in the SMTP conversation — is distinct from the headers you see inside the message, such as From, To and Subject. The envelope controls delivery; the headers are for humans and mail programs. This distinction matters for mailing lists, forwarding, and bounce handling, where the envelope sender is often a special address that collects delivery failures without bothering the original author.
+
+Submission uses a close cousin of SMTP, typically on port 587, with two crucial additions: the client must authenticate, usually with a username and password or an OAuth token, and the connection is encrypted with TLS. Port 465, using implicit TLS from the first byte, is also widely supported for submission. Ordinary relay on port 25, by contrast, cannot require authentication, because any server on the internet may legitimately need to deliver mail to you. That openness is email's greatest strength and the root of its spam problem, which is why so much machinery has been layered on top.
+
+```text
+S: 220 mx.example.com ESMTP ready
+C: EHLO mail.sender.example
+S: 250-mx.example.com greets mail.sender.example
+S: 250 STARTTLS
+C: STARTTLS
+   ... TLS handshake, then EHLO again inside the encrypted channel ...
+C: MAIL FROM: sender@sender.example
+S: 250 2.1.0 Ok
+C: RCPT TO: recipient@example.com
+S: 250 2.1.5 Ok
+C: DATA
+S: 354 End data with a line containing only a dot
+C: From: Sender Name, sender@sender.example
+C: To: recipient@example.com
+C: Subject: A short hello
+C:
+C: Message body goes here.
+C: .
+S: 250 2.0.0 Ok: queued as 4F2A91C
+C: QUIT
+```
+
+## MX records: the address book of email
+
+When your provider's MTA needs to deliver to someone at example.com, how does it know which server to contact? It asks the Domain Name System for the domain's MX, or Mail Exchanger, records. An MX record names a host that accepts mail for the domain and gives it a preference number; lower numbers are tried first. A domain might publish two MX hosts, a primary and a backup, so that mail still arrives if one is down. The sending server resolves the MX hostname to an IP address, connects, and begins the SMTP conversation. If no MX record exists, the sender falls back to the domain's address record, though well-run domains always publish MX records explicitly.
+
+MX records also explain why your website and email can live in different places: the A record for a website has nothing to do with mail routing. A company can host its site with one provider and email with another, and moving email providers is just a DNS change, not a change of address. Checking MX records is therefore the first step in diagnosing delivery problems.
+
+## IMAP and POP3: reading mail on your devices
+
+Delivery puts a message in a mailbox on a server. Getting it onto your phone, laptop and tablet is the job of retrieval protocols, and the two classic ones embody opposite philosophies. POP3, the Post Office Protocol, was designed for an era of one computer and expensive connections. A POP3 client downloads messages and, in the original model, deletes them from the server. The mailbox on your computer becomes the only copy. That worked when people read mail in one place, but it breaks down badly when you read on three devices: a message downloaded to your laptop is invisible to your phone, and a lost laptop means lost mail.
+
+IMAP, the Internet Message Access Protocol, takes the opposite approach: the server holds the authoritative mailbox, and clients synchronize views of it. Folders, read and unread flags, stars and deletions are stored server-side and reflected everywhere. Read a message on your phone and it shows as read on your laptop; file it into a folder on your tablet and the folder appears in webmail. IMAP also supports partial downloads, so a client can fetch headers first and bodies or attachments only when opened, and server-side search, so a phone can search years of mail without storing it all. Modern provider APIs add push notifications, but follow the IMAP model: the mailbox lives in the cloud, and devices are windows onto it.
+
+| Feature | POP3 | IMAP |
+| --- | --- | --- |
+| Where mail lives | Downloaded to one device | Authoritative copy on the server |
+| Multiple devices | Poor; messages disappear after download | Designed for it; state syncs everywhere |
+| Folders | Local only | Server-side, shared across devices |
+| Search | Local device only | Can search on the server |
+| Typical port with TLS | 995 | 993 |
+| Best for | Single-device archiving | Everyday multi-device mail |
+
+## MIME: attachments, HTML and languages
+
+The original email format carried only plain ASCII text. Everything beyond that — attachments, images, HTML formatting, accented characters, emoji in subject lines — is made possible by MIME, the Multipurpose Internet Mail Extensions. MIME adds headers that describe what a message contains and how it is encoded. A message can be divided into parts, each with its own content type: a text/plain part for simple readers, a text/html part for formatted display, and application/pdf or image/jpeg parts for attachments. The boundary between parts is a unique string declared in the headers, so the receiving program can split the message back into its components reliably.
+
+Because SMTP historically assumed 7-bit text, binary data must be encoded as text, usually with Base64, which turns three bytes into four ASCII characters. Attachments therefore grow by roughly a third in transit, one reason mail systems impose size limits around 25 megabytes. MIME also declares character sets such as UTF-8, so text in any language renders correctly.
+
+<Callout title="The envelope is not the letter" tone="blue">
+SMTP envelope addresses control delivery, while the From and To headers inside the message are what you see. They usually match, but forwarding, mailing lists and bounces deliberately make them differ. Authentication systems care about both, which is why they can seem confusing.
+</Callout>
+
+## SPF, DKIM and DMARC: fighting forgery
+
+SMTP was designed in a trusting era, and nothing in the original protocol stops a server from claiming to send mail from any domain it likes. Forgery — spoofing — became the foundation of phishing and much spam. Three complementary systems, all published through DNS, were built to fix this. SPF, the Sender Policy Framework, lets a domain declare which servers are authorized to send mail for it. The receiving server checks whether the connecting server's IP address is on that list. SPF is simple and effective, but it breaks when mail is forwarded, because the forwarding server is not on the original domain's list.
+
+DKIM, DomainKeys Identified Mail, takes a cryptographic approach. The sending server signs selected headers and a hash of the body with a private key; the corresponding public key is published in DNS. The receiver verifies the signature, proving the message genuinely came from a holder of the domain's key and was not altered in transit. Because the signature travels with the message, DKIM survives forwarding as long as the signed content is unchanged. DMARC, Domain-based Message Authentication, Reporting and Conformance, ties the two together. It tells receivers what to do when SPF and DKIM fail to align with the visible From domain — monitor only, send to spam, or reject outright — and it provides reporting addresses where receivers send aggregate statistics, so domain owners can see who is sending mail claiming to be them. Together, the three let a domain assert its identity and let receivers enforce it. A domain with a strict DMARC policy is far harder to spoof convincingly, which is why banks and large platforms publish one, and why your own domain should too.
+
+## Spam filtering, TLS and the trust layers
+
+Authentication answers the question of who sent a message; filtering answers whether you want it. Modern spam filters combine many signals: authentication results, the sending server's reputation built from historical behavior, whether the sending IP appears on blocklists, the content and links inside the message, how many recipients it was sent to, and machine-learning models trained on enormous corpora of spam and legitimate mail. Large providers also learn from user actions — messages marked as spam or rescued from the spam folder continuously retrain the system. No single signal decides; a message from a well-authenticated domain with good reputation sails through, while an unauthenticated bulk message with suspicious links is rejected or filed away. That is why legitimate mail occasionally lands in spam until reputation is established.
+
+Encryption has improved in layers. STARTTLS upgrades SMTP connections to TLS, and most mail between major providers now travels encrypted; DANE and MTA-STS let domains require TLS and close downgrade attacks. Standard email is still not end-to-end encrypted, so storing providers can read it, enabling server-side search and filtering. PGP and S/MIME add end-to-end protection but remain niche because key management is hard.
+
+## Queues, retries and bounces: store-and-forward by design
+
+Email is a store-and-forward system: each server accepts a message, stores it in a queue, and takes responsibility for forwarding it when it can. If the next server is down, busy, or temporarily rejecting mail, the message waits and the sender retries with increasing intervals — minutes at first, then hours — typically for several days before giving up. This design dates from an era of unreliable connections and part-time servers, and it remains email's superpower. A recipient's provider can be offline for an afternoon and no mail is lost; it simply arrives late. 
+
+When delivery ultimately fails, the sending server generates a bounce, formally a Delivery Status Notification, explaining what happened: the mailbox does not exist, the domain has no mail servers, the message was rejected as spam, or the mailbox is full. Bounces go to the envelope sender address, which is why mailing systems use special return-path addresses to process failures automatically and prune dead addresses from lists. Temporary failures produce soft bounces and retries; permanent failures produce hard bounces and immediate notification. A hard bounce saying the user is unknown means the address is wrong; repeated soft bounces point to a receiving-end problem time may cure.
+
+<Callout title="Why email refuses to die" tone="orange">
+Email is federated, asynchronous and store-and-forward: no single company controls it, nobody needs to be online at the same time, and failures degrade into delays instead of losses. Every proposed replacement has had to reproduce those properties, which is why they keep becoming email.
+</Callout>
+
+## Putting the whole journey together
+
+Consider a freelancer emailing a client at another company. Her app submits over an authenticated, encrypted connection to her provider's MSA. The provider's MTA signs with DKIM, looks up the client domain's MX records, and connects over TLS. The receiving server checks SPF, DKIM and DMARC, filters for spam, and accepts the message; the MDA files it into the mailbox, and push plus IMAP sync put it on the client's phone within seconds. Billions of times a day, this choreography runs between organizations that never coordinated with each other — the miracle of open protocols.
+
+## Conclusion
+
+Email works because it is a chain of well-separated roles speaking open protocols. The MUA composes and reads, the MSA authenticates submission, MTAs relay between organizations using SMTP guided by MX records, and the MDA delivers into a mailbox that IMAP keeps synchronized across devices. MIME extends a text-only format to carry attachments, HTML and every language. SPF, DKIM and DMARC, published in DNS, let domains prove their identity and receivers reject forgeries. Spam filtering, reputation and TLS add trust and confidentiality in transit, while queues, retries and bounces make the whole system tolerant of failure. None of it requires a central owner, and all of it interoperates. That chain is what makes a message crossing the planet look easy.
+
+## Frequently asked questions
+
+### What is the difference between SMTP, IMAP and POP3?
+
+SMTP sends and relays mail: your app uses it, with authentication, to submit outgoing messages, and servers use it to transfer mail between organizations. IMAP and POP3 retrieve mail from your mailbox. IMAP keeps the authoritative copy on the server and synchronizes folders and read state across devices, while POP3 traditionally downloads mail to a single device and removes it from the server.
+
+### Why did my email go to spam even though it is legitimate?
+
+Filters weigh authentication, sender reputation, content and recipient behavior together. A new domain, missing or broken SPF, DKIM or DMARC records, bulk-like content, or many recipients marking similar mail as spam can all tip a legitimate message into the spam folder. Publishing correct authentication records and building sending reputation gradually are the standard remedies.
+
+### What do SPF, DKIM and DMARC each do?
+
+SPF lists which servers may send mail for a domain, and the receiver checks the connecting server against that list. DKIM adds a cryptographic signature to the message that the receiver verifies against a public key in DNS, proving origin and integrity. DMARC tells receivers what to do when those checks do not align with the visible From domain, and provides reporting so domain owners can monitor abuse.
+
+### Why does an email sometimes arrive hours late?
+
+Email is store-and-forward. If the receiving server is down, busy or temporarily rejecting mail, the sending server queues the message and retries with growing intervals, often for days. The delay means the system is working as designed: delivery is deferred rather than lost, and a bounce is only generated if delivery ultimately fails.
+
+### Is email encrypted?
+
+Usually in transit, yes: submission from your device and most server-to-server relay use TLS, and MTA-STS or DANE can make that mandatory for a domain. But standard email is not end-to-end encrypted, so providers storing your mail can read it, which enables server-side search and filtering. PGP and S/MIME add end-to-end encryption but require both sides to manage keys.
+
+## Try these free tools
+
+Understanding email means checking DNS records, polishing the words you send, and keeping messages clear and well formatted. These free tools from MeridianParagon help with each of those jobs.
+
+- [DNS Lookup](https://meridianparagon.com/dns-lookup)
+- [Domain Age Checker](https://meridianparagon.com/domain-age-checker)
+- [Grammar Checker](https://meridianparagon.com/grammar-checker)
+- [Word Counter](https://meridianparagon.com/word-counter)
+- [Markdown Editor](https://meridianparagon.com/markdown-editor)
+
+Use the DNS lookup to inspect MX, SPF and DMARC records for a domain, check how established a sender domain is with the domain age checker, then draft cleaner messages with the grammar checker, word counter and Markdown editor before you press Send.

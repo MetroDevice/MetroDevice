@@ -1,0 +1,131 @@
+import { Callout } from '@/components/Callout';
+
+An OLED display makes its own light. That single fact explains almost everything people love and worry about the technology: blacks that are truly black because pixels switch completely off, contrast ratios that LCD panels cannot match, screens that can bend or fold, and, on the other side of the ledger, the slow uneven aging known as burn-in and brightness limits that engineers keep pushing against. OLED, short for organic light-emitting diode, now powers flagship phones, premium televisions, laptops, watches, and gaming monitors, yet the physics inside is quite different from the backlit panels it replaced. This guide explains how OLED displays actually work: the organic layers that emit light when current flows, the transistor backplane that drives millions of subpixels, the subpixel layouts that trade sharpness for longevity, how contrast, HDR, refresh rate, and PWM dimming behave in practice, why burn-in happens and how it is mitigated, and how OLED compares with LCD and the emerging microLED technology.
+
+![Close-up illustration of an OLED panel showing individual red green and blue subpixels glowing against a true black background with thin organic layers visible in cross-section](/images/how-oled-displays-work.jpg)
+
+## The basic idea: pixels that emit their own light
+
+A conventional LCD is a light valve. A backlight — usually LEDs along the edge or behind the panel — produces white light constantly, and liquid crystals twist to let more or less of it through color filters at each pixel. Even a "black" LCD pixel leaks some backlight, which is why dark scenes on LCDs often look gray, especially in a dark room. Local dimming backlights reduce the leak by dimming zones behind dark areas, but zones are far larger than pixels, so bright objects on dark backgrounds can develop halos.
+
+OLED removes the backlight entirely. Each subpixel is a tiny light-emitting diode made from organic — carbon-based — semiconductor materials. Apply current and it glows; cut the current and it emits nothing at all. Black is therefore the absence of light, not blocked light, giving effectively infinite contrast at the pixel level. Because there is no backlight assembly, panels can be extremely thin, and because the emitting layers are deposited on flexible plastic substrates, they can curve, roll, or fold. The same emissive nature creates OLED's characteristic weaknesses: the organic materials degrade with use, each color ages at a different rate, and producing very high brightness requires driving current hard through materials that prefer gentle treatment. Every OLED engineering decision is a negotiation between image quality and material longevity.
+
+## Inside the stack: organic layers and how light is made
+
+An OLED subpixel is a sandwich of thin films, each only tens of nanometers thick, between two electrodes. A transparent anode, commonly indium tin oxide, injects holes — positive charge carriers — while a metal cathode injects electrons. Between them sit several organic layers with specialized jobs: hole and electron transport layers move charges inward, blocking layers keep them from escaping, and at the center an emissive layer hosts dopant molecules where electrons and holes meet. When they recombine, they form an excited state called an exciton, and when that exciton relaxes, it releases energy as a photon. The color of the photon depends on the energy gap of the emissive material, which chemists tune by molecular design to produce red, green, or blue light.
+
+Two families of emissive materials matter. Fluorescent emitters can only harvest singlet excitons, roughly a quarter of those formed, limiting internal efficiency. Phosphorescent emitters, using heavy-metal complexes, harvest both singlet and triplet excitons and approach full internal efficiency, which is why red and green OLEDs are usually phosphorescent. Blue phosphorescence has been the hard problem: blue photons carry more energy, and the excited states involved are energetic enough to break chemical bonds in the emitter and host materials, shortening lifetime. That is why blue subpixels remain the weak link in most panels, and why newer approaches such as thermally activated delayed fluorescence and multi-resonance emitters attract so much research attention. Light extraction is another quiet battle — much of the generated light is trapped inside the layered structure by total internal reflection, so microlens arrays and scattering layers are added to coax more of it out toward the viewer, improving brightness without extra current.
+
+<Callout title="Why blue is the hard color" tone="blue">
+Blue photons carry the most energy, and the excited states that create them can damage the organic molecules themselves. Blue emitters age fastest, which drives subpixel sizing, brightness limits, and much of OLED materials research.
+</Callout>
+
+## Driving millions of subpixels: passive and active matrix
+
+Emitting light is only half the problem; each subpixel must be controlled individually, precisely, and sixty or more times per second. In a passive-matrix OLED, rows and columns of electrodes cross the panel, and a subpixel lights when its row and column are energized. Each row is on for only a fraction of the frame time, so subpixels must be driven with high peak current to reach average brightness, which accelerates aging. Passive matrix survives in small, simple displays, but it does not scale to large, high-resolution panels.
+
+Active-matrix OLED, or AMOLED, places a thin-film transistor circuit at every subpixel. The backplane — the transistor layer — is typically made from low-temperature polycrystalline silicon, known as LTPS, for high mobility in phones, or oxide semiconductors such as IGZO for large televisions and lower power at low refresh rates. Hybrid LTPO backplanes combine both, letting phones vary refresh rate from 1 to 120 hertz to save power when the screen is static. Each pixel circuit stores a voltage on a capacitor and uses transistors to convert it into a controlled current through the OLED. Because transistor characteristics and OLED efficiency drift over time and vary across the panel, compensation circuits measure and correct these differences, either during manufacturing, at power-on, or continuously in the background. Much of what separates a good OLED panel from a mediocre one is invisible: uniformity correction that prevents blotchy grays and visible banding in dark scenes.
+
+## Subpixel layouts: RGB stripe, PenTile, and white OLED
+
+A pixel's color comes from mixing red, green, and blue subpixels, but their arrangement varies. The classic RGB stripe layout places three equal vertical stripes per pixel, as on most LCDs and many OLED laptops and monitors. It gives clean text rendering because operating systems assume this geometry for subpixel anti-aliasing. Phone OLEDs often use PenTile layouts, where each pixel shares subpixels with neighbors — commonly two green subpixels for every red and blue one, arranged in a diamond pattern. Because human vision is most sensitive to green detail, PenTile preserves perceived sharpness while making the fragile red and especially blue subpixels larger, so they can reach required brightness at lower current density and age more slowly. The trade-off appears at low resolutions or under magnification, where text edges can show color fringing.
+
+Large televisions took a different route. Many OLED TVs use white OLED, where every subpixel emits white light from a stacked organic structure and color filters create red, green, and blue, plus an unfiltered white subpixel that boosts brightness. This approach, often called WOLED, simplifies manufacturing at large sizes because the organic layers are deposited uniformly rather than patterned by color, at some cost in color purity and efficiency. A competing approach, QD-OLED, emits blue light from the OLED stack and uses quantum dots to convert part of it to pure red and green, achieving wider color gamut and higher color brightness. Both are answers to the same manufacturing question: how to pattern or convert light at scale without defects that ruin an expensive large panel.
+
+| Layout | Where used | Strength | Trade-off |
+| --- | --- | --- | --- |
+| RGB stripe | Laptops, monitors, some phones | Clean text, full resolution per color | Blue subpixel smallest relative to need |
+| PenTile diamond | Most phones | Larger red and blue, longer life | Color fringing at low density |
+| WOLED with white subpixel | Large TVs | Manufacturable at big sizes, bright | Color filters waste light |
+| QD-OLED | Premium TVs and monitors | Wide gamut, high color volume | Blue OLED stack still ages |
+
+## Contrast, HDR, and brightness
+
+Per-pixel light control gives OLED its signature image quality. Contrast is effectively infinite because black pixels emit nothing, and highlights can sit immediately beside true black with no halo. For high dynamic range content, what matters is not only peak brightness but how brightness is sustained and how colors hold up as luminance rises. OLED televisions typically reach peak highlights in the range of roughly 800 to 2,000 nits on small windows depending on generation and model, while full-screen brightness is much lower because power and heat limits engage. Tandem OLED structures, which stack two emissive units in series, produce roughly twice the light at the same current density, or the same light at half the current, directly extending lifetime — one reason they have spread from automotive displays to tablets and laptops. Automatic brightness limiters reduce output when large areas of the screen are bright, protecting the panel and power supply. This is why OLED excels at movies and games with dark scenes and punchy highlights, while a bright living room showing daytime sports can favor a high-brightness LCD.
+
+## Refresh rate, response time, and PWM dimming
+
+OLED subpixels switch in microseconds, far faster than liquid crystals, so motion clarity is excellent and ghosting is minimal. High refresh rates — 120 hertz on phones and televisions, 240 hertz or more on gaming monitors — combine with that fast response to make scrolling and gaming feel exceptionally fluid. The flip side is that low-frame-rate content can look stuttery, because each frame is held sharply and then replaced instantly, with no slow transition to smooth the jump; televisions add motion interpolation options to compensate, with their own artifacts.
+
+Brightness control introduces another subtlety. OLEDs are often dimmed using pulse-width modulation, or PWM, rapidly switching subpixels on and off and varying the duty cycle. At high brightness the pulses are nearly continuous, but at low brightness some panels use low PWM frequencies that sensitive users perceive as flicker, causing eye strain or headaches. DC dimming instead reduces current continuously, avoiding flicker but risking color shift and uniformity problems at very low levels, because subpixels behave less predictably at tiny currents. Manufacturers blend approaches — DC-like dimming at moderate levels, higher-frequency PWM at low levels — and flicker performance has become a genuine differentiator. If you are sensitive to flicker, checking measured PWM frequency at low brightness is as important as checking peak nits.
+
+<Callout title="Flicker is a specification too" tone="orange">
+Two OLED screens with identical brightness can feel very different at night. Low-frequency PWM dimming bothers some users; high-frequency PWM or DC dimming usually does not. Look for measurements, not just marketing.
+</Callout>
+
+## Burn-in: what it is and how it is fought
+
+Burn-in is uneven aging made visible. Organic emitters lose efficiency as cumulative current passes through them, so subpixels that have worked harder — a static navigation bar, a news channel logo, a game's health bar, the bright elements of a desktop taskbar — gradually become dimmer than their neighbors. The result is a faint ghost of the static element visible on uniform backgrounds. This is different from temporary image retention, a short-lived effect from charge buildup that fades within minutes. True burn-in is permanent because the material itself has changed, and it is differential: a panel used for varied full-screen video ages fairly evenly and shows nothing, while the same panel showing one static interface for thousands of hours can develop visible patterns.
+
+Mitigation operates at every level. Materials improvements and larger blue subpixels slow the underlying decay. Pixel shifting moves the whole image by a few pixels periodically so static edges do not always land on the same subpixels. Logo dimming detects static bright regions and reduces their luminance. Panel refresh cycles run compensation routines during standby, measuring subpixel behavior and adjusting drive to even out differences. Brightness limits and automatic brightness limiting reduce stress during sustained bright static content. Software design helps too: dark mode genuinely saves power and aging on OLED because black pixels draw no current, and interfaces that avoid permanent bright elements age panels more gracefully. For typical mixed use — video, browsing, games with varied scenes — modern OLEDs are expected to last many years before any unevenness is noticeable, but static desktop use at high brightness remains the hardest workload, which is why monitor makers add heatsinks, pixel cleaning cycles, and warranty coverage for burn-in.
+
+## Lifespan, color shift, and what actually wears out
+
+OLED lifetime is usually expressed as the time for luminance to fall to a fraction of its initial value under specified conditions, but users experience aging as color shift as much as dimming. Because blue emitters degrade fastest, an uncompensated panel would drift toward yellow-green over time. Compensation counters this by driving aging subpixels harder, which maintains brightness and white point but consumes headroom and can accelerate further decay. Eventually the panel reaches the limits of correction. In practice, the visible symptoms of age are reduced peak brightness, slight uniformity issues in dark grays, and, in hard-used panels, ghost images of static content.
+
+```text
+How an OLED subpixel makes light
+
+Cathode  (injects electrons)
+   |
+Electron transport layer
+   |
+Emissive layer  <- electrons + holes recombine here,
+   |               releasing photons of a chosen color
+Hole transport layer
+   |
+Anode  (injects holes, transparent)
+   |
+TFT backplane  (transistor circuit sets the current)
+   |
+Substrate  (glass or flexible plastic)
+
+More current = brighter now, faster aging later.
+No current = true black.
+```
+
+## OLED versus LCD and microLED
+
+LCD remains the volume technology: inexpensive, very bright, immune to burn-in, and available in sizes and resolutions OLED cannot yet match economically. Mini-LED backlights with thousands of dimming zones have narrowed the contrast gap considerably, though halos and slower response persist. OLED counters with perfect blacks, viewing angles that hold color and contrast far off-axis, near-instant response, and thin flexible form factors. For phones and premium televisions the market has largely chosen OLED; for bright rooms, static signage, and budget sizes, LCD still wins on practicality.
+
+<Callout title="Choosing between display types" tone="green">
+Pick OLED for dark-room movies, gaming response, and perfect blacks. Pick a bright mini-LED LCD for sunlit rooms and static content. MicroLED offers the best of both, at prices that currently limit it to showcase installations.
+</Callout>
+
+## Conclusion
+
+OLED displays work by making every subpixel its own light source: current through stacked organic layers creates excitons that release photons, a transistor backplane meters that current with per-subpixel precision, and layouts such as PenTile, RGB stripe, WOLED, and QD-OLED balance sharpness, manufacturability, and the fragile blue emitter. The rewards are true blacks, infinite pixel-level contrast, fast response, wide viewing angles, and flexible form factors. The costs are differential aging that can appear as burn-in, brightness that must be managed against heat and longevity, and dimming methods that can flicker for sensitive eyes. Tandem stacks, better blue materials, compensation circuits, and smarter software keep widening the margin. Understanding the emissive nature of the technology — light made on demand, at a small material cost every hour — is the key to choosing an OLED wisely, configuring it well, and enjoying the image quality that made it the premium standard.
+
+## Frequently asked questions
+
+### Why do OLED screens have perfect blacks?
+
+Each subpixel generates its own light, so a black pixel is simply switched off and emits nothing. There is no backlight leaking through, unlike LCD panels, which is why OLED contrast is effectively infinite and dark scenes look truly dark.
+
+### Is burn-in still a problem on modern OLEDs?
+
+It is much less likely with varied content, thanks to better materials, pixel shifting, logo dimming, compensation cycles, and brightness management. The risk concentrates in static, bright elements shown for thousands of hours, such as fixed taskbars or channel logos at high brightness.
+
+### What is the difference between WOLED and QD-OLED?
+
+WOLED panels emit white light and use color filters plus a white subpixel, which suits large television manufacturing. QD-OLED panels emit blue light and convert part of it to red and green with quantum dots, giving wider color gamut and higher color brightness.
+
+### Does dark mode save battery on OLED?
+
+Yes, genuinely. Black pixels draw no current, so dark interfaces use less power and age the panel more slowly than bright ones. The savings depend on how much of the screen is truly black rather than dark gray, and on brightness level.
+
+### What is PWM dimming, and why do some people notice flicker?
+
+Pulse-width modulation controls brightness by switching subpixels on and off rapidly and varying the on-time. At low brightness and low switching frequencies, sensitive users can perceive flicker and feel eye strain. High-frequency PWM or DC dimming reduces this effect.
+
+## Try these free tools
+
+A great display deserves images that do it justice — sharp, correctly sized, and free of heavy compression artifacts. These free tools from MeridianParagon help you prepare photos and graphics for any screen.
+
+- [Image Compressor](https://meridianparagon.com/image-compressor)
+- [Background Remover](https://meridianparagon.com/background-remover)
+- [JPG to WebP](https://meridianparagon.com/jpg-to-webp)
+- [Image Cropper](https://meridianparagon.com/image-cropper)
+- [HEIC to JPG](https://meridianparagon.com/heic-to-jpg)
+
+Compress images without visible quality loss, remove backgrounds for clean product shots, convert to WebP for faster-loading pages, crop to the exact aspect ratio your display or layout needs, and turn HEIC phone photos into universally compatible JPG files.

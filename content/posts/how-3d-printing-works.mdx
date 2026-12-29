@@ -1,0 +1,128 @@
+import { Callout } from '@/components/Callout';
+
+A 3D printer turns a digital model into a physical object by adding material layer by layer, hundreds or thousands of times, until the shape emerges. That simple description covers an astonishing range of machines: a desktop printer melting plastic filament on a kitchen table, a resin printer curing liquid with ultraviolet light, and an industrial system fusing metal powder with lasers to make rocket parts. All of them share the same digital pipeline — design, slice, print, finish — but the physics of how each layer forms differs completely, and those differences decide what materials you can use, how accurate the result is, and what can go wrong. This guide walks through the full journey from a CAD model to a finished part, compares the main printing technologies honestly, explains the materials and settings that matter most, and sets realistic expectations about tolerances and limits compared with traditional manufacturing.
+
+![Illustration of a desktop 3D printer building a layered object on its print bed beside a resin printer and spools of coloured filament, with a sliced model preview on a screen](/images/how-3d-printing-works.jpg)
+
+## The digital pipeline: CAD, mesh, slicer, G-code
+
+Every print begins as geometry. Most functional parts start in computer-aided design software, where the model is defined parametrically — dimensions, constraints, fillets, and holes that can be edited precisely. For printing, that precise solid is exported as a mesh, traditionally an STL file that approximates every curved surface with flat triangles, or increasingly a 3MF file that also carries units, colours, materials, and metadata in a single package.
+
+The mesh then goes to a slicer, the software that converts a three-dimensional shape into a stack of two-dimensional layers and plans every movement of the machine. The slicer decides layer height, wall thickness, internal infill pattern and density, where supports are needed, how fast to move, and how hot to run. Its output is usually G-code, a text file of line-by-line machine instructions inherited from CNC machining: move to this coordinate at this speed, extrude this much material, set this temperature, run the fan at this level. A single print may contain hundreds of thousands of such lines. Understanding that the slicer, not the printer, makes most quality decisions is the first insight of 3D printing: two people with the same machine and model can get very different results purely from slicer settings.
+
+```text
+A few lines of typical FDM G-code
+M104 S210        ; set nozzle temperature to 210 C
+M140 S60         ; set bed temperature to 60 C
+G28              ; home all axes
+G1 Z0.2 F1200    ; move to first layer height
+G1 X40.0 Y40.0 E2.5 F1800   ; extrude a line of filament
+G1 X80.0 Y40.0 E5.0         ; continue extruding
+M106 S255        ; part cooling fan full speed
+```
+
+## FDM: melting and extruding filament
+
+Fused deposition modelling, also called FFF, is the technology most people picture. A spool of thermoplastic filament, usually 1.75 millimetres in diameter, is pushed by a geared extruder into a heated nozzle called the hot end, where it melts at somewhere between 190 and 300 degrees Celsius depending on material. The printer moves the nozzle in X and Y while the bed or gantry steps in Z, laying down a thin bead of molten plastic, typically 0.4 millimetres wide from a standard nozzle, that welds to the layer below as it cools. The first layer is pressed onto a heated bed for adhesion; after that, the part builds upward, one perimeter and infill pattern at a time.
+
+FDM's strengths are cost, material variety, and simplicity. Machines are cheap, filament is cheap, and the process is forgiving enough for beginners. Its weaknesses follow from the physics: layers are visible, strength across layers is weaker than within them because each weld is a partial bond, and overhangs need support because molten plastic cannot float in air. Cooling is a constant balancing act — too little and small features melt into blobs, too much and layers bond poorly or warp. Despite those limits, a well-tuned FDM printer produces genuinely functional brackets, enclosures, jigs, and prototypes, which is why it dominates workshops and classrooms.
+
+## Resin printing: SLA and MSLA
+
+Resin printers take the opposite approach: instead of adding molten material, they solidify liquid photopolymer resin with light. In stereolithography, or SLA, a laser traces each layer's cross-section on the surface of a resin vat. In masked SLA, or MSLA — the design behind most affordable resin printers — an ultraviolet LED array shines through an LCD mask that displays the whole layer at once, curing it in a few seconds. The build plate then lifts, peeling the fresh layer from the vat film, and the cycle repeats. Because an entire layer cures at once, print time depends mostly on height, not on how many objects share the plate.
+
+The reward is resolution. Layer heights of 25 to 50 microns are routine, surface finish is smooth, and fine detail — miniatures, jewellery masters, dental models, intricate mechanisms — far exceeds what FDM can do. The costs are handling and materials. Liquid resin is a skin irritant that demands gloves and ventilation, prints must be washed in isopropyl alcohol or a substitute and then post-cured under UV to reach full strength, and standard resins are brittle compared with FDM plastics, though tough and flexible formulations keep improving. Resin printing is best understood as a precision process with a chemistry workflow attached, rather than a push-button appliance.
+
+<Callout title="Choosing between filament and resin" tone="green">
+Pick FDM for strength, size, low cost, and easy handling. Pick resin for fine detail and smooth surfaces, and accept gloves, washing, and post-curing as part of the process. Many workshops eventually own both, because the technologies complement rather than replace each other.
+</Callout>
+
+## Powder and industrial processes: SLS and beyond
+
+Selective laser sintering, or SLS, spreads a thin layer of polymer powder across a heated chamber and fuses selected regions with a laser. The unfused powder supports the part during printing, so no support structures are needed and complex interlocking shapes print in one piece. Parts are strong and nearly isotropic — similar strength in all directions — because the powder fuses thoroughly at high temperature. The trade-offs are machine cost, powder handling, and a slightly grainy surface. Metal printing extends the same idea: laser powder bed fusion melts metal powder layer by layer to produce titanium or steel parts with internal channels impossible to machine, at costs justified by aerospace and medical applications. Binder jetting glues powder together with inkjet-deposited binder, and material jetting sprays droplets of photopolymer like an inkjet printer, enabling full-colour, multi-material models.
+
+These industrial processes define additive manufacturing at scale: low-volume production without tooling, mass customisation such as hearing aids and dental aligners, and geometries designed for performance rather than mouldability.
+
+| Technology | Material form | Typical layer | Strengths | Weaknesses |
+| --- | --- | --- | --- | --- |
+| FDM / FFF | Thermoplastic filament | 0.1 to 0.3 mm | Cheap, strong, easy | Visible layers, supports needed |
+| MSLA resin | Liquid photopolymer | 0.025 to 0.05 mm | Fine detail, smooth | Brittle, messy, UV post-cure |
+| SLS | Polymer powder | 0.08 to 0.15 mm | No supports, isotropic | Expensive, grainy surface |
+| Metal LPBF | Metal powder | 0.02 to 0.06 mm | Real metal parts | Very expensive, post-machining |
+| Binder jetting | Powder plus binder | 0.05 to 0.2 mm | Fast, full colour | Weak until infiltrated or sintered |
+
+## Materials: PLA, PETG, ABS, TPU, and resins
+
+Material choice shapes everything about an FDM print. PLA is the default beginner filament: it prints at modest temperatures, barely warps, and comes in endless colours, but it softens around 55 to 60 degrees Celsius, so a PLA part in a hot car or near a motor can deform. PETG is tougher and more temperature-resistant, with a slight flex that suits functional parts, though it strings more and sticks aggressively to some bed surfaces. ABS is strong and heat-resistant and can be vapour-smoothed with acetone, but it warps badly without an enclosed, warm chamber and produces noticeable fumes. TPU is a flexible rubber-like filament for gaskets, grips, and cases, printed slowly because pushing a soft strand through an extruder is like pushing rope. Engineering filaments — nylon, polycarbonate, and fibre-filled composites — extend strength and temperature range further, usually demanding hardened nozzles, enclosures, and dry storage, because many polymers absorb moisture from the air and then bubble and weaken during printing.
+
+Resin materials mirror this spread. Standard resins prioritise detail and are brittle; ABS-like and tough resins trade a little detail for impact resistance; flexible resins bend; castable resins burn out cleanly for jewellery casting; dental and medical resins meet specific biocompatibility standards. In both worlds, the honest rule is to choose material from the part's job — temperature, load, flexibility, appearance — and then accept the printing conditions that material demands, rather than forcing a favourite filament onto every problem.
+
+## Layer height, infill, walls, and supports
+
+Four slicer settings dominate quality, speed, and strength. Layer height sets vertical resolution: 0.2 millimetres is a fast default for a 0.4 millimetre nozzle, 0.12 gives visibly smoother curves at roughly double the time, and 0.28 drafts quickly with coarse steps. Wall count — the number of perimeter loops — contributes more to real strength than infill does, because loads travel through the shell; three or four walls make a part dramatically tougher than two. Infill is the internal lattice, with patterns such as grid, gyroid, and honeycomb; 15 to 25 percent suits most parts, and beyond about 40 percent returns diminish sharply while time and material climb. Gyroid infill is popular because it is strong in all directions and prints without crossing its own path.
+
+Supports handle gravity. Any surface that overhangs beyond roughly 45 degrees from vertical needs something beneath it, either the part's own geometry redesigned with chamfers, or sacrificial support material that is removed afterward. Tree supports branch organically and touch the part lightly, suiting resin and detailed FDM work; traditional grid supports are sturdy for large flat overhangs. Orientation ties all of this together: rotating a part changes which faces are smooth, where supports scar the surface, how layer lines align with loads, and how long the print takes. Experienced users spend as much time orienting and supporting as they do choosing settings, because orientation is where design intent meets manufacturing reality.
+
+<Callout title="Strength comes from walls and orientation" tone="blue">
+Raising infill from 20 to 80 percent adds hours and material for modest gain. Adding walls, choosing a good infill pattern, and orienting the part so layers run along the load path usually matter far more — and layer direction is the single biggest factor in whether a printed part snaps.
+</Callout>
+
+## Calibration and tolerances: how accurate is it really
+
+A printer is a measuring instrument that must be calibrated. The essentials are first-layer height, so the initial bead squashes correctly onto the bed; extrusion multiplier or flow rate, so the machine pushes exactly the volume the slicer expects; temperature, tuned per material; and dimensional accuracy, checked by printing a calibration cube or a set of holes and measuring with calipers. Modern machines automate bed levelling with probes and compensate for frame imperfections in firmware, and input shaping uses accelerometers to cancel vibration, allowing faster printing without ringing artifacts on walls. Even so, expectations should be calibrated too. A well-tuned desktop FDM printer holds roughly plus or minus 0.1 to 0.2 millimetres on external dimensions; resin printers do somewhat better on detail but shrink slightly during curing; SLS parts are consistent but powder grain sets a floor. Holes print smaller than modelled, sharp internal corners round off, and mating parts need designed clearance — typically 0.2 to 0.4 millimetres for FDM sliding fits — rather than exact nominal sizes.
+
+Shrinkage and warping are material physics, not machine faults. As each layer cools it contracts, and if contraction forces exceed bed adhesion, corners lift. Enclosures, heated beds, brims, and materials with lower shrinkage all manage this. The practical mindset is design for the process: add fillets instead of sharp corners, chamfer holes, split large parts along flat planes, and print a small test coupon of a critical fit before committing to a ten-hour build. Tolerances in additive manufacturing are achieved by design and verification, not assumed from the CAD model.
+
+## Post-processing: from printed to finished
+
+Few parts are finished when the printer stops. FDM parts need support removal, sometimes sanding, and optionally filling and painting; ABS can be acetone-smoothed to a glossy, layer-free finish, and PLA can be sanded and primed for display models. Resin parts require washing, support removal — ideally after washing and before final curing, when supports snap away cleanly — and UV post-curing, plus time for residual resin to drain from hollow models so they do not crack later. SLS parts are depowdered and may be dyed or vapour-smoothed. Functional parts may need threaded heat-set inserts melted into printed bosses, because printed threads are coarse and wear quickly, or reaming and drilling of holes to exact size. Post-processing is where a print becomes a product, and budgeting time for it separates satisfying results from disappointing ones.
+
+Safety belongs in this section too. FDM printing emits ultrafine particles and, with some materials, volatile compounds, so ventilation or filtration is sensible, especially for ABS. Resin demands nitrile gloves, eye protection, and curing of contaminated waste before disposal; uncured resin should never go down a drain. Hot ends reach temperatures that burn instantly, and enclosed printers still contain moving parts. None of this is onerous, but treating the printer as a small workshop tool rather than a toy is the right frame.
+
+## Limits versus injection moulding and machining
+
+3D printing wins where tooling is the enemy: one-offs, prototypes, customised parts, complex internal geometry, and low volumes where a mould costing thousands cannot be justified. It loses where volume, surface finish, material properties, or unit cost dominate. Injection moulding produces a part in seconds for cents once the steel tool exists, with excellent finish and consistent strength; printing the same part takes an hour and costs dollars. CNC machining delivers metal tolerances of hundredths of a millimetre and true material properties that printed parts approach but rarely match. Printed parts are also anisotropic, can creep under sustained load, and age with heat and ultraviolet exposure depending on material.
+
+The mature view is that additive manufacturing is one process among several, chosen per part. Designers prototype with FDM, validate fit and function, then either mould the final product, machine it, or — increasingly — print it in production when volumes are low or customisation is the point. Understanding the layer principle, the material behaviour, and the tolerance reality lets you make that choice deliberately instead of by enthusiasm.
+
+<Callout title="Design for the process you will use" tone="orange">
+A part designed for injection moulding prints poorly, and a part designed for printing may be impossible to mould. Clearances, wall thickness, overhangs, and orientation are design decisions, not slicer afterthoughts — the best prints start in CAD, not at the printer.
+</Callout>
+
+## Conclusion
+
+3D printing works by slicing a digital model into layers and forming each layer physically — by extruding molten filament, curing resin with light, or fusing powder with lasers. The pipeline from CAD through mesh and slicer to G-code is where most quality is decided, and material choice, layer height, walls, infill, supports, and orientation translate design intent into a real object with known compromises. Calibration and designed clearances deliver realistic tolerances, post-processing turns a raw print into a finished part, and honest comparison with moulding and machining keeps the technology in its proper, powerful role: making the custom, the complex, and the low-volume economically, one layer at a time.
+
+## Frequently asked questions
+
+### How long does a typical 3D print take?
+
+It depends on size, layer height, and technology. A small FDM part may finish in under an hour, a detailed model can take eight to twenty hours, and resin prints are governed mainly by height, often finishing in two to six hours regardless of how many objects share the plate.
+
+### Why do my prints warp or lift off the bed?
+
+Cooling plastic contracts, and the resulting forces can peel corners from the bed, especially with ABS and large flat parts. A heated bed, an enclosure, a brim, clean bed surface, and correct first-layer height all help, as does choosing lower-shrinkage materials such as PLA or PETG.
+
+### How strong are 3D printed parts?
+
+Well-printed FDM parts in PETG or ABS handle real mechanical loads, but strength across layers is lower than within them, so orientation matters. Resin parts are detailed but often brittle unless a tough formulation is used, and SLS nylon parts approach injection-moulded strength most closely.
+
+### Do I need an enclosure for my printer?
+
+For PLA and PETG, usually not. For ABS, ASA, nylon, and polycarbonate, an enclosure that keeps the air warm and still dramatically reduces warping and improves layer bonding, and it also contains fumes and noise. Many modern printers include one as standard.
+
+### What file format should I send to a printing service?
+
+STL works everywhere, but 3MF is preferable when accepted because it preserves units, colours, and material information and avoids common STL errors. Always confirm the model's units and dimensions before ordering, since a scale mistake is the most common cause of unusable parts.
+
+## Try these free tools
+
+Printing involves constant small calculations — scaling models, checking percentages, and preparing reference images and documents. These free tools from MeridianParagon cover those everyday jobs.
+
+- [Length Converter](https://meridianparagon.com/length-converter)
+- [Percentage Calculator](https://meridianparagon.com/percentage-calculator)
+- [Scientific Calculator](https://meridianparagon.com/scientific-calculator)
+- [Image Cropper](https://meridianparagon.com/image-cropper)
+- [JPG to PDF](https://meridianparagon.com/jpg-to-pdf)
+
+Convert model dimensions between millimetres and inches, work out scale percentages before slicing, run quick engineering calculations, crop reference photos for documentation, and bundle images into a PDF to share a build with others.
