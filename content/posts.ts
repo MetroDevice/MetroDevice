@@ -102,6 +102,14 @@ import HowReinforcementLearningWorks from './posts/how-reinforcement-learning-wo
 import HowMicroservicesWork from './posts/how-microservices-architecture-works.mdx';
 import HowEInkDisplaysWork from './posts/how-e-ink-displays-work.mdx';
 import HowCaptchaWorks from './posts/how-captcha-works.mdx';
+import HowDronesWork from './posts/how-drones-work-flight-controllers.mdx';
+import HowFaceRecognitionWorks from './posts/how-face-recognition-works.mdx';
+import HowSpamFiltersWork from './posts/how-spam-filters-work.mdx';
+import HowVirtualMachinesWork from './posts/how-virtual-machines-and-hypervisors-work.mdx';
+import HowRaidStorageWorks from './posts/how-raid-storage-works.mdx';
+import HowSpellCheckersWork from './posts/how-spell-checkers-and-autocorrect-work.mdx';
+import HowSmartHomeMatterWorks from './posts/how-smart-home-matter-and-thread-work.mdx';
+import HowLidarWorks from './posts/how-lidar-works.mdx';
 
 export type Category =
   | 'Artificial Intelligence'
@@ -963,6 +971,70 @@ export const posts: Post[] = [
     description: 'From distorted text to risk scoring, Turnstile and proof-of-work: how human checks evolved, why they frustrate, and what replaces them.',
     category: 'Cybersecurity', date: '2026-12-29', readTime: 14, author: AUTHOR,
     authorInitials: INITIALS, image: '/images/how-captcha-works.jpg', popular: 93, Content: HowCaptchaWorks,
+  },
+  {
+    slug: 'how-drones-work-flight-controllers',
+    tags: ['drones','flight controller','gyroscope','GPS','obstacle avoidance'],
+    title: 'How Drones Work: Flight Controllers, Gyroscopes, GPS and Obstacle Avoidance',
+    description: 'PID loops, IMUs, sensor fusion, GPS hold, obstacle sensing and failsafes: the control system that keeps a quadcopter stable in the air.',
+    category: 'Systems & Hardware', date: '2026-12-30', readTime: 13, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-drones-work-flight-controllers.jpg', popular: 94, Content: HowDronesWork,
+  },
+  {
+    slug: 'how-face-recognition-works',
+    tags: ['face recognition','embeddings','biometrics','privacy','AI'],
+    title: 'How Face Recognition Works: Embeddings, Matching Thresholds, Bias and Privacy',
+    description: 'Detection, alignment, face embeddings, similarity thresholds, liveness checks, demographic bias and the privacy rules around biometric matching.',
+    category: 'Artificial Intelligence', date: '2026-12-30', readTime: 13, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-face-recognition-works.jpg', popular: 95, Content: HowFaceRecognitionWorks,
+  },
+  {
+    slug: 'how-spam-filters-work',
+    tags: ['spam filters','Bayesian','email security','SPF DKIM DMARC','false positives'],
+    title: 'How Spam Filters Work: Bayesian Classifiers, Reputation, Authentication and False Positives',
+    description: 'Content scoring, Bayesian learning, sender reputation, SPF, DKIM, DMARC, greylisting and why good mail sometimes lands in junk.',
+    category: 'Cybersecurity', date: '2026-12-30', readTime: 13, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-spam-filters-work.jpg', popular: 93, Content: HowSpamFiltersWork,
+  },
+  {
+    slug: 'how-virtual-machines-and-hypervisors-work',
+    tags: ['virtual machines','hypervisor','Type 1','Type 2','isolation'],
+    title: 'How Virtual Machines and Hypervisors Work: Type 1 vs Type 2, Snapshots and Isolation',
+    description: 'Hardware virtualization, Type 1 and Type 2 hypervisors, snapshots, live migration, overcommit and how VMs differ from containers.',
+    category: 'Systems & Hardware', date: '2026-12-30', readTime: 13, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-virtual-machines-and-hypervisors-work.jpg', popular: 94, Content: HowVirtualMachinesWork,
+  },
+  {
+    slug: 'how-raid-storage-works',
+    tags: ['RAID','storage','parity','mirroring','data protection'],
+    title: 'How RAID Storage Works: Mirroring, Parity, Rebuilds and Why RAID Is Not a Backup',
+    description: 'RAID 0, 1, 5, 6 and 10 explained: striping, parity maths, rebuild risk, hot spares and why redundancy never replaces backups.',
+    category: 'Data & Databases', date: '2026-12-30', readTime: 13, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-raid-storage-works.jpg', popular: 92, Content: HowRaidStorageWorks,
+  },
+  {
+    slug: 'how-spell-checkers-and-autocorrect-work',
+    tags: ['spell checker','autocorrect','edit distance','language models','NLP'],
+    title: 'How Spell Checkers and Autocorrect Work: Edit Distance, Language Models and Context',
+    description: 'Dictionaries, edit distance, keyboard-aware correction, n-gram and neural language models, personalization and why autocorrect still misfires.',
+    category: 'Artificial Intelligence', date: '2026-12-30', readTime: 13, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-spell-checkers-and-autocorrect-work.jpg', popular: 91, Content: HowSpellCheckersWork,
+  },
+  {
+    slug: 'how-smart-home-matter-and-thread-work',
+    tags: ['smart home','Matter','Thread','Zigbee','IoT'],
+    title: 'How Smart Homes Work: Matter, Thread, Zigbee and the End of Hub Lock-In',
+    description: 'Matter over Thread and Wi-Fi, border routers, mesh networking, local control, commissioning and what interoperability really guarantees.',
+    category: 'Systems & Hardware', date: '2026-12-30', readTime: 13, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-smart-home-matter-and-thread-work.jpg', popular: 93, Content: HowSmartHomeMatterWorks,
+  },
+  {
+    slug: 'how-lidar-works',
+    tags: ['LiDAR','point clouds','SLAM','self-driving','sensors'],
+    title: 'How LiDAR Works: Laser Pulses, Point Clouds, SLAM and Self-Driving Perception',
+    description: 'Time-of-flight ranging, scanning vs flash LiDAR, point clouds, SLAM mapping, sensor fusion and where cameras and radar still win.',
+    category: 'Systems & Hardware', date: '2026-12-30', readTime: 13, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-lidar-works.jpg', popular: 94, Content: HowLidarWorks,
   },
 ];
 
