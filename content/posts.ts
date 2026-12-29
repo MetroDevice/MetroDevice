@@ -86,6 +86,14 @@ import HowDatabaseTransactionsWork from './posts/how-database-transactions-acid-
 import HowCiCdPipelinesWork from './posts/how-ci-cd-pipelines-work.mdx';
 import HowNfcPaymentsWork from './posts/how-nfc-contactless-payments-work.mdx';
 import How3dPrintingWorks from './posts/how-3d-printing-works.mdx';
+import HowDiffusionModelsWork from './posts/how-diffusion-models-generate-images.mdx';
+import HowUnicodeUtf8Works from './posts/how-unicode-and-utf-8-work.mdx';
+import HowAdaptiveStreamingWorks from './posts/how-adaptive-video-streaming-works.mdx';
+import HowOauthOidcWorks from './posts/how-oauth-and-openid-connect-work.mdx';
+import HowDatabaseReplicationWorks from './posts/how-database-replication-works.mdx';
+import HowUsbCWorks from './posts/how-usb-c-works.mdx';
+import HowNoiseCancellingWorks from './posts/how-noise-cancelling-headphones-work.mdx';
+import HowGarbageCollectionWorks from './posts/how-garbage-collection-works.mdx';
 
 export type Category =
   | 'Artificial Intelligence'
@@ -819,6 +827,70 @@ export const posts: Post[] = [
     description: 'From CAD model to physical part: slicing and G-code, FDM vs resin vs SLS printing, materials, layer height, infill, supports, calibration and tolerances.',
     category: 'Systems & Hardware', date: '2026-12-29', readTime: 14, author: AUTHOR,
     authorInitials: INITIALS, image: '/images/how-3d-printing-works.jpg', popular: 92, Content: How3dPrintingWorks,
+  },
+  {
+    slug: 'how-diffusion-models-generate-images',
+    tags: ['diffusion models', 'AI image generation', 'latent space', 'denoising', 'Stable Diffusion'],
+    title: 'How Diffusion Models Generate Images: Noise, Denoising, Latent Space and Guidance Explained',
+    description: 'From pure noise to a finished picture: forward and reverse diffusion, latent space, text conditioning, guidance, samplers and why hands still go wrong.',
+    category: 'Artificial Intelligence', date: '2026-12-29', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-diffusion-models-generate-images.jpg', popular: 95, Content: HowDiffusionModelsWork,
+  },
+  {
+    slug: 'how-unicode-and-utf-8-work',
+    tags: ['Unicode', 'UTF-8', 'encoding', 'emoji', 'text'],
+    title: 'How Unicode and UTF-8 Work: Code Points, Encoding, Emoji and Why Text Breaks',
+    description: 'Code points, UTF-8 byte patterns, grapheme clusters, normalization, emoji sequences and the mojibake bugs every developer eventually meets.',
+    category: 'Programming', date: '2026-12-29', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-unicode-and-utf-8-work.jpg', popular: 93, Content: HowUnicodeUtf8Works,
+  },
+  {
+    slug: 'how-adaptive-video-streaming-works',
+    tags: ['video streaming', 'HLS', 'DASH', 'bitrate', 'buffering'],
+    title: 'How Adaptive Video Streaming Works: HLS, DASH, Bitrate Ladders and Buffering Explained',
+    description: 'How Netflix and YouTube keep playing on bad networks: segmentation, manifests, bitrate ladders, ABR algorithms, buffers and low-latency streaming.',
+    category: 'Web Development', date: '2026-12-29', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-adaptive-video-streaming-works.jpg', popular: 94, Content: HowAdaptiveStreamingWorks,
+  },
+  {
+    slug: 'how-oauth-and-openid-connect-work',
+    tags: ['OAuth', 'OpenID Connect', 'PKCE', 'tokens', 'authentication'],
+    title: 'How OAuth and OpenID Connect Work: Tokens, Flows, PKCE and Sign-In Explained',
+    description: 'Authorization versus authentication: authorization code flow, PKCE, access and ID tokens, scopes, refresh tokens and the mistakes that break sign-in security.',
+    category: 'Cybersecurity', date: '2026-12-29', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-oauth-and-openid-connect-work.jpg', popular: 94, Content: HowOauthOidcWorks,
+  },
+  {
+    slug: 'how-database-replication-works',
+    tags: ['database replication', 'failover', 'consistency', 'replication lag', 'high availability'],
+    title: 'How Database Replication Works: Leaders, Followers, Lag, Failover and Consistency',
+    description: 'Leader-follower and multi-leader replication, replication lag, read-your-writes consistency, failover, split brain and quorum-based designs explained.',
+    category: 'Data & Databases', date: '2026-12-29', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-database-replication-works.jpg', popular: 92, Content: HowDatabaseReplicationWorks,
+  },
+  {
+    slug: 'how-usb-c-works',
+    tags: ['USB-C', 'Power Delivery', 'Thunderbolt', 'Alt Mode', 'cables'],
+    title: 'How USB-C Works: Power Delivery, Alt Mode, Speeds and Why Cables Differ',
+    description: 'One connector, many capabilities: USB Power Delivery negotiation, DisplayPort Alt Mode, Thunderbolt, e-marker chips and why two identical-looking cables behave differently.',
+    category: 'Systems & Hardware', date: '2026-12-29', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-usb-c-works.jpg', popular: 95, Content: HowUsbCWorks,
+  },
+  {
+    slug: 'how-noise-cancelling-headphones-work',
+    tags: ['noise cancelling', 'ANC', 'headphones', 'audio', 'microphones'],
+    title: 'How Noise-Cancelling Headphones Work: Microphones, Anti-Noise, ANC Modes and Limits',
+    description: 'Feedforward, feedback and hybrid ANC, anti-noise phase inversion, transparency mode, wind noise and why voices still leak through.',
+    category: 'Systems & Hardware', date: '2026-12-29', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-noise-cancelling-headphones-work.jpg', popular: 93, Content: HowNoiseCancellingWorks,
+  },
+  {
+    slug: 'how-garbage-collection-works',
+    tags: ['garbage collection', 'memory management', 'runtime', 'memory leaks', 'performance'],
+    title: 'How Garbage Collection Works: Mark-and-Sweep, Generational GC, Pauses and Memory Leaks',
+    description: 'How runtimes reclaim memory automatically: reachability, mark-and-sweep, generational collectors, stop-the-world pauses and leaks GC cannot fix.',
+    category: 'Programming', date: '2026-12-29', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-garbage-collection-works.jpg', popular: 92, Content: HowGarbageCollectionWorks,
   },
 ];
 
