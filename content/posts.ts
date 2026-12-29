@@ -78,6 +78,14 @@ import HowLoadBalancersWork from './posts/how-load-balancers-work.mdx';
 import HowBluetoothWorks from './posts/how-bluetooth-works.mdx';
 import HowAiAgentsWork from './posts/how-ai-agents-work.mdx';
 import HowZeroTrustSecurityWorks from './posts/how-zero-trust-security-works.mdx';
+import HowEmailWorks from './posts/how-email-works-smtp-imap-dkim.mdx';
+import HowTouchscreensWork from './posts/how-touchscreens-work-capacitive.mdx';
+import HowSpeechRecognitionWorks from './posts/how-speech-recognition-works.mdx';
+import HowOledDisplaysWork from './posts/how-oled-displays-work.mdx';
+import HowDatabaseTransactionsWork from './posts/how-database-transactions-acid-work.mdx';
+import HowCiCdPipelinesWork from './posts/how-ci-cd-pipelines-work.mdx';
+import HowNfcPaymentsWork from './posts/how-nfc-contactless-payments-work.mdx';
+import How3dPrintingWorks from './posts/how-3d-printing-works.mdx';
 
 export type Category =
   | 'Artificial Intelligence'
@@ -747,6 +755,70 @@ export const posts: Post[] = [
     description: 'Why the network perimeter died: identity as the perimeter, device trust, microsegmentation, ZTNA, BeyondCorp and a practical zero trust roadmap.',
     category: 'Cybersecurity', date: '2026-12-29', readTime: 14, author: AUTHOR,
     authorInitials: INITIALS, image: '/images/how-zero-trust-security-works.jpg', popular: 94, Content: HowZeroTrustSecurityWorks,
+  },
+  {
+    slug: 'how-email-works-smtp-imap-dkim',
+    tags: ['email', 'SMTP', 'IMAP', 'DKIM', 'DMARC'],
+    title: 'How Email Works: SMTP, IMAP, SPF, DKIM and DMARC Explained',
+    description: 'Inside email delivery: SMTP relay, MX records, IMAP vs POP3, MIME attachments, SPF, DKIM and DMARC authentication, spam filtering and store-and-forward queues.',
+    category: 'Web Development', date: '2026-12-29', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-email-works-smtp-imap-dkim.jpg', popular: 96, Content: HowEmailWorks,
+  },
+  {
+    slug: 'how-touchscreens-work-capacitive',
+    tags: ['touchscreen', 'capacitive', 'multi-touch', 'stylus', 'displays'],
+    title: 'How Touchscreens Work: Capacitive Sensing, Multi-Touch and Palm Rejection Explained',
+    description: 'How your finger talks to glass: projected capacitance grids, mutual vs self capacitance, controller scanning, multi-touch, styluses, palm rejection and latency.',
+    category: 'Systems & Hardware', date: '2026-12-29', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-touchscreens-work-capacitive.jpg', popular: 93, Content: HowTouchscreensWork,
+  },
+  {
+    slug: 'how-speech-recognition-works',
+    tags: ['speech recognition', 'ASR', 'Whisper', 'transcription', 'AI'],
+    title: 'How Speech Recognition Works: From Sound Waves to Text With Modern AI',
+    description: 'From microphone to transcript: sampling, spectrograms, acoustic and language models, Whisper-style Transformers, streaming, diarization, word error rate and privacy.',
+    category: 'Artificial Intelligence', date: '2026-12-29', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-speech-recognition-works.jpg', popular: 95, Content: HowSpeechRecognitionWorks,
+  },
+  {
+    slug: 'how-oled-displays-work',
+    tags: ['OLED', 'displays', 'HDR', 'burn-in', 'microLED'],
+    title: 'How OLED Displays Work: Self-Lit Pixels, True Blacks, Burn-In and Brightness',
+    description: 'Why OLED blacks are truly black: organic emissive layers, TFT backplanes, subpixel layouts, HDR brightness, PWM dimming, burn-in and OLED vs LCD vs microLED.',
+    category: 'Systems & Hardware', date: '2026-12-29', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-oled-displays-work.jpg', popular: 94, Content: HowOledDisplaysWork,
+  },
+  {
+    slug: 'how-database-transactions-acid-work',
+    tags: ['database transactions', 'ACID', 'MVCC', 'isolation levels', 'WAL'],
+    title: 'How Database Transactions Work: ACID, Isolation Levels, Locks and WAL Explained',
+    description: 'The guarantees behind every database write: ACID properties, write-ahead logs, MVCC snapshots, isolation levels, anomalies, deadlocks and distributed transactions.',
+    category: 'Data & Databases', date: '2026-12-29', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-database-transactions-acid-work.jpg', popular: 92, Content: HowDatabaseTransactionsWork,
+  },
+  {
+    slug: 'how-ci-cd-pipelines-work',
+    tags: ['CI/CD', 'DevOps', 'deployment', 'automation', 'testing'],
+    title: 'How CI/CD Pipelines Work: Builds, Tests, Artifacts and Safe Deployments',
+    description: 'How code reaches production safely: continuous integration, test stages, artifacts, environments, blue-green and canary deploys, secrets, rollback and DORA metrics.',
+    category: 'Programming', date: '2026-12-29', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-ci-cd-pipelines-work.jpg', popular: 93, Content: HowCiCdPipelinesWork,
+  },
+  {
+    slug: 'how-nfc-contactless-payments-work',
+    tags: ['NFC', 'contactless payments', 'EMV', 'tokenization', 'secure element'],
+    title: 'How NFC and Contactless Payments Work: Antennas, Tokens and Secure Elements',
+    description: 'Tap to pay explained: 13.56 MHz inductive coupling, ISO 14443, EMV contactless flow, tokenization, dynamic cryptograms, secure elements and relay attack defenses.',
+    category: 'Cybersecurity', date: '2026-12-29', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-nfc-contactless-payments-work.jpg', popular: 94, Content: HowNfcPaymentsWork,
+  },
+  {
+    slug: 'how-3d-printing-works',
+    tags: ['3D printing', 'FDM', 'resin printing', 'slicing', 'materials'],
+    title: 'How 3D Printing Works: FDM, Resin, Slicing, Materials and Tolerances Explained',
+    description: 'From CAD model to physical part: slicing and G-code, FDM vs resin vs SLS printing, materials, layer height, infill, supports, calibration and tolerances.',
+    category: 'Systems & Hardware', date: '2026-12-29', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-3d-printing-works.jpg', popular: 92, Content: How3dPrintingWorks,
   },
 ];
 
