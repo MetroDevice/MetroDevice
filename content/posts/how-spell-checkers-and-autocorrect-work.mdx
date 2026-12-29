@@ -1,0 +1,110 @@
+import { Callout } from '@/components/Callout';
+
+Type a word slightly wrong on almost any device and something quietly intervenes: a red underline appears, a suggestion bar offers the word you probably meant, or the text simply changes itself before your eyes — sometimes helpfully, sometimes into a word you never intended, to the amusement of everyone who has received an autocorrected message. Spell checkers and autocorrect feel like minor conveniences, but underneath they are a compact tour of computer science: dictionaries and data structures, edit distance algorithms, probability models of language, keyboard geometry, and, increasingly, neural networks that read whole sentences before judging a single word. This guide explains how these systems decide that a word is wrong, how they rank the corrections they offer, why context transformed them from dictionary lookup into language understanding, and why they still occasionally insist that a perfectly good name or technical term must be something else entirely.
+
+![Illustration of a smartphone keyboard with glowing blank tiles flowing toward a document under a magnifying glass, with empty suggestion bubbles floating above](/images/how-spell-checkers-and-autocorrect-work.jpg)
+
+## From word lists to language models: a short history
+
+The earliest spell checkers, appearing in word processors in the late 1970s and early 1980s, were gloriously simple: a list of correctly spelled words and a lookup. If your word was in the list, it passed; if not, it was flagged. Suggestions, when offered at all, came from crude similarity measures. Dictionaries were small because memory was expensive, which meant technical terms, names, and perfectly ordinary words outside the list were flagged constantly, training a generation of users to ignore the squiggly line.
+
+Two ideas changed everything. The first was better candidate generation: instead of scanning a dictionary, generate plausible corrections from the mistyped word itself and check which ones exist. The second was probability. Drawing on decades of research in speech recognition and natural language processing, engineers began asking not just "which dictionary words are close to this typo?" but "which word did this person most likely intend, given how often each candidate is used and what the surrounding words are?" That shift — from membership testing to probabilistic inference — is the foundation of every modern checker, from the one in your word processor to the keyboard on your phone.
+
+## Step one: deciding a word is wrong
+
+Detection sounds trivial but hides subtleties. A checker must tokenize text into words, handling punctuation, contractions, hyphenated compounds, numbers, URLs, and code. It must decide whether capitalization is meaningful — a capitalized unknown word mid-sentence might be a name, while the same word in lowercase is likely a typo. It must cope with words that are valid in one language or dialect and wrong in another, and with morphology: in English, a dictionary entry for "run" must also bless "runs," "running," and "runner," or the list explodes. Real systems therefore store stems plus affix rules, the approach pioneered by the open-source Hunspell checker used in browsers and office suites, or they learn word forms from large corpora.
+
+Detection also has a famous blind spot: real-word errors. "Their going to the park" contains no misspelled word, yet it is wrong. A pure dictionary checker sails past it. Catching such errors requires context — a language model that notices "their" is unlikely before a verb — which is why modern grammar checkers and phone keyboards look at neighboring words, while simple red-underline checkers mostly do not. Conversely, names, slang, brand terms, and new coinages are non-words to the dictionary and get flagged even when spelled exactly as intended. Every personal dictionary you have ever added a word to exists because of this tension.
+
+## Step two: generating candidates with edit distance
+
+Once a word is flagged, the system needs candidate corrections. The classic measure of closeness is Levenshtein edit distance: the minimum number of single-character insertions, deletions, substitutions, or (in the Damerau variant) transpositions of adjacent letters needed to turn the typo into the candidate. "Teh" to "the" is one transposition. "Recieve" to "receive" is one transposition as well. "Speling" to "spelling" is one insertion. Most human typos are within one or two edits of the intended word, so searching that neighborhood finds the answer with high probability.
+
+Naively comparing the typo against every dictionary word is wasteful. Clever systems invert the problem. Peter Norvig's well-known spelling corrector generates all strings within one edit of the typo, keeps those that are real words, and only if none exist tries two edits. Modern libraries such as SymSpell precompute deletions of dictionary words into a hash index, so correction becomes a handful of hash lookups — fast enough to check as you type, even on a phone. Other systems use tries, BK-trees, or finite-state transducers that walk the dictionary while tracking edit distance, pruning branches that exceed the budget. The data structure differs, but the goal is identical: find every plausible correction in milliseconds.
+
+```text
+Edit distance in action: typo "recieve"
+- transposition:  receive   (swap i and e)      distance 1
+- substitution:   relieve   (c -> l)            distance 1
+- deletion:       recive    (not a word)        distance 1
+- insertion:      reciever  (rare, not standard) distance 1
+
+Candidates that are real words: receive, relieve.
+Context and frequency must now decide between them.
+```
+
+<Callout title="Edit distance measures typing, not meaning" tone="blue">
+Two candidates can be equally close in edits and wildly different in plausibility. Edit distance tells the system what your fingers might have done; frequency and context tell it what you probably meant. Good correctors combine both instead of trusting either alone.
+</Callout>
+
+## Step three: ranking by frequency and context
+
+Candidate generation produces a list; ranking picks the winner. The first signal is unigram frequency: how common is each candidate in real text? All else equal, "the" beats "teh"-adjacent rarities because people type common words far more often. The second signal is context, captured by n-gram language models that estimate how likely a word is given its neighbors. "I will receive the package" is a probable sequence; "I will relieve the package" is not, even though both candidates were one edit away. Classic systems used bigram and trigram counts gathered from enormous text corpora, smoothed so that unseen combinations get small but non-zero probabilities.
+
+Modern keyboards and writing assistants go further with neural language models — the same family of technology behind predictive text and large language models, scaled down to run on-device. A small transformer or recurrent network reads the preceding words (and sometimes the following ones, in a word processor re-checking a finished sentence) and produces a probability distribution over what word belongs here. Combined with an error model — how likely is this typo given that intended word, considering keyboard layout and common letter confusions — the system computes a posterior probability for each candidate and picks the best. This Bayesian framing, balancing "what people usually write" against "what your fingers plausibly did," is the theoretical heart of autocorrect.
+
+Keyboard geometry deserves special mention. On a phone, most errors are not spelling ignorance but fat-finger slips: tapping a neighboring key, or missing the space bar and merging two words. Phone keyboards therefore model touch coordinates, not just letters, widening or shifting invisible key boundaries based on the predicted next letter. They also handle swipe typing, matching the path of your finger across the keyboard against word shapes. And they learn: names you type repeatedly, your slang, your bilingual habits all get absorbed into a personal language model, which is why a new phone feels clumsy for a week and then seems to read your mind — and why it occasionally autocorrects a rare word into a frequent one you did not want.
+
+| Component | Question it answers | Classic technique | Modern technique |
+| --- | --- | --- | --- |
+| Detection | Is this a real word? | Dictionary lookup with affix rules | Corpus vocabulary plus context checks |
+| Candidate generation | What might you have meant? | Edit-distance search | Deletion indexes, tries, transducers |
+| Error model | How do typos happen? | Uniform edit costs | Keyboard geometry, touch coordinates |
+| Language model | What fits this sentence? | N-gram frequencies | On-device neural networks |
+| Personalization | What do you usually write? | User dictionary | Adaptive personal language model |
+
+## Autocorrect versus suggestion: when to intervene
+
+Spell checkers underline and suggest; autocorrect acts. That difference in agency explains most user frustration. A suggestion you ignore costs nothing, but an automatic replacement that guesses wrong changes your meaning, sometimes embarrassingly, and may go unnoticed until after sending. Designers therefore tune thresholds: replace automatically only when confidence is very high, offer suggestions when it is moderate, and stay silent when unsure. Words with apostrophes, capitalized words, and words you have typed before are treated more cautiously, because they are likelier to be intentional. The famous "ducking" problem — a common profanity repeatedly corrected to a waterfowl — was a deliberate choice by manufacturers to avoid suggesting profanity, later relaxed as systems learned from individual users rather than censoring everyone.
+
+There is also a subtle feedback loop. When autocorrect fixes a word silently, users type faster and check less, which increases reliance on the corrector, which makes its failures more surprising. When it fails repeatedly on a name or technical term, users either add the word to their dictionary, disable autocorrect entirely, or develop superstitious workarounds. The best systems earn trust by being conservative: fixing the obvious, suggesting the plausible, and leaving the merely unusual alone.
+
+## Beyond English: scripts, morphology, and transliteration
+
+Everything above is harder outside English. Languages with rich morphology — Finnish, Turkish, Arabic — generate enormous numbers of valid word forms from each root, so checkers need morphological analyzers rather than word lists. Scripts without spaces, such as Chinese and Japanese, require segmentation before checking can even begin. Languages written in multiple scripts add transliteration layers: a Bengali speaker may type phonetically in Latin letters and expect correct Bengali script out, which is a conversion problem layered on top of correction, with its own ambiguities — one Latin spelling can map to several legitimate Bengali words depending on context. Legacy encodings complicate things further; decades of Bengali documents were produced in the Bijoy encoding rather than Unicode, so modern tools must convert between the two before any checking or searching works at all. A good multilingual keyboard is therefore part dictionary, part grammar, part transliterator, and part historian of encoding standards.
+
+## Where the technology is heading
+
+The trajectory is from correction after the fact toward assistance during composition. Grammar and style checkers already rewrite whole sentences; large language models can proofread with an understanding of tone and intent that n-gram models never had. On-device models keep growing more capable while preserving privacy, since keystrokes are among the most sensitive data a device holds. At the same time, the core algorithms have not been replaced so much as wrapped: edit distance still generates candidates, frequency still breaks ties, and the Bayesian balance between error model and language model still decides. The red underline you see today is the visible tip of seventy years of ideas about how humans make mistakes and how machines can politely guess what they meant.
+
+<Callout title="Your keyboard is a probability machine" tone="green">
+Every suggestion is a bet: this word, given your typo, your sentence, and your history, is the most likely thing you intended. When autocorrect surprises you, it is not being stubborn — it is revealing the odds it computed. Teaching it your names and terms changes those odds in your favor.
+</Callout>
+
+## Frequently asked questions
+
+### What is edit distance, in simple terms?
+
+It is the smallest number of single-letter changes — insertions, deletions, substitutions, or swaps of neighboring letters — needed to turn one word into another. Most typos are within one or two edits of the intended word, so checkers search that neighborhood for candidates.
+
+### Why does autocorrect change correct words into wrong ones?
+
+Because it ranks candidates by probability, and a common word can outscore the rare word you actually typed if the two are close in spelling and the context model is weak. Adding the word to your personal dictionary, or typing it repeatedly so the keyboard learns it, usually stops the unwanted correction.
+
+### How do phone keyboards handle swipe typing?
+
+They record the path of your finger across the keys and compare its shape against the shapes of dictionary words, scoring matches by path similarity and word frequency. Context from previous words helps disambiguate words with similar shapes.
+
+### Why do spell checkers miss errors like "their" instead of "there"?
+
+Because both are correctly spelled dictionary words. Catching real-word errors requires a language model that judges whether the word fits the sentence, which grammar checkers and modern keyboards do but simple dictionary checkers do not.
+
+### Does my keyboard send my typing to the cloud?
+
+It depends on the keyboard and settings. Major mobile keyboards do most correction on-device, and personalization data is typically stored locally or encrypted. Third-party keyboards vary widely, so check permissions and privacy policies before installing one, since a keyboard can see everything you type.
+
+### How does phonetic typing in another language work?
+
+You type sounds using Latin letters and a transliteration engine maps them to the target script, using rules and a dictionary to resolve ambiguities. For Bengali, tools convert phonetic input to Unicode text, and separate converters translate legacy Bijoy-encoded documents into modern Unicode so they can be searched and edited.
+
+## Try these free tools
+
+Writing across languages and scripts is easier with the right converters at hand. These free MeridianParagon tools run in your browser:
+
+- [Bangla Phonetic Typing](https://meridianparagon.com/bangla-phonetic-typing) — type Bengali phonetically with Latin letters and get proper Bengali script.
+- [Bijoy to Unicode Converter](https://meridianparagon.com/bijoy-to-unicode-converter) — convert legacy Bijoy-encoded Bengali text into modern Unicode.
+- [Unicode to Bijoy Converter](https://meridianparagon.com/unicode-to-bijoy-converter) — convert Unicode Bengali back to Bijoy when older software requires it.
+- [Bangla Font Preview](https://meridianparagon.com/bangla-font-preview) — preview how Bengali text looks in different fonts before publishing.
+- [Number to Words](https://meridianparagon.com/number-to-words) — spell out numbers in words for documents, cheques, and formal writing.
+
+Type naturally, let the algorithms guess, and keep the final say — that is the modern writing bargain.

@@ -1,0 +1,122 @@
+import { Callout } from '@/components/Callout';
+
+Your phone unlocks when you glance at it. An airport gate opens without a boarding pass scan. A photo app quietly groups thousands of pictures by the people in them, and a doorbell camera announces that a familiar visitor is outside. Behind each of these moments sits face recognition: software that turns a pattern of light on a sensor into a mathematical description of a face, then compares that description against others to decide whether two faces belong to the same person. This guide explains how face recognition actually works in 2026, from detection and alignment through embeddings and cosine similarity to liveness checks, demographic differentials, and the legal rules now reshaping where and how it may be deployed.
+
+![Abstract illustration of a glowing facial landmark mesh dissolving into flowing embedding vectors against a deep navy background](/images/how-face-recognition-works.jpg)
+
+## Detection and alignment: finding the face first
+
+Recognition cannot begin until the system knows where a face is. Face detection scans an image and outputs bounding boxes around candidate faces, usually with a confidence score for each. Early detectors used hand-crafted features — the Viola-Jones cascade of 2001 looked for patterns of light and dark rectangles corresponding to eyes, nose bridge, and cheeks — but modern systems use convolutional neural networks trained on millions of annotated faces.
+
+Landmarks are the next essential step. A landmark model locates key points — eye centers or corners, nose tip, mouth corners, jaw contour, sometimes 68 or 468 points across the whole face. Alignment uses those points to warp the face into a canonical pose: eyes level, face centered, scale normalized, often cropped to a fixed size such as 112 by 112 pixels. This geometric normalization matters enormously. Without it, the recognition network must spend its capacity learning that a tilted, off-center face is the same person as an upright one. With it, variation due to pose and framing is reduced before identity encoding begins, and accuracy rises across the board.
+
+## Embeddings: turning a face into a vector
+
+The heart of modern face recognition is the embedding, a fixed-length list of numbers — commonly 128, 256, or 512 dimensions — produced by a deep neural network. The network is trained so that embeddings of the same person cluster close together while embeddings of different people sit far apart, regardless of lighting, expression, age within limits, or camera.
+
+An embedding is not a photograph, and it cannot simply be reversed into one, but it is still biometric data: it is derived from your body, it is stable enough to identify you across contexts, and research has shown that approximate face reconstruction from embeddings is possible. Training data shapes everything the embedding can represent. A model trained mostly on one demographic group, one age range, or studio-quality portraits will encode other faces less distinctly, a fact that returns later when we discuss bias.
+
+```text
+The face recognition pipeline, end to end
+1. Capture    -> camera frame or uploaded photo
+2. Detect     -> bounding box + confidence for each face
+3. Align      -> landmarks warp face to canonical pose
+4. Embed      -> network outputs a 512-dimension vector
+5. Compare    -> cosine similarity against stored vectors
+6. Decide     -> score above threshold = match, else no match
+7. Act        -> unlock, admit, flag for human review, or reject
+```
+
+## Matching: cosine similarity, 1:1 verification and 1:N identification
+
+Once faces are vectors, comparison becomes geometry. The standard measure is cosine similarity, the cosine of the angle between two embedding vectors, ranging from -1 for opposite directions through 0 for unrelated vectors to 1 for identical direction. Because embeddings are typically normalized to unit length, cosine similarity reduces to a dot product, which is fast to compute and easy to accelerate on GPUs and neural processors. Euclidean distance is the main alternative and behaves similarly on normalized vectors; the choice matters less than the quality of the embeddings and the threshold applied afterward.
+
+Two matching modes dominate. In 1:1 verification, the system compares a live capture against a single claimed identity: is this the phone's owner, the passport holder, the employee whose badge was just tapped? In 1:N identification, a probe face is searched against a gallery of many enrolled faces to ask who this person is, or whether they appear on a watchlist at all. Identification is statistically harder. Every additional gallery entry is another chance for a false match, so a threshold that works for unlocking a phone can produce a flood of false alarms when searching a database of millions.
+
+<Callout title="Verification is not identification" tone="blue">
+Unlocking your own phone is 1:1 verification against one enrolled template, with you cooperating. Searching a crowd against a watchlist is 1:N identification, where error rates grow with gallery size and subjects may not know they are being scanned. Accuracy numbers from one mode say little about the other.
+</Callout>
+
+## Thresholds, FAR and FRR: every system chooses its errors
+
+A similarity score is not a decision. Somewhere, a threshold converts scores into match or no-match, and setting that threshold is a policy choice disguised as a number. Lower the threshold and more genuine users get through, but more impostors do too. Raise it and impostors are rejected while genuine users are increasingly turned away. Two rates describe the trade-off. The false accept rate, or FAR, is the proportion of impostor comparisons incorrectly accepted. The false reject rate, or FRR, is the proportion of genuine comparisons incorrectly rejected. Plotting one against the other across thresholds gives the receiver operating characteristic curve, and the point where the two rates are equal is sometimes quoted as a single summary figure, though real deployments rarely operate exactly there.
+
+Context decides which error hurts more. A phone unlock can tolerate a somewhat higher false reject rate — you simply try again or type a PIN — while demanding an extremely low false accept rate, because a stranger unlocking your phone is a security failure. A border e-gate balances throughput against security with officers nearby to resolve failures. A watchlist alert that triggers a police stop carries a different cost again: a false accept can mean an innocent person detained, so thresholds, candidate review, and corroborating evidence matter more than raw speed.
+
+| Concept | Meaning | Why it matters |
+| --- | --- | --- |
+| Embedding | Fixed-length numeric vector encoding a face | Enables fast geometric comparison |
+| Cosine similarity | Angle-based closeness of two embeddings | The usual match score, from -1 to 1 |
+| 1:1 verification | Compare against one claimed identity | Phone unlock, passport e-gates |
+| 1:N identification | Search a gallery for a match | Watchlists, photo grouping, deduplication |
+| FAR | Impostors incorrectly accepted | Security risk when too high |
+| FRR | Genuine users incorrectly rejected | Usability and exclusion risk when too high |
+| Threshold | Score cutoff for declaring a match | A policy choice balancing both errors |
+
+## Liveness and presentation attack detection
+
+A recognition system that accepts a photograph of a face is not recognizing a person; it is recognizing a picture. Presentation attacks include printed photos, screen replays, masks, and increasingly convincing synthetic video. Liveness detection, also called presentation attack detection, tries to confirm that a live human is present at capture time. Passive methods analyze texture, reflections, depth cues, and subtle motion. Active methods ask the user to turn their head, blink, smile, or read a phrase. Hardware helps enormously: structured-light and time-of-flight depth sensors, as used in premium phone face unlock, measure three-dimensional geometry that a flat photo cannot reproduce, and infrared imaging defeats many printed and screen-based attacks.
+
+No liveness method is perfect, and each imposes costs. Active challenges burden users with disabilities and fail in poor light. Passive AI-based checks can be fooled by high-quality masks or injected video that bypasses the camera entirely — a growing concern as deepfake tools improve and attackers shift from holding up photos to feeding synthetic streams directly into software.
+
+## Bias and demographic differentials
+
+Face recognition does not perform equally for everyone, and the evidence is extensive. Landmark studies, including the Gender Shades research by Joy Buolamwini and Timnit Gebru and NIST's demographic effects reports, found higher error rates for women, for younger and older people, and for several racial and ethnic groups, with the size and direction of differentials varying by algorithm and operating threshold. The causes are layered: training datasets that under-represent some populations, image quality differences, enrollment photos taken under worse conditions, and thresholds tuned on aggregate performance that hide subgroup failures.
+
+Two subtleties matter for honest discussion. First, differentials are not destiny; the best-performing modern algorithms show far smaller gaps than systems from a decade ago, and careful dataset curation, balanced training, and per-deployment evaluation can reduce them further. Second, aggregate accuracy can coexist with unacceptable subgroup performance, especially in 1:N identification where false positives concentrate on people whose faces the system encodes less distinctly. Responsible deployment therefore requires disaggregated testing on populations resembling those actually scanned, published error rates by group, human review before consequential action, and a redress path for people wrongly flagged.
+
+<Callout title="Ask for errors by group, not just overall" tone="green">
+A single accuracy figure can hide large differences between demographic groups. Before trusting any system, ask for false accept and false reject rates broken down by age, sex, and ancestry, measured at the actual operating threshold on images resembling your deployment conditions.
+</Callout>
+
+## Privacy, consent and regulation
+
+A face is unlike a password. You cannot change it after a breach, you display it in public, and it can be captured at a distance without cooperation or knowledge. Those properties make face recognition uniquely sensitive, and regulators have responded accordingly. The European Union's AI Act classifies many biometric identification uses as high-risk or prohibited, sharply restricting real-time remote biometric identification in public spaces with narrow exceptions. In the United States, state laws such as Illinois' Biometric Information Privacy Act require informed written consent before collecting face geometry and have produced substantial litigation, while cities have debated or enacted bans on government use. Other jurisdictions encourage deployment for security and convenience, creating a patchwork that multinational vendors must navigate.
+
+Consent is the dividing line in most ethical frameworks. Unlocking your own phone with a template that never leaves the device is one thing; scraping billions of photos from the web to build a searchable face database, as Clearview AI famously did, is another, and it drew bans, fines, and lawsuits across multiple countries. Retention matters as much as collection: how long templates are stored, who can query them, whether searches are logged and audited, and whether data collected for one purpose can be repurposed for another.
+
+## On-device versus cloud recognition
+
+Where recognition runs shapes its privacy and performance. On-device systems, exemplified by Apple's Face ID and Android face unlock implementations, store templates in a secure enclave or trusted execution environment, compare locally, and never transmit the template. This gives fast, offline operation and strong privacy, but limits gallery size and model updates to what the hardware supports. Cloud recognition can search enormous galleries, update models centrally, and serve thin clients, at the cost of transmitting images or embeddings over networks, concentrating sensitive data in attractive breach targets, and enabling function creep from verification into identification.
+
+## Using face recognition responsibly
+
+Face recognition is neither inherently liberating nor inherently oppressive; it is a measurement tool whose consequences follow from accuracy, context, and governance. The same embedding mathematics that unlocks a phone for a person who cannot type a PIN can also track protesters. Practical responsibility looks like this: prefer 1:1 verification over 1:N identification where possible, keep templates on-device, obtain genuine consent, test and publish demographic error rates, set thresholds for the actual cost of errors, require human corroboration before consequential action, log every search, and provide notice and redress. For individuals, awareness helps too: understand which apps group your photos, review biometric settings on your devices, and treat enrollment in face-based systems as the durable decision it is, because unlike a password, your face cannot be rotated after a leak.
+
+## Frequently asked questions
+
+### How does face recognition differ from face detection?
+
+Detection finds faces in an image and draws boxes around them; it does not say whose faces they are. Recognition goes further, aligning each detected face, encoding it as an embedding, and comparing that embedding against stored templates to verify or identify the person.
+
+### What is a face embedding, in simple terms?
+
+It is a list of numbers, often 512 of them, that a neural network produces from a face image. Faces of the same person produce lists that point in similar directions, while different people produce dissimilar lists, so identity comparison becomes a geometry problem solved with cosine similarity.
+
+### Why do thresholds cause both false accepts and false rejects?
+
+Similarity scores for genuine and impostor pairs overlap. A threshold must cut through that overlap, so some impostors score above it and some genuine users score below it. Moving the threshold trades one error for the other; it cannot eliminate both unless the embeddings themselves improve.
+
+### Is face recognition biased?
+
+Measured error rates differ across demographic groups for many systems, with NIST and academic studies documenting differentials by sex, age, and ancestry. The best modern algorithms have narrowed these gaps considerably, but they have not vanished, which is why disaggregated testing and human review remain essential.
+
+### Can someone unlock my phone with a photo of me?
+
+On phones with depth-sensing face unlock and proper liveness checks, a flat photo generally fails because the system measures three-dimensional structure and infrared detail. Simpler camera-only systems are weaker, so check whether your device uses depth hardware and keep a strong passcode as fallback.
+
+### Where is my face template stored?
+
+For consumer phone unlock, the template typically stays in a secure enclave on the device and is never uploaded. Cloud services, workplace access systems, and government databases vary widely, so read the privacy notice for where templates live, who can search them, and how deletion works.
+
+## Try these free tools
+
+Working with face photos and profile images of your own? These free MeridianParagon tools run in your browser and help you prepare images safely:
+
+- [Add Watermark to Image](https://meridianparagon.com/add-watermark-to-image) — mark your photos before sharing them publicly.
+- [Round Image](https://meridianparagon.com/round-image) — crop profile pictures into clean circular avatars.
+- [Image to PDF](https://meridianparagon.com/image-to-pdf) — combine images into a single PDF document.
+- [JPG to PNG](https://meridianparagon.com/jpg-to-png) — convert JPEG photos to PNG format instantly.
+- [PNG to WebP](https://meridianparagon.com/png-to-webp) — shrink PNG images into efficient WebP files for the web.
+
+Your face is yours — share its images on your own terms, with tools that respect that choice.

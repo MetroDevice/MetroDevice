@@ -1,0 +1,119 @@
+import { Callout } from '@/components/Callout';
+
+Every morning, billions of unwanted messages try to reach your inbox — and almost none of them do. Industry estimates consistently put spam at roughly half of all email sent worldwide, yet a well-run mailbox shows you only a trickle of it, while the legitimate messages you actually want arrive within seconds. That quiet miracle is performed by spam filters: layered systems that judge every incoming message on who sent it, how it was sent, what it contains, where its links lead, and how similar messages have behaved before. No single test decides. Modern filtering is a risk-scoring pipeline that combines cryptographic authentication, sender reputation, machine-learning classifiers descended from 1990s Bayesian statistics, content and URL analysis, and behavioral signals gathered across millions of mailboxes. Understanding how these layers fit together explains both why spam rarely reaches you and why, occasionally, an important message vanishes into the junk folder — the false positive that every filter designer fears more than the spam that slips through.
+
+![Illustration of glowing email envelopes passing through a translucent digital filter shield, with suspicious messages deflected away from a bright inbox](/images/how-spam-filters-work.jpg)
+
+## The journey of a message: where filtering happens
+
+Filtering begins before a message is even accepted. When a sending server connects to a receiving server over SMTP, the receiver already knows the connecting IP address and can consult blocklists, check whether the IP has a proper reverse DNS record, and observe how the sender behaves during the handshake — does it greet politely, wait its turn, and follow the protocol, or does it blast commands like a crude bot? Many providers reject obviously abusive connections outright, saving the cost of receiving the message at all. Messages that pass this first gate are then examined in full: headers, body, attachments, and links. Finally, even after delivery, filters keep learning — if thousands of users report a message as spam, similar messages still in flight can be pulled from inboxes retroactively.
+
+This layered design reflects an economic reality. Rejecting mail at connection time is cheap; running deep content analysis is expensive. So filters apply cheap, high-confidence tests first and reserve heavyweight machine learning for messages that survive. The result is a funnel: most bulk abuse dies at the perimeter, and human attention is spent only on the ambiguous remainder.
+
+## Authentication: SPF, DKIM, and DMARC
+
+The foundation of modern filtering is proving that a message really comes from the domain it claims. Three complementary standards do this work, and together they are now effectively mandatory for anyone sending mail at scale.
+
+**SPF (Sender Policy Framework)** lets a domain publish, in DNS, a list of servers authorized to send mail on its behalf. When a message arrives, the receiver checks whether the connecting IP is on that list. SPF is simple but brittle: it breaks when mail is forwarded, because the forwarding server is not on the original sender's list, and it authenticates the envelope sender rather than the address you see.
+
+**DKIM (DomainKeys Identified Mail)** adds a cryptographic signature. The sending server signs selected headers and a hash of the body with a private key; the receiver fetches the matching public key from DNS and verifies that the message was not altered in transit and that the signing domain took responsibility for it. DKIM survives forwarding as long as the signed parts are unchanged, which makes it the workhorse of authentication.
+
+**DMARC (Domain-based Message Authentication, Reporting and Conformance)** ties the two together and adds policy. A domain owner publishes a DMARC record stating what receivers should do when a message fails SPF and DKIM alignment — monitor it, quarantine it in spam, or reject it outright — and where to send aggregate reports about authentication results. Alignment is the key idea: the domain that passes SPF or DKIM must match the visible From domain, closing the loophole where an attacker authenticates their own domain while spoofing yours in the header.
+
+```text
+Example DNS records for example.com
+SPF:   v=spf1 include:_spf.google.com -all
+DKIM:  selector._domainkey  ->  v=DKIM1; k=rsa; p=MIGfMA0GCSq...
+DMARC: _dmarc  ->  v=DMARC1; p=reject; rua=mailto:reports@example.com
+```
+
+Since February 2024, Gmail and Yahoo have required bulk senders — those sending more than about five thousand messages a day to their users — to implement all three standards, keep spam complaint rates below strict thresholds, and offer one-click unsubscribe. Microsoft followed with similar requirements. Authentication alone does not prove a message is wanted; a spammer can authenticate their own throwaway domain perfectly. What it provides is a stable identity to attach reputation to, and that changes everything.
+
+<Callout title="Authentication is identity, not innocence" tone="blue">
+SPF, DKIM, and DMARC prove a message really comes from the domain it claims — they say nothing about whether anyone wants it. Their real power is accountability: once senders have a verifiable identity, receivers can reward good behavior and punish bad behavior attached to that identity.
+</Callout>
+
+## Reputation: the memory of the system
+
+If authentication answers "who are you?", reputation answers "how have you behaved?" Receiving systems track history for sending IP addresses, domains, and even the URLs and subdomains inside messages. Signals include bounce rates, spam complaint rates, the proportion of mail sent to addresses that do not exist, how often recipients open, reply to, or rescue messages from the spam folder, and whether the sender appears on shared blocklists maintained by organizations that monitor spam traps — secret addresses that never signed up for anything, so any mail they receive is by definition unsolicited.
+
+Reputation explains the otherwise mysterious concept of sender "warm-up." A brand-new domain or IP address has no history, so cautious receivers throttle its volume and scrutinize its mail closely; legitimate senders ramp up gradually while demonstrating clean engagement. It also explains why shared sending infrastructure is risky: if your mail leaves from the same IP pool as a careless marketer, their complaints can stain your delivery. Dedicated IPs, careful list hygiene, and consistent sending patterns all serve the same goal — a reputation history that makes the filter's decision easy.
+
+## Bayesian filters and machine-learning classifiers
+
+The intellectual breakthrough in spam filtering came in 2002, when Paul Graham's essay "A Plan for Spam" popularized naive Bayes classification for email. The idea is statistical: during training, the filter learns how often each word or token appears in spam versus legitimate mail. A message containing "viagra" and "free" leans spam; one containing your colleague's name and "quarterly" leans legitimate. Bayes' theorem combines the evidence from every token into an overall probability, and messages above a threshold are quarantined. The approach was revolutionary because it adapted to each user's mail and to evolving spam, rather than relying on hand-written rules that spammers could probe and evade.
+
+Modern classifiers are far more sophisticated descendants of that idea. Gradient-boosted trees, logistic regression over thousands of features, and neural networks trained on enormous labeled corpora examine not just words but header structure, HTML-to-text ratios, image characteristics, link destinations, sending patterns, and cross-user signals. Large providers train models on feedback from billions of messages, detecting campaigns within minutes of their first appearance. Personalization matters too: your filter learns that messages from your bank are wanted even though they resemble bulk mail, while identical-looking messages to another user might be junk. The Bayesian insight — judge by accumulated evidence, not by any single word — still underlies the whole enterprise.
+
+| Layer | What it checks | Strength | Weakness |
+| --- | --- | --- | --- |
+| Connection checks | IP blocklists, reverse DNS, protocol behavior | Cheap, stops crude bots early | Useless against compromised legitimate servers |
+| SPF / DKIM / DMARC | Sender identity and message integrity | Defeats domain spoofing, enables reputation | Spammers can authenticate their own domains |
+| Reputation | History of IP, domain, and URLs | Rewards consistent good behavior | New senders start with no trust |
+| Bayesian / ML classifiers | Content, structure, and engagement patterns | Adapts to new spam quickly | Can misjudge unusual legitimate mail |
+| URL and attachment analysis | Link destinations, file hashes, sandboxing | Catches phishing and malware | Attackers rotate domains rapidly |
+| Greylisting | Whether sender retries delivery | Nearly free, defeats fire-and-forget bots | Delays first-time legitimate mail |
+
+## Content, URL, and attachment analysis
+
+Because spammers learned to obfuscate text — spacing letters, substituting characters, hiding words in images — filters analyze far more than readable words. They resolve shortened URLs, check link domains against phishing feeds, compare the visible link text with the actual destination, and detonate attachments in sandboxes to observe malicious behavior. Image-based spam prompted optical character recognition and perceptual hashing to recognize known campaign artwork even when pixels are tweaked. Header forensics look for inconsistencies: mismatched time zones, forged routing stamps, or a message claiming to come from a major bank but sent through a residential connection.
+
+Phishing deserves special mention because it is where filtering protects against real harm rather than mere annoyance. A convincing credential-harvesting page behind a freshly registered domain, sent from a compromised account with perfect authentication, can defeat identity and reputation checks; only content analysis, URL intelligence, and cross-user campaign detection stand a chance. This is why providers invest so heavily in sharing threat signals quickly — the first thousand recipients of a phishing wave are, in effect, sensors protecting everyone else.
+
+## Greylisting and other behavioral tricks
+
+Some defenses exploit how legitimate mail servers behave. Greylisting temporarily rejects mail from an unknown sender with a "try again later" error. Real mail servers queue and retry; much spam software, optimized for volume, does not bother. The technique is almost free and surprisingly effective, at the cost of delaying first contact from new legitimate senders — one reason large providers use it selectively rather than universally. Related behavioral checks examine sending velocity, recipient patterns (a sender mailing thousands of nonexistent addresses is harvesting or guessing), and whether the sender honors unsubscribe requests and bounces. Engagement signals close the loop: if recipients consistently delete a sender's mail unread, filters infer it is unwanted even if nobody formally complains.
+
+## False positives: the cost of being wrong
+
+Every filter balances two errors. A false negative lets spam into the inbox — annoying, occasionally dangerous. A false positive buries wanted mail — a job offer, an invoice, a password reset — where it may never be seen. Users forgive the first far more readily than the second, so providers tune thresholds conservatively and build rescue mechanisms: the spam folder itself, "not spam" buttons that retrain personal models, and allowlists for trusted senders. False positives cluster around predictable patterns: bulk-looking legitimate mail such as newsletters and receipts, messages with many links or large attachments, new senders with no reputation, and forwarded mail whose authentication broke along the way. ARC (Authenticated Received Chain) was created precisely to preserve authentication results across forwarding and mailing lists, reducing this class of error.
+
+<Callout title="Why wanted mail lands in spam" tone="green">
+Most false positives share a profile: a new or bulk sender, link-heavy content, and recipients who rarely engage. If your mail is being filtered, the fix is rarely a magic word change — it is authentication, list hygiene, consistent volume, and content people actually open and answer.
+</Callout>
+
+## Deliverability best practices for legitimate senders
+
+For anyone sending mail that people asked for, the filter's logic translates into a clear playbook. Authenticate everything with SPF, DKIM, and a DMARC policy, and monitor DMARC reports for spoofing and misconfiguration. Send from a consistent domain and infrastructure so reputation can accumulate, and warm up new sending identities gradually. Keep lists clean: remove bouncing addresses, never buy lists, use confirmed opt-in, and sunset subscribers who have not engaged in months, because mailing the uninterested drags down the engagement signals filters watch. Make unsubscribing effortless — a one-click header plus a visible link — since an unsubscribe is far cheaper than a spam complaint. Write honest subject lines, balance text and images, avoid URL shorteners and mismatched link text, and test campaigns against the major providers' postmaster tools, which report domain reputation, spam rates, and authentication results directly. None of this guarantees the inbox, but together it makes your mail look like what filters are designed to reward: identified, expected, and engaged with.
+
+## Where filtering goes next
+
+The arms race continues on both sides. Attackers use generative AI to write fluent, personalized lures at scale and rotate infrastructure faster than blocklists update; defenders answer with larger models, faster signal sharing, and authentication standards that keep tightening — DMARC enforcement spreading to smaller senders, and proposals to authenticate more of the message path. The deepest shift is conceptual: the inbox is becoming a curated space where unknown senders must earn attention, while known, wanted senders pass almost invisibly. Spam filtering, once a humble word-counting trick, now sits at the center of online trust — deciding, billions of times a day, whose voice reaches you and whose does not. That it usually decides correctly, silently, is one of the internet's great uncelebrated achievements.
+
+## Frequently asked questions
+
+### Why does spam still reach my inbox sometimes?
+
+Filters are probabilistic, not perfect. A new campaign from fresh infrastructure, a compromised legitimate account, or a message crafted to resemble wanted mail can score below the threshold — especially before enough users report it. Reporting it as spam trains the system and often triggers retroactive removal from other inboxes.
+
+### What is the difference between SPF, DKIM, and DMARC?
+
+SPF lists which servers may send for a domain, DKIM cryptographically signs the message so tampering is detectable, and DMARC requires the authenticated domain to match the visible From address and tells receivers what to do with failures. Together they prevent spoofing and give senders a verifiable identity.
+
+### Do spam filters read my email?
+
+Automated systems scan message content, headers, links, and attachments to classify mail and detect malware or phishing. Major providers state this scanning is done by machines for filtering, security, and features like smart replies, not by humans reading your mail, though policies vary and are worth reviewing.
+
+### Why did a legitimate message go to my spam folder?
+
+Common causes include a new sender with no reputation, bulk-style content with many links, broken authentication after forwarding, or low engagement from other recipients. Marking it "not spam" and adding the sender to your contacts helps your personal filter learn.
+
+### What is a spam trap and why does it matter?
+
+A spam trap is an address that never subscribed to anything, maintained to catch senders using bought, scraped, or stale lists. Mailing a trap damages sender reputation severely and can trigger blocklisting, which is why list hygiene matters so much.
+
+### How can I improve deliverability for my newsletter?
+
+Authenticate with SPF, DKIM, and DMARC; send consistently from your own domain; use confirmed opt-in; remove bounces and long-term inactive subscribers; offer one-click unsubscribe; and monitor Google Postmaster Tools and Microsoft SNDS for reputation and complaint data.
+
+## Try these free tools
+
+Working with message text, patterns, and escaping — the raw material filters inspect? These free MeridianParagon tools run entirely in your browser:
+
+- [Regex Generator](https://meridianparagon.com/regex-generator) — build regular expressions for matching patterns in text, the same idea behind classic filter rules.
+- [String Escape / Unescape](https://meridianparagon.com/string-escape-unescape) — escape and unescape strings safely for code, JSON, and message templates.
+- [Text Repeater](https://meridianparagon.com/text-repeater) — repeat any text a chosen number of times for testing and formatting.
+- [Hashtag Generator](https://meridianparagon.com/hashtag-generator) — turn keywords into ready-to-post hashtags for social campaigns.
+- [Fancy Font Generator](https://meridianparagon.com/fancy-font-generator) — convert plain text into decorative Unicode styles for profiles and posts.
+
+Good mail gets through because it is identified, expected, and wanted.
