@@ -1,0 +1,133 @@
+import { Callout } from '@/components/Callout';
+
+Database replication is the practice of keeping copies of the same data on more than one machine, and keeping those copies close enough to identical that the system can survive failures, serve readers near where they live, and handle far more read traffic than a single server could manage alone. Almost every large application you use depends on it, whether it runs on PostgreSQL, MySQL, MongoDB, or a cloud database service. Yet replication is also where some of the subtlest bugs in distributed systems hide: a user updates their profile, refreshes the page, and sees the old version; a primary server dies mid-transaction and nobody is sure which writes survived; two data centres accept conflicting edits during a network partition and the conflict surfaces days later. This guide explains how replication actually works underneath the marketing language — leaders and followers, synchronous and asynchronous acknowledgement, replication lag, failover, consistency models, and conflict handling — so you can reason about what your database promises and what it quietly does not.
+
+![Illustration of a primary database server replicating glowing data streams to replica servers across a world map with data centres on several continents](/images/how-database-replication-works.jpg)
+
+## Why replicate at all: availability, latency, and read scale
+
+A single database server is a single point of failure. If its disk dies, its power supply fails, or its building loses network connectivity, every application depending on it stops, and any data not backed up elsewhere may be gone. Replication addresses this by maintaining at least one other machine with a copy of the data, ready to take over. That is the availability argument, and it is the oldest reason to replicate.
+
+The second reason is latency. Physics limits how fast a signal can travel: a round trip between continents takes well over a hundred milliseconds no matter how good the hardware is. If your users are spread across the world and all reads must go to one server in one region, distant users feel that distance on every query. Placing read replicas in several regions lets most reads be answered locally, in a few milliseconds, while writes still travel to the leader.
+
+The third reason is read scale: many workloads read far more than they write, and each replica adds read capacity. Replication does not solve write scale, though — one leader's disk and CPU remain the ceiling, and scaling writes requires sharding, often combined with replication per shard.
+
+<Callout title="Replication is not a backup" tone="blue">
+A replica faithfully copies mistakes as well as good data. If someone runs a destructive delete on the leader, that delete replicates to every follower within seconds. Backups, snapshots, and point-in-time recovery protect against human error and corruption; replication protects against machine failure. Serious systems run both.
+</Callout>
+
+## Leaders and followers: the single-leader model
+
+The most common replication design is single-leader, also called primary-replica or leader-follower replication. One node is designated the leader and accepts all writes. Followers — also called replicas or secondaries — receive a stream of changes from the leader and apply them in order, maintaining their own copy of the data. Reads can go to the leader, to followers, or to a mix, depending on how fresh the answer must be.
+
+How does the leader describe its changes? Modern databases typically ship a write-ahead log: an ordered record of every modification, written to disk before the change is applied to the data files themselves. PostgreSQL calls this the WAL, MySQL calls a closely related mechanism the binary log, and MongoDB uses an operation log. Streaming that log to followers gives them an exact, ordered recipe for reconstructing the leader's state. Because the log is ordered, a follower that has applied entries up to a certain position has a consistent snapshot of the database as it existed at that moment on the leader, never a torn mixture of half-applied transactions, provided transactions are applied atomically.
+
+Setting up a new follower starts with a base backup — a consistent copy of the leader's data files plus the log position it corresponds to — after which the follower replays log entries from that position until it catches up, then streams continuously. Adding a replica to a busy database is therefore not free in bandwidth or disk load.
+
+### What followers are good for, and what they are not
+
+Followers excel at serving reads that tolerate slight staleness: analytics queries, reporting, search indexing, and ordinary page views. They are dangerous for reads that must reflect a write that just happened, unless the system takes extra steps to guarantee freshness. They also make excellent candidates for promotion during failover, precisely because they already hold a nearly complete copy. The rest of this article is largely about the word nearly.
+
+## Synchronous versus asynchronous replication
+
+When a client commits a write on the leader, when should the leader say success? In fully asynchronous replication, the leader acknowledges the write as soon as it is durable on the leader itself, and ships it to followers afterward, whenever they get around to receiving it. This is fast and keeps writes available even if every follower is down, but it carries a risk: if the leader dies permanently before a write reaches any follower, that acknowledged write is lost. The client was told the data was saved, and it was not.
+
+In synchronous replication, the leader waits until at least one follower — or a specified number of followers — has confirmed receipt, sometimes including flushing to disk, before acknowledging the client. This guarantees that an acknowledged write survives the loss of the leader, because at least one other machine has it. The cost is latency and availability: every write now pays a network round trip to the follower, and if that follower becomes unreachable, writes either block or the system must degrade to asynchronous mode and give up the guarantee.
+
+Most real systems choose a middle path. A common configuration is semi-synchronous: wait for one follower to acknowledge, but time out and continue asynchronously if none responds quickly. Cloud databases often offer a quorum style rule, where a write is acknowledged after a majority of nodes confirm, which balances durability against the failure of any single node. The essential insight is that durability is not a property of the database alone; it is a property of how many machines hold your write at the moment the system says it is safe.
+
+```text
+A write under three acknowledgement policies
+
+Asynchronous:  client -> leader (saved) -> reply OK
+               leader -> followers ... eventually
+
+Synchronous:   client -> leader (saved) -> follower (saved)
+               follower -> leader -> reply OK
+
+Quorum (3 nodes): client -> leader + 1 follower confirm
+               reply OK, third node catches up later
+```
+
+## Replication lag and the consistency problems it causes
+
+Because followers apply changes after the leader, there is always some delay, called replication lag. On a healthy local network with a lightly loaded follower, lag is often measured in milliseconds. Under heavy write load, on a follower busy with a long analytics query, or across continents, lag can stretch to seconds, minutes, or worse. Lag is not a fixed number; it is a queue that grows whenever followers cannot apply changes as fast as the leader produces them, and drains when they can.
+
+Lag produces user-visible anomalies that have names in the distributed systems literature. Read-your-writes consistency means that after you update something, you should see your own update. If your write went to the leader but your next read is routed to a lagging follower, you see the old value, and the application looks broken. Monotonic reads mean that once you have seen a newer version, you should never later see an older one; without care, two consecutive reads routed to different followers can appear to travel backwards in time. Consistent prefix reads mean that if a sequence of writes happened in an order — a question before its answer, for example — no reader should see the answer without the question.
+
+Applications fix these anomalies deliberately: route fresh reads to the leader, track each client's last write position and only use followers that have applied it, or read from the leader for a short window after a user writes, when they are most likely to check their own change.
+
+<Callout title="Lag is a distribution, not a number" tone="green">
+Monitoring average replication lag hides the moments that hurt. Track high percentiles and maximum lag, alert on lag that keeps growing rather than lag that merely exists, and remember that a follower under heavy read load may fall behind precisely when traffic spikes and you need it most.
+</Callout>
+
+## Failover: promoting a follower when the leader dies
+
+Failover is the process of detecting that the leader has failed and promoting a follower to become the new leader. It sounds simple and is, in practice, one of the most failure-prone operations in database administration. Detection itself is ambiguous: a leader that stops responding may be dead, or merely separated by a network fault, or paused by a long garbage-collection stop, or overloaded. Declaring it dead too eagerly causes unnecessary failovers; waiting too long extends the outage.
+
+Once a follower is chosen for promotion — usually the one that has applied the most log entries — the system must reconfigure clients and other followers to point at the new leader, and fence the old leader so that if it comes back to life it cannot accept writes and create a split-brain situation with two leaders diverging. Fencing can mean revoking its network access, powering it off through a management interface, or using a consensus-based coordination service that grants leadership to only one node at a time. Split-brain is the nightmare scenario because both sides accept writes, the histories diverge, and merging them later may be impossible without discarding someone's data.
+
+Asynchronous replication makes failover lossy by design: writes that reached the old leader but not the promoted follower are gone, and if the old leader later rejoins as a follower, those writes must be rolled back or reconciled. Synchronous and quorum configurations reduce or eliminate that loss window at the price of write latency. Managed cloud databases automate much of this machinery, but the trade-offs remain; automation changes who pushes the button, not the physics. Whatever you run, failover should be rehearsed regularly in a safe environment, because an untested failover procedure is a hope, not a plan.
+
+## Multi-leader and leaderless replication
+
+Single-leader replication forces all writes through one place, which is painful when writes originate on several continents or when clients must keep working offline. Multi-leader replication lets two or more nodes accept writes and then exchange changes with each other. Each leader behaves like a follower of the others. This improves write availability and local write latency, but introduces the hardest problem in replication: write conflicts. If the same record is edited in two places at the same time, the system must decide which version wins, merge them, or keep both and let the application sort it out.
+
+Conflict strategies range from crude to sophisticated. Last-write-wins uses timestamps and discards the earlier edit, which is simple but silently loses data and depends on clocks agreeing. Version vectors track causality so the system can tell whether one edit happened after another or truly concurrently. Application-level resolution, as used by some shopping-cart style designs, merges concurrent versions with domain rules. Conflict-free replicated data types, or CRDTs, are data structures mathematically designed so concurrent updates always merge to the same result without coordination; counters, sets, and collaborative text editors are classic examples.
+
+Leaderless replication, popularised by Amazon's Dynamo design and used by systems such as Cassandra, removes the leader entirely. Clients write to several nodes and read from several nodes, using quorum rules: if a write reaches W nodes and a read consults R nodes out of N total, and W plus R is greater than N, the read is guaranteed to overlap the write and see the latest version, at least in theory. In practice, sloppy quorums, hinted handoff, and read repair — where a read that notices a stale node fixes it — complicate the picture. Leaderless systems shine for high write availability and tolerance of node failures, and they demand that developers think carefully about consistency on every operation.
+
+| Model | Who accepts writes | Main strength | Main weakness |
+| --- | --- | --- | --- |
+| Single-leader | One leader only | Simple, strong ordering | Leader is a bottleneck and failover risk |
+| Multi-leader | Several leaders | Local writes in many regions | Write conflicts to resolve |
+| Leaderless quorum | Any node, with quorum rules | High availability, no failover event | Consistency is tunable and subtle |
+| Synchronous single-leader | Leader plus follower confirmation | No acknowledged write loss | Write latency and availability cost |
+
+## Consistency models, in plain language
+
+Consistency describes what a reader is allowed to see. Strong consistency, in the strict sense of linearizability, means the system behaves as if there were a single copy of the data and every operation happened atomically at some point between its start and finish. That is the easiest model to program against and the most expensive to provide across distance, because it requires coordination on reads as well as writes.
+
+Eventual consistency sits at the other end: if writes stop, all replicas will eventually converge to the same value, but in the meantime different readers may see different versions. Between these poles live the session guarantees discussed earlier — read-your-writes, monotonic reads, consistent prefix — which are often exactly what user-facing applications need. The mature approach is to choose consistency per operation rather than per system. Checking a bank balance before a transfer deserves the strongest guarantee available; rendering a product description does not. Databases increasingly expose this choice directly, through read concern levels, consistency levels, or the option to read from the leader, and using those controls deliberately is a mark of a well-designed system.
+
+## Operating replication well
+
+Good replication is mostly good operations. Monitor lag per follower, not just in aggregate, and alert on sustained growth. Keep followers' hardware comparable to the leader's, because a weaker follower becomes the bottleneck during failover and the new leader inherits the full workload. Test restores and failovers on a schedule, and measure how long promotion actually takes. Plan capacity so followers can absorb peak write bursts without falling minutes behind, and be careful with long-running transactions and bulk loads, which generate enormous log volumes and can push every follower behind at once. Finally, document the acknowledgement policy in plain language so nobody believes writes are safer than they are.
+
+## Conclusion
+
+Replication keeps copies of your data on several machines so the system can survive failures, answer readers nearby, and scale reads. Single-leader designs stream an ordered log from leader to followers; synchronous acknowledgement trades latency for the promise that acknowledged writes survive; asynchronous designs trade that promise for speed and availability. Lag is inevitable and produces specific, nameable anomalies that applications must handle with routing rules or session guarantees. Failover is delicate, multi-leader and leaderless designs trade simplicity for availability and introduce conflicts, and consistency is a spectrum to be chosen per operation. Understand those mechanisms and you can look at any database's replication settings and know exactly which promises you are buying and which risks you are keeping.
+
+## Frequently asked questions
+
+### What is the difference between replication and sharding?
+
+Replication copies the same data to several machines to improve availability, latency, and read capacity. Sharding splits different data across machines to scale writes and storage. Large systems often combine them, replicating each shard so that no single machine holds the only copy of its slice.
+
+### How much replication lag is normal?
+
+On the same network with healthy hardware, lag is often a few milliseconds to a few hundred milliseconds. Across regions it is at least the network round trip, and under load it can grow to seconds or minutes. What matters is not a universal number but whether lag stays bounded and whether your application tolerates the staleness your routing allows.
+
+### Can a replica serve writes if the leader is busy?
+
+In a single-leader system, no; followers only apply the leader's log. Writing to a follower would create divergence. If write load exceeds one leader, the answers are a bigger leader, sharding, or moving to a multi-leader or leaderless design with its conflict-handling costs.
+
+### What happens to writes during failover?
+
+Writes in flight may fail and need client retries, which is why idempotent operations matter. With asynchronous replication, some acknowledged writes may exist only on the dead leader and be lost. Synchronous or quorum acknowledgement prevents that loss, at the cost of latency on every write.
+
+### Do I need synchronous replication?
+
+You need it if losing an acknowledged write is unacceptable — financial records and similar data usually qualify. If occasional loss during a rare failure is tolerable and latency matters more, asynchronous replication with monitoring and rehearsed failover is a reasonable, widely used choice. Many teams run one synchronous follower and the rest asynchronous as a compromise.
+
+## Try these free tools
+
+Working with replicated data means generating test records, comparing row sets between leader and follower, sizing log traffic, and cleaning up exported lists. These free tools from MeridianParagon help with those everyday jobs.
+
+- [Fake Data Generator](https://meridianparagon.com/fake-data-generator)
+- [JSON Diff](https://meridianparagon.com/json-diff)
+- [Data Size Converter](https://meridianparagon.com/data-size-converter)
+- [Remove Duplicate Lines](https://meridianparagon.com/remove-duplicate-lines)
+- [Line Sorter](https://meridianparagon.com/line-sorter)
+
+Generate realistic test rows to load a staging replica, diff JSON exports from two nodes to spot divergence, convert log volumes between megabytes and gigabytes when planning bandwidth, strip duplicate lines from exported key lists, and sort identifiers before comparing them across servers.

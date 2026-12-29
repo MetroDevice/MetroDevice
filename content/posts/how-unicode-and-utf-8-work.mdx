@@ -1,0 +1,114 @@
+import { Callout } from '@/components/Callout';
+
+Every emoji you send, every accented name in a database, every Bengali, Arabic, or Chinese character on a web page depends on two agreements: Unicode, which assigns a number to every character humanity writes with, and UTF-8, which turns those numbers into bytes. When the agreements are honoured, text flows between phones, servers, and databases without loss. When they are broken — a file saved in one encoding and read in another, a string cut in the middle of a character, a length counted in bytes instead of letters — you get the familiar wreckage of question marks, black diamonds, and garbled mojibake. This guide explains how Unicode and UTF-8 actually work, from code points and planes to emoji sequences and normalisation, so that text stops being a source of mysterious bugs.
+
+![Illustration of glowing character glyphs from many world scripts flowing into neat rows of binary byte blocks and circuit patterns](/images/how-unicode-and-utf-8-work.jpg)
+
+## Before Unicode: a world of incompatible encodings
+
+Computers store numbers, so text has always needed a mapping from characters to numbers. ASCII, standardised in the 1960s, mapped 128 characters — English letters, digits, punctuation, and control codes — into seven bits. It was elegant and completely inadequate for the rest of the world. The eighth bit of each byte became a battleground: dozens of incompatible 8-bit encodings assigned the upper 128 values to different characters, so byte 0xE9 meant é in Western European encodings, a Cyrillic letter in others, and something else again in Greek. East Asian languages, with thousands of characters, needed multi-byte schemes of their own, each with its own rules and stateful escape sequences.
+
+The result was that a file was meaningless without knowing its encoding, and guessing wrong produced garbage. Moving text between systems meant conversion tables, data loss, and software that behaved differently in every country. Unicode, begun in 1987 and first published in 1991, proposed a radical simplification: one universal character set, one number per character, covering every script, past and present, plus symbols, punctuation, and eventually emoji. UTF-8, designed in 1992 by Ken Thompson and Rob Pike, provided the encoding that made Unicode practical on systems built for ASCII bytes.
+
+## Code points: a number for every character
+
+Unicode assigns each character a code point, written as U+ followed by hexadecimal digits. The letter A is U+0041, the euro sign is U+20AC, the Bengali letter অ is U+0985, and the grinning face emoji is U+1F600. The codespace runs from U+0000 to U+10FFFF, giving room for about 1.1 million code points, of which roughly 150,000 are currently assigned. Characters are organised into planes of 65,536 code points each. Plane 0, the Basic Multilingual Plane, holds almost all modern scripts. Plane 1 holds historic scripts and emoji, plane 2 holds rare Chinese, Japanese, and Korean ideographs, and the highest planes are reserved for private use and special purposes.
+
+A crucial distinction: Unicode encodes characters, not glyphs. A character is an abstract unit of text; a glyph is the picture a font draws for it. The letter a in a serif font and a sans-serif font is the same character with different glyphs. Conversely, some characters look identical but are different code points, such as the Latin letter A, the Greek capital alpha, and the Cyrillic capital A — a fact that matters for security, because look-alike characters enable spoofed domain names and deceptive identifiers. Unicode also encodes combining marks, such as accents that attach to the previous character, control characters for bidirectional text, and formatting characters that are invisible but affect layout. Text is therefore a sequence of code points, some visible, some not, and the rendering engine and font together turn that sequence into pixels.
+
+<Callout title="Character, code point, byte, glyph" tone="blue">
+A character is the abstract idea, a code point is its Unicode number, a byte sequence is how an encoding stores that number, and a glyph is the shape a font draws. Most text bugs come from confusing one of these layers with another.
+</Callout>
+
+## UTF-8: variable-length encoding that respects ASCII
+
+UTF-8 encodes each code point in one to four bytes, using a prefix pattern that makes the encoding self-synchronising. Code points U+0000 to U+007F — exactly ASCII — encode as a single byte identical to ASCII, so every ASCII file is already valid UTF-8, and English text costs one byte per character. Code points up to U+07FF, covering most European, Middle Eastern, and Indic scripts including Bengali, take two bytes. The rest of the Basic Multilingual Plane, including Chinese, Japanese, and Korean characters, takes three bytes. Code points above U+FFFF, including most emoji, take four bytes.
+
+The bit patterns are the genius of the design. A leading byte announces how many bytes follow by its pattern of leading ones, and every continuation byte begins with the bits 10. This means a decoder that lands in the middle of a character can recognise continuation bytes and resynchronise, byte sequences for one character can never appear inside another, and searching for an ASCII byte such as a slash or quote can never match inside a multi-byte character. That last property is why UTF-8 conquered the web and Unix: parsers written for ASCII keep working, sorting bytes gives the same order as sorting code points, and no byte-order mark is needed because the encoding has no endianness.
+
+| Code point range | Bytes | Examples | Leading byte pattern |
+| --- | --- | --- | --- |
+| U+0000 to U+007F | 1 | English letters, digits | 0xxxxxxx |
+| U+0080 to U+07FF | 2 | é, Bengali, Arabic, Hebrew | 110xxxxx |
+| U+0800 to U+FFFF | 3 | Chinese, Japanese, Korean, € | 1110xxxx |
+| U+10000 to U+10FFFF | 4 | Most emoji, historic scripts | 11110xxx |
+
+```python
+# Encoding and decoding UTF-8 in Python
+text = "Aéঅ😀"
+data = text.encode("utf-8")
+print(data)          # b'A\xc3\xa9\xe0\xa6\x85\xf0\x9f\x98\x80'
+print(len(text))     # 4 characters
+print(len(data))     # 10 bytes: 1 + 2 + 3 + 4
+print(data.decode("utf-8"))
+```
+
+Notice the two lengths in that example. Four characters occupy ten bytes, because each character costs a different number of bytes. Any code that assumes one byte per character — truncating a string to fit a byte budget by slicing bytes, allocating a buffer by character count, reporting a length limit without saying which length — will eventually corrupt text or reject valid input. Databases have the same trap: a column defined with a character limit behaves differently from one defined with a byte limit, and the infamous MySQL utf8 charset, which stored only three bytes per character and silently broke emoji, is a standing warning to use full utf8mb4 instead.
+
+## UTF-16 and UTF-32: the other encodings
+
+UTF-8 is not the only Unicode encoding. UTF-32 stores every code point in exactly four bytes, which makes indexing trivial and storage wasteful; it is used internally by some systems and rarely for interchange. UTF-16 stores Basic Multilingual Plane characters in two bytes and characters above it as surrogate pairs — two 16-bit units that together encode one code point. UTF-16 is the native string representation of Windows, Java, JavaScript, and .NET, because those platforms adopted Unicode in the 1990s when sixteen bits seemed to be enough for everything. Surrogate pairs are the source of a classic bug family: code that counts or slices UTF-16 units can split an emoji in half, producing unpaired surrogates that render as replacement characters or crash encoders.
+
+In practice, the modern rule is simple. Store and transmit text as UTF-8 everywhere — files, HTTP, JSON, databases, source code — and let language runtimes convert at the boundary if they must. Over 98 percent of web pages now declare UTF-8, and every major platform treats it as the default. The remaining encoding bugs usually come from legacy data, mislabelled declarations, or a library that silently assumes a local encoding such as Windows-1252.
+
+## Grapheme clusters: what users call a character
+
+Even code points are not what users mean by a character. What a person perceives as one character — a grapheme cluster — can be several code points. The letter é can be a single code point, U+00E9, or the letter e followed by a combining acute accent, U+0065 U+0301. Flags are pairs of regional indicator symbols. Family emoji are sequences of person emoji joined by zero-width joiner characters, U+200D, and skin-tone modifiers attach to a base emoji. A single visible symbol can therefore be one code point, or ten, and its byte length in UTF-8 can exceed thirty.
+
+This layering breaks naive assumptions everywhere. Reversing a string code point by code point scrambles combining marks and flags. Counting characters for a message limit requires deciding whether the limit means bytes, code points, or grapheme clusters — social platforms count in ways users find surprising precisely because of this. Cursor movement, backspace, and text selection in editors must step by grapheme cluster, or users delete half an emoji at a time. Unicode provides segmentation rules, UAX #29, and libraries such as ICU implement them; serious text handling uses those libraries rather than hand-rolled loops.
+
+<Callout title="Three lengths for one string" tone="green">
+Ask of any string: how many bytes, how many code points, how many grapheme clusters? The three answers differ as soon as text leaves plain ASCII, and picking the wrong one is the root of truncation, counting, and display bugs.
+</Callout>
+
+## Normalisation and comparison: when equal text is not identical
+
+Because the same visible text can be encoded in multiple ways, byte-for-byte comparison is not enough. Normalisation forms canonicalise text: NFC composes combining sequences into single code points where possible, NFD decomposes them, and the compatibility forms NFKC and NFKD additionally fold characters such as ligatures and full-width letters into their plain equivalents. Filenames are a famous battleground — macOS historically stored names in a decomposed form while Linux stored whatever bytes it was given, so the same filename could fail to match after copying between systems.
+
+Case folding is equally treacherous. Uppercase and lowercase mappings depend on language: in Turkish, the lowercase of I is ı, not i, and the German ß uppercases to SS or ẞ depending on convention. Sorting requires locale-aware collation, not code point order, because languages order accented letters differently. Security-sensitive comparisons, such as usernames and domain names, need confusable detection so that a Cyrillic а cannot impersonate a Latin a. The lesson is uniform: text equality is a policy decision implemented by Unicode algorithms, not a byte comparison.
+
+## Why text breaks: mojibake and the usual suspects
+
+Mojibake — garbled text such as Ã© where é should be — happens when UTF-8 bytes are decoded as a single-byte encoding, turning each byte into a separate character. The reverse error, decoding Windows-1252 bytes as UTF-8, produces invalid sequences that decoders replace with U+FFFD, the replacement character shown as a black diamond with a question mark. Once replacement happens, the original bytes are lost and the damage is irreversible, which is why strict error handling during import is better than silent replacement.
+
+The other usual suspects are truncation in the middle of a multi-byte sequence, databases with three-byte charsets dropping emoji, HTTP responses without a charset declaration being guessed by the browser, CSV files opened in spreadsheet software that assumes a legacy encoding, and bidirectional text rendering in the wrong order when right-to-left and left-to-right scripts mix. Each has the same cure: declare UTF-8 explicitly at every boundary, validate on input, use libraries that understand grapheme clusters and normalisation, and test with genuinely international text — Bengali conjuncts, Arabic shaping, Chinese, emoji sequences, and combining marks — rather than ASCII alone.
+
+A practical checklist follows from all of this. Save source files and data files as UTF-8 without a byte-order mark, declare the charset in HTTP headers and HTML documents, set database connections and columns to a full four-byte charset, and reject or repair invalid byte sequences at the point of input rather than letting replacement characters spread silently through stored data. When a user reports garbled text, ask for the raw bytes before anything else, because the byte sequence reveals which encoding was actually used and whether the original information still exists. Teams that adopt these habits find that international text stops being a recurring incident category and becomes ordinary, unremarkable data.
+
+## Conclusion
+
+Unicode gives every character a code point, organised into planes and covering every script and symbol in use. UTF-8 encodes those code points in one to four bytes with a design that is ASCII-compatible, self-synchronising, and free of endianness, which is why it became the universal encoding of the web. UTF-16 and UTF-32 survive inside platforms and runtimes, grapheme clusters define what users perceive as characters, and normalisation decides when different sequences count as the same text. Most text bugs are layer confusion — bytes mistaken for characters, code points mistaken for graphemes, equality mistaken for byte identity. Keep the layers straight, use UTF-8 at every boundary, and text from any language on Earth will survive the journey intact.
+
+## Frequently asked questions
+
+### Is UTF-8 the same thing as Unicode?
+
+No. Unicode is the character set that assigns code points; UTF-8 is one encoding that turns code points into bytes. The same Unicode text can be encoded as UTF-8, UTF-16, or UTF-32, and converting between them is lossless.
+
+### Why does an emoji take four bytes in UTF-8?
+
+Most emoji live above U+FFFF, outside the Basic Multilingual Plane, and UTF-8 encodes code points in that range with four bytes. Emoji sequences with joiners and modifiers take even more, because they are several code points acting as one visible symbol.
+
+### What is mojibake and can it be fixed?
+
+Mojibake is text decoded with the wrong encoding, such as UTF-8 bytes read as Windows-1252. If the original bytes were preserved, re-encoding and decoding correctly fixes it. If invalid sequences were replaced with U+FFFD, the lost information cannot be recovered.
+
+### Why did emoji break in older MySQL databases?
+
+The original MySQL utf8 charset stored at most three bytes per character, which covers the Basic Multilingual Plane but not emoji. The utf8mb4 charset stores the full four bytes and is the correct choice for modern applications.
+
+### How should I count characters for a length limit?
+
+Decide what the limit is protecting. For storage and bandwidth, count UTF-8 bytes. For a user-facing limit, count grapheme clusters so that one visible symbol counts as one. Counting code points is rarely what users expect.
+
+## Try these free tools
+
+Understanding encodings is easier when you can experiment with real conversions and see bytes change. These free tools from MeridianParagon let you convert, encode, and inspect text directly in the browser.
+
+- [Unicode ASCII Converter](https://meridianparagon.com/unicode-ascii-converter)
+- [Text to Binary Converter](https://meridianparagon.com/text-to-binary-converter)
+- [Number Base Converter](https://meridianparagon.com/number-base-converter)
+- [HTML Entity Encoder](https://meridianparagon.com/html-entity-encoder)
+- [ASCII85 Base32 Converter](https://meridianparagon.com/ascii85-base32-converter)
+
+Convert text between Unicode and ASCII representations to see which characters survive, view the binary form of encoded bytes, switch code point values between hexadecimal, decimal, and binary, encode characters as HTML entities for safe use in web pages, and experiment with ASCII85 and Base32 encodings used to carry binary data as text.

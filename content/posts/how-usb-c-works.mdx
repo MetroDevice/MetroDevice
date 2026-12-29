@@ -1,0 +1,124 @@
+import { Callout } from '@/components/Callout';
+
+USB-C is the small oval connector that has quietly taken over phones, laptops, tablets, monitors, headphones, and chargers, replacing a drawer full of incompatible plugs with one reversible shape. That convenience hides a surprising amount of complexity. The same port can charge a laptop at over two hundred watts, drive two 4K monitors, copy files at forty gigabits per second, or do almost none of those things, depending on the device, the cable, and the negotiation that happens in the first moments after you plug in. Two cables that look identical can differ enormously in what they carry, which is why one charges your laptop quickly and another barely trickles, and why a cable that works perfectly for a phone may show a black screen on a monitor. This guide explains how USB-C actually works: the connector and its pins, USB Power Delivery, data speeds from USB 2.0 to USB4, DisplayPort Alt Mode and Thunderbolt, the electronic markers inside better cables, and how to choose the right cable without guessing.
+
+![Illustration of a USB-C connector and braided cable in cross-section with glowing power, data and video signal paths flowing to a laptop, phone and monitor](/images/how-usb-c-works.jpg)
+
+## One connector, many protocols
+
+The first thing to understand is that USB-C is a connector, not a protocol. It describes the physical plug and receptacle — the shape, the pins, the electrical requirements for safe connection — while the data protocol running over it can be USB 2.0 from the year 2000, USB 3.2, USB4, Thunderbolt, DisplayPort, or even analogue audio in some devices. This separation is the source of both the magic and the confusion: the plug fitting tells you nothing about the speed or features you will get.
+
+The connector itself has 24 pins in two rows, arranged with rotational symmetry so the plug works either way up. Inside the cable, however, not every pin is necessarily connected. A full-featured cable wires all the high-speed pairs; a cheap charging cable may connect only power and the slow USB 2.0 data pair, or even omit data entirely. Devices negotiate what is available when connected, and the result is always limited by the weakest element in the chain: host port, cable, and peripheral must all support a feature for that feature to work.
+
+### The pins and what they do
+
+Several pin groups matter. VBUS and ground carry power. The CC pins — configuration channel — handle detection, orientation, and the Power Delivery conversation. D plus and D minus carry USB 2.0 data. Four high-speed differential pairs, labelled TX and RX, carry SuperSpeed USB, DisplayPort, or Thunderbolt signals depending on mode. SBU pins, the sideband use pair, carry auxiliary signals such as DisplayPort's AUX channel. When you flip the plug, the CC pins tell the device which orientation you used, and internal multiplexers route signals to the correct pairs. That elegant trick is why reversibility works without duplicating every circuit.
+
+## USB Power Delivery: negotiating watts
+
+Older USB charging was simple and limited: five volts, with current determined by charger type and a tangle of proprietary fast-charging schemes. USB Power Delivery, or USB PD, replaced that chaos with a proper negotiation. When a PD-capable device connects to a PD charger, they exchange messages over the CC wire. The charger advertises the power profiles it can offer — combinations of voltage and current such as 5 volts at 3 amps, 9 volts at 3 amps, 15 volts at 3 amps, or 20 volts at 5 amps — and the device requests the profile it wants. Only after agreement does the charger raise the voltage, which keeps five-volt-only devices safe.
+
+The original PD specification topped out at 100 watts, enough for most laptops. PD 3.1 extended the range with Extended Power Range profiles up to 48 volts and 240 watts, aimed at gaming laptops, workstations, and monitors that power a docked computer. Programmable Power Supply, an optional PD feature, lets the device request finely adjustable voltage, which phone makers use for efficient fast charging with less heat in the handset. It is worth knowing that fast charging on a phone is often a partnership between PD and a vendor protocol; a standards-compliant PD charger still charges most phones quickly, even if a proprietary charger squeezes out a little more.
+
+<Callout title="Watts are negotiated, not forced" tone="blue">
+A 100 watt charger cannot damage a phone that only accepts 20 watts, because the phone requests what it wants and the charger supplies only that. The danger in USB-C charging historically came from badly made cables and chargers that lied about their capabilities, not from powerful chargers used with small devices.
+</Callout>
+
+### Why cables limit charging
+
+Power is where cable quality becomes a safety issue. Carrying 5 amps through thin conductors heats them, and voltage drop along a long or thin cable wastes energy as heat. For that reason, cables rated above 3 amps — anything delivering more than 60 watts — must contain an electronic marker chip, called an e-marker, that tells the charger and device what the cable can safely carry. Without that marker, a compliant charger limits output to 3 amps even if both ends could do more. Extended Power Range cables for up to 240 watts have their own marking requirements. This is why a random cable from a drawer may charge a laptop slowly while the cable that came in the box charges it at full speed: the limit is the cable's declared capability, not the charger.
+
+## Data speeds: from USB 2.0 to USB4 and Thunderbolt
+
+Data speed over USB-C spans a forty-fold range. USB 2.0 runs at 480 megabits per second and uses only the D plus and D minus pair; many charging cables and even some phone ports are USB 2.0 only, which is fine for charging and painful for copying large video files. USB 3.2 Gen 1, originally USB 3.0, runs at 5 gigabits per second. Gen 2 doubles that to 10 gigabits. Gen 2 by 2 uses both high-speed lane pairs to reach 20 gigabits, though it never became common outside some storage devices.
+
+USB4, based on the Thunderbolt 3 protocol, reaches 40 gigabits per second and can tunnel other protocols inside its data stream, including DisplayPort and PCIe. USB4 Version 2 raises the ceiling to 80 gigabits, with an optional 120 gigabit asymmetric mode aimed at displays. Thunderbolt 4 guarantees 40 gigabits with stricter requirements than baseline USB4 — including support for two 4K displays and PCIe tunnelling — while Thunderbolt 5 matches USB4 Version 2 speeds with its own certification. In practice, the logo on the port matters less than the actual capability list: a USB4 port might or might not support Thunderbolt devices, PCIe tunnelling, or the full 40 gigabit rate, because several features are optional in the USB specification.
+
+```text
+USB-C data speeds at a glance (theoretical maximums)
+
+USB 2.0            480 Mbps    charging cables, many phones
+USB 3.2 Gen 1      5 Gbps      basic SuperSpeed
+USB 3.2 Gen 2      10 Gbps     fast storage
+USB 3.2 Gen 2x2    20 Gbps     rare, mostly SSD enclosures
+USB4 / Thunderbolt 4  40 Gbps  docks, eGPU, fast SSDs
+USB4 v2 / Thunderbolt 5  80 Gbps  newest laptops and docks
+```
+
+Real-world throughput is always lower than these numbers. Protocol overhead, the storage device itself, file sizes, and thermal throttling in small SSD enclosures all eat into the headline rate. A fast NVMe drive in a 10 gigabit enclosure typically copies large files at around one gigabyte per second, not the full theoretical figure, and thousands of small files go far slower. Cable length matters too at high speeds: passive cables that carry 40 gigabits are usually limited to about 0.8 metres, because the signal degrades; longer high-speed cables use active electronics to regenerate the signal and cost considerably more.
+
+| Feature | Needs in the device | Needs in the cable | Common failure |
+| --- | --- | --- | --- |
+| Fast laptop charging over 60 W | PD support at that wattage | 5 A e-marked cable | Slow charge with a 3 A cable |
+| 10 Gbps file transfers | USB 3.2 Gen 2 port | Full-featured SuperSpeed cable | USB 2.0 cable caps speed |
+| External monitor over USB-C | DisplayPort Alt Mode or USB4 | Video-capable cable | Charge-only cable, black screen |
+| Thunderbolt dock | Thunderbolt or USB4 with tunnelling | Thunderbolt-certified cable | Dock works at reduced features |
+| Two 4K monitors, one cable | Thunderbolt 4 or USB4 with DP tunnelling | 40 Gbps cable | Second display missing |
+
+## Alt Mode: video over the same wires
+
+DisplayPort Alt Mode is the feature that lets a USB-C port drive a monitor directly. When a host and display agree, some or all of the high-speed pairs stop carrying USB data and instead carry native DisplayPort video signals, while power delivery continues over VBUS and USB 2.0 data can still flow on its separate pair. Using two pairs for video leaves two pairs for 10 gigabit USB data; using all four pairs maximises display resolution and refresh rate but drops USB data to 2.0 speeds. That trade-off explains why some docks offer high refresh rates or fast storage but not both at once.
+
+Alt Mode is optional, which is why some USB-C ports — especially on budget laptops and many phones — cannot drive a display at all, no matter the cable. HDMI Alt Mode existed on paper but was rarely implemented; in practice, USB-C to HDMI adapters contain a converter chip translating DisplayPort signals to HDMI. USB4 takes a different approach, tunnelling DisplayPort packets inside the USB4 data stream alongside other traffic, which is more flexible and is how Thunderbolt docks drive multiple displays through one cable. Understanding which mechanism your laptop uses explains most docking mysteries: a dock that works beautifully on one machine may offer only one display, or none, on another whose port lacks the right mode.
+
+<Callout title="The black-screen checklist" tone="green">
+If a USB-C monitor stays black, check three things in order: does the computer's port support video output at all, is the cable video-capable rather than charge-only, and is the monitor set to its USB-C input. Most failures are the first two, and no setting on the computer can add a hardware feature the port does not have.
+</Callout>
+
+## Why cables differ so much
+
+A USB-C cable can be anything from four wires in a rubber jacket to a small computer. Charge-only cables connect power and CC, sometimes with USB 2.0 data, and are ideal for a bedside charger but useless for a monitor. Full-featured cables wire every pair, include shielding for high-speed signals, and carry an e-marker declaring their power and data capabilities. Active cables add signal-conditioning chips. Optical cables convert signals to light for long runs in conference rooms, though they often drop Power Delivery or USB 2.0 data, so they suit displays rather than docks.
+
+Construction quality matters beyond the spec sheet. Repeated bending near the connector breaks conductors, which is why cables fail intermittently before they fail completely. Braided jackets resist abrasion but do not guarantee good internal wiring. Certification logos — USB-IF certified, Thunderbolt certified — indicate the cable passed compliance testing for its claimed capabilities, and for high-wattage or high-speed use they are worth preferring over unbranded alternatives. The honest summary is that a cable is a component with specifications, exactly like a charger or a drive, and treating it as a generic piece of string is what causes most USB-C frustration.
+
+### Choosing the right cable for the job
+
+Match the cable to the most demanding job it must do. For charging a laptop above 60 watts, buy a 5 amp e-marked cable rated for 100 or 240 watts. For a desk dock or fast SSD, buy a short, certified 40 gigabit Thunderbolt or USB4 cable and keep it at the desk. For travel, a longer 60 or 100 watt cable with USB 2.0 data is lighter, cheaper, and entirely adequate for phones and tablets. Labelling cables, or keeping the good one permanently attached to the dock, prevents the classic mistake of grabbing a charge-only cable for a data task. When a device behaves strangely, swapping in a known-good certified cable is the cheapest diagnostic step available.
+
+## Ports, docks, and the fine print
+
+Device makers describe USB-C ports with a confusing mix of names, and the specification allows wide variation under one logo. Two laptops can both advertise USB4 while differing in maximum speed, display support, charging wattage, and PCIe tunnelling. The reliable source is the detailed specification sheet or manual, which lists per-port capabilities; marketing pages rarely do. This matters most for docks. A Thunderbolt dock assumes a Thunderbolt host for full functionality and may fall back to basic USB behaviour — one display, slower data — on a plain USB-C port. A USB-C dock using DisplayPort Alt Mode plus a USB hub chip works on more machines but shares bandwidth between displays and storage in ways that surprise people.
+
+Power flow through docks deserves attention too. A dock may advertise 90 watts to the laptop while consuming some of its own supply for ports and displays, so the charger feeding the dock must exceed the laptop's needs. Monitors with USB-C input often supply 65 or 90 watts upstream, enough for many laptops but marginal for a workstation under load, which may slowly drain its battery while supposedly charging. None of this is a defect; it is arithmetic that the spec sheet makes visible if you read it before buying.
+
+## The future: USB4 Version 2 and beyond
+
+USB4 Version 2 and Thunderbolt 5 push the same connector to 80 gigabits, with display-focused modes that allocate more bandwidth toward the monitor. Combined with 240 watt Power Delivery, a single cable can now plausibly connect a laptop to a dock driving high-refresh 4K or 8K displays, fast storage, wired networking, and full charging. Regulatory pressure, particularly in Europe, has standardised USB-C charging for phones and small devices, which increases the value of understanding the standard rather than treating it as a mere plug shape. The connector is likely to stay stable for years; the capabilities behind it will keep expanding, which makes reading capability lists a permanent skill.
+
+## Conclusion
+
+USB-C works by separating the connector from the protocols it carries. The CC pins detect orientation and run the Power Delivery negotiation that safely raises voltage and current up to 240 watts. High-speed pairs carry USB data at speeds from 480 megabits to 80 gigabits, switch to DisplayPort in Alt Mode, or tunnel everything under USB4 and Thunderbolt. Cables differ because some wire only power, some wire everything, and the best declare their capabilities through an e-marker that chargers and hosts trust. Once you see the system as a negotiation among host, cable, and device — each with its own capability list — the mysteries disappear: slow charging, black screens, and sluggish transfers all trace back to the weakest link, and choosing the right cable becomes a matter of matching specifications to the job.
+
+## Frequently asked questions
+
+### Can any USB-C cable charge any USB-C device?
+
+Physically it will connect, and basic charging at five volts works almost universally. Fast charging, however, requires Power Delivery support in the charger and device, plus a cable rated for the current involved. A charge-only cable also cannot transfer data or video, regardless of the devices at each end.
+
+### Why does my laptop charge slowly with some cables?
+
+Most likely the cable is limited to 3 amps, capping delivery at 60 watts, or it lacks an e-marker so the charger refuses higher current. Thin or very long cables also drop voltage. Use a 5 amp e-marked cable rated for 100 watts or more, and confirm the charger itself can supply what the laptop requests.
+
+### What is the difference between USB-C and Thunderbolt?
+
+USB-C is the connector shape; Thunderbolt is a protocol that uses that connector and guarantees high data rates, display support, and PCIe tunnelling. USB4 shares much of Thunderbolt's technology but makes some features optional, so a USB4 port is not automatically a full Thunderbolt port. Check the device's detailed specifications.
+
+### Why will my USB-C port not drive a monitor?
+
+Video output requires DisplayPort Alt Mode or USB4 DisplayPort tunnelling in the host, which many budget devices omit, and a video-capable cable. If either is missing, the monitor receives power at most and stays black. No adapter can add video capability the port hardware does not have.
+
+### How long can a USB-C cable be?
+
+It depends on the job. Charging and USB 2.0 data work over several metres. High-speed data at 40 gigabits limits passive cables to roughly 0.8 metres, and 10 gigabit cables are typically up to about a metre or two. Longer high-speed runs need active or optical cables, which cost more and may drop some features.
+
+## Try these free tools
+
+USB-C specifications are full of conversions — gigabits to gigabytes, watts to amps, and display sizes to cable lengths. These free tools from MeridianParagon make those everyday calculations quick.
+
+- [Speed Converter](https://meridianparagon.com/speed-converter)
+- [Power Converter](https://meridianparagon.com/power-converter)
+- [Energy Converter](https://meridianparagon.com/energy-converter)
+- [Video Resizer](https://meridianparagon.com/video-resizer)
+- [Length Converter](https://meridianparagon.com/length-converter)
+
+Convert transfer speeds between megabits and megabytes to estimate copy times, translate charger wattage into other power units, work out energy use for a charging setup, resize video for the display you connect, and convert cable lengths between metres and feet before buying.

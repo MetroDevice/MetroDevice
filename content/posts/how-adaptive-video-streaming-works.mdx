@@ -1,0 +1,126 @@
+import { Callout } from '@/components/Callout';
+
+When you press play on a video and the picture starts slightly soft, then sharpens a few seconds later, you are watching adaptive bitrate streaming make a decision in real time. Instead of sending one fixed video file, the service prepares the same programme at many quality levels, chops each version into short segments, and lets your player choose, segment by segment, which quality your connection can sustain. If your network slows down, the player quietly steps down to a smaller version rather than stopping; if bandwidth improves, it steps back up. This single idea — popularised by Apple HLS and standardised further by MPEG-DASH — is what makes streaming work on a train, on a congested home Wi-Fi network, and on a fibre connection with a large television, all from the same catalogue. This guide explains how the encoding ladder is built, how playlists and manifests describe it, how the player estimates bandwidth and manages its buffer, why buffering and startup delay happen, and how subtitles, audio tracks, advertising, and digital rights management fit into the same segment-based design.
+
+![Illustration of a video player receiving stacked quality layers from a streaming server and delivering them to a phone, tablet and television](/images/how-adaptive-video-streaming-works.jpg)
+
+## Why one fixed file does not work
+
+A single video file forces an impossible compromise. Encode it at high quality and viewers on slow connections wait forever or stall repeatedly; encode it at low quality and everyone with a good connection and a large screen gets a blurry picture. Networks are also not stable: throughput on mobile data can swing by an order of magnitude within seconds as you move between cells, and home connections are shared with downloads, calls, and other viewers. A download that must arrive at a constant rate will eventually fall behind whenever the network dips below that rate for long enough.
+
+Adaptive streaming solves this by separating two decisions that used to be fused. The server prepares many renditions in advance, and the client chooses among them continuously during playback. Because the choice is made by the player, which knows its own buffer level, screen size, and recent download speeds, it can react far faster than any server-side scheme. Because the media is delivered as ordinary files over HTTP, it also inherits the entire web infrastructure: content delivery networks can cache segments close to viewers, firewalls and proxies already allow the traffic, and standard web servers can serve millions of viewers without specialised streaming protocols. Earlier proprietary streaming systems existed, but HTTP-based adaptive streaming won because it scaled with the web itself.
+
+### Segments are the unit of adaptation
+
+The key structural move is segmentation. Each rendition is cut into pieces, commonly between two and ten seconds long, each independently downloadable. At every segment boundary the player may switch rendition, so adaptation granularity equals segment length: shorter segments react faster but add request overhead and usually compress slightly less efficiently, while longer segments are efficient but sluggish to adapt and slower to start. Modern low-latency variants push segment thinking further with partial segments, often called chunks, that can be delivered before a full segment is complete, trimming live delay from tens of seconds down to a few.
+
+## Building the bitrate ladder
+
+Before anyone can watch, the source video is transcoded into a ladder of renditions: the same content at different resolutions, frame rates, and bitrates. A typical ladder might include a 144p or 240p version for very poor connections, several standard-definition rungs, 720p and 1080p high-definition rungs, and 4K rungs for large screens. Each rung also has audio, sometimes in several languages and formats, and the ladder is tuned per title by large services: a static talking-head video needs far fewer bits than fast-moving sport, so per-title and per-scene encoding analyses complexity and builds a ladder that spends bits only where viewers can see the benefit.
+
+### Codecs decide how far bits go
+
+The codec determines how much quality a given bitrate buys. H.264 remains the universal baseline supported by essentially every device. HEVC, also called H.265, roughly halves bitrate for similar quality and is common on televisions and Apple devices, but licensing historically slowed its web adoption. VP9 is widely used by YouTube and Android, and AV1, developed by the Alliance for Open Media, offers further savings and is now decoded in hardware by many recent phones, televisions, and laptops. A service may publish the same ladder in multiple codecs and let the player pick the most efficient one it supports, trading encoding cost and storage against bandwidth savings at scale.
+
+| Rendition | Typical resolution | Typical video bitrate | Suited to |
+| --- | --- | --- | --- |
+| Low | 426 x 240 | 0.3 to 0.6 Mbps | Very poor mobile signal |
+| Standard | 854 x 480 | 0.8 to 1.5 Mbps | Phones, congested Wi-Fi |
+| HD | 1280 x 720 | 2 to 4 Mbps | Tablets, laptops |
+| Full HD | 1920 x 1080 | 4 to 8 Mbps | Televisions, desktops |
+| 4K UHD | 3840 x 2160 | 12 to 25 Mbps | Large TVs, fibre connections |
+
+These numbers vary widely with codec and content; AV1 or HEVC can sit well below them, and high frame rate sport sits above. The important point is the spacing: rungs are usually spaced by roughly 1.5 to 2 times in bitrate, close enough that switching is not jarring, far enough that the ladder does not explode in storage and encoding cost.
+
+<Callout title="The ladder is a product decision" tone="blue">
+Every extra rung costs encoding time, storage, and cache space across a content delivery network, but too few rungs force viewers into quality that is either wasteful or visibly poor. Ladder design is therefore an economic optimisation, not just a technical one, and large platforms revisit it title by title.
+</Callout>
+
+## Manifests and playlists: HLS and DASH
+
+The player needs a map of what exists. In Apple HTTP Live Streaming, that map is a set of playlist files in the M3U8 text format: a master playlist lists each rendition with its bandwidth and resolution, and each rendition has its own media playlist listing segment URLs in order. In MPEG-DASH, the map is an XML document called a Media Presentation Description, describing adaptation sets for video, audio, and subtitles, each containing representations at different bitrates, with segment addressing by template or timeline. The two formats differ in syntax and ecosystem — HLS is required on Apple platforms, DASH is common elsewhere and in broadcast-style deployments — but the model is identical, and most large services package both from the same encoded segments, often using fragmented MP4 segments that both protocols can reference.
+
+```text
+#EXTM3U
+#EXT-X-VERSION:7
+#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360,CODECS="avc1.64001f,mp4a.40.2"
+360p/playlist.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720,CODECS="avc1.640028,mp4a.40.2"
+720p/playlist.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=6000000,RESOLUTION=1920x1080,CODECS="avc1.640032,mp4a.40.2"
+1080p/playlist.m3u8
+```
+
+For live streams, the media playlist is a sliding window: new segments are appended as they are encoded, old ones drop off, and the player periodically reloads the playlist to discover fresh segments. That reload cycle, plus segment duration, is a major contributor to live latency, which is why low-latency HLS and DASH add partial segments and playlist delta updates so players learn about new media sooner. For video on demand, the playlist simply lists every segment with an end marker, and seeking is just a matter of requesting the segment that contains the target time.
+
+## How the player chooses: estimation and buffers
+
+The player's job is to keep its playback buffer — downloaded but not yet played media, usually measured in seconds — comfortably above zero while showing the best quality it can sustain. It does this with an adaptive bitrate algorithm. Classic throughput-based algorithms measure how fast recent segments downloaded and pick the highest rung safely below that estimate. Buffer-based algorithms instead look mainly at buffer occupancy: a full buffer means conditions are good, so step up; a draining buffer means danger, so step down early. Modern players combine both signals, sometimes with predictive models, and they deliberately avoid oscillation, because viewers notice frequent quality switches more than a slightly lower but stable quality.
+
+### Startup, stalls, and the safety margin
+
+At startup the player knows nothing about your connection, so it typically begins at a modest rung to get pictures moving quickly, then ramps up as measurements accumulate — the soft-then-sharp pattern. Players also keep a safety margin, targeting a rendition somewhat below estimated throughput, because estimates lag reality and a stall is far more annoying than a small quality reduction. When the buffer does empty, playback pauses and rebuffers; good algorithms treat a stall as a strong signal to be conservative for a while afterward. Buffer targets differ by context: on-demand players may buffer 30 seconds or more ahead, while live players trade buffer for lower delay, accepting more risk to stay close to the live edge.
+
+<Callout title="Why quality drops before buffering starts" tone="green">
+A drop in resolution is the system working as designed. The player saw the buffer draining or throughput falling and switched down at a segment boundary to avoid a stall. Buffering only happens when even the lowest rung cannot arrive in time, or when the network fails outright.
+</Callout>
+
+## Audio, subtitles, and accessibility tracks
+
+Adaptive streaming treats audio and text as separate adaptation sets. Audio may be offered in multiple languages, in stereo and surround formats, and at a few bitrates; because audio bitrates are small compared with video, players switch audio less aggressively and prioritise never interrupting sound. Subtitles and captions are delivered either as sidecar text files referenced from the manifest or as segmented text tracks aligned with the video segments. Two subtitle formats dominate the web: SubRip, with the .srt extension, a simple numbered list of cues with timestamps, and WebVTT, with the .vtt extension, the W3C standard used by HTML5 video that adds styling and positioning. Converting between them is routine when moving content between players and platforms, and correctly timed captions matter as much to comprehension as picture quality does. Audio description tracks and sign-language video can be carried the same way, as additional renditions the viewer selects.
+
+## Delivery at scale: CDNs, caching, and DRM
+
+Segments are static files with predictable URLs, which makes them ideal for content delivery networks. A viewer in any city downloads segments from a nearby cache rather than from a distant origin, cutting latency and protecting the origin from load. Popular live events are a stress test: millions of viewers request the same new segment within seconds, so CDNs use request collapsing and tiered caching to fetch each segment from the origin once and fan it out. Because segments are identical for everyone, they cache perfectly; personalisation happens in the manifest and in advertising decisions, not in the media files themselves.
+
+Protected content adds encryption and licence exchange. Segments are encrypted with a content key, and the player obtains that key from a licence server through a DRM system such as Widevine, FairPlay, or PlayReady, after proving the device and account are entitled. The adaptive machinery is unchanged — the player still switches rungs segment by segment — but each segment must be decrypted before decoding. Advertising is similarly woven in: server-side ad insertion stitches ad segments into the manifest so the player sees one continuous stream, while client-side insertion pauses content and plays a separate ad stream. Both approaches depend on the same segment boundaries that make adaptation possible.
+
+## Live streaming and latency
+
+Live adds an encoding race: cameras feed an encoder that produces the ladder in real time, a packager cuts segments and updates manifests, CDNs distribute them, and players buffer enough to ride out jitter. Each stage adds delay. Traditional HLS or DASH live streams often run 20 to 60 seconds behind real time; low-latency modes with partial segments, chunked transfer encoding, and smaller buffers bring that to roughly 3 to 8 seconds, at the cost of more requests and less cache efficiency. For truly interactive uses — auctions, betting, video calls — WebRTC is used instead, accepting a more complex peer-oriented design for sub-second delay. Choosing between them is choosing how much delay the experience tolerates in exchange for scale and simplicity.
+
+## What goes wrong and how engineers measure it
+
+Streaming quality is measured with a small set of metrics: startup time, rebuffering ratio (stall time divided by watch time), average bitrate or resolution delivered, switch frequency, and failure rate. Engineers watch these by device, network, region, and title, because a ladder that works on fibre in one country may fail on mobile networks in another. Common failure modes include ladders whose lowest rung is still too high for poor connections, manifests that reference missing segments, audio and video drifting out of sync when segment durations are not aligned across renditions, and players whose algorithms oscillate between rungs. The fixes are usually unglamorous: add a lower rung, align segment boundaries on keyframes, test on throttled networks, and tune the safety margin. Keyframe alignment deserves emphasis — a segment can only start cleanly at a keyframe, so every rendition must place keyframes at the same timestamps, or switching produces glitches and players refuse to switch.
+
+### A note on data usage
+
+Adaptive streaming is also why video dominates internet traffic and why quality settings matter on metered connections. An hour at 1080p can consume several gigabytes, while the same hour at 480p uses a fraction of that. Players that cap resolution on mobile data, and viewers who choose data-saver modes, are simply constraining the ladder the algorithm may climb. On the provider side, more efficient codecs such as AV1 directly reduce both bandwidth bills and the energy cost of delivery, which is why codec transitions are strategic decisions rather than engineering trivia.
+
+## Conclusion
+
+Adaptive video streaming works by preparing many renditions of the same content, cutting them into short segments, describing them in an HLS playlist or DASH manifest, and letting the player choose quality segment by segment based on measured throughput and buffer health. The bitrate ladder, codec choice, segment length, and adaptation algorithm together decide how quickly video starts, how rarely it stalls, and how good it looks on every screen and network. Subtitles, multiple audio tracks, advertising, and DRM all ride on the same segmented foundation, and CDNs make the whole design scale to millions of simultaneous viewers. The next time a picture softens for a few seconds instead of freezing, you will know exactly what just happened: the player traded a little sharpness to keep the story moving.
+
+## Frequently asked questions
+
+### What is the difference between HLS and DASH?
+
+Both deliver segmented adaptive video over HTTP. HLS, from Apple, uses M3U8 playlists and is mandatory on Apple platforms. DASH, an MPEG standard, uses an XML manifest and is common on Android, smart TVs, and the web. Many services publish both, sharing the same underlying segments.
+
+### Why does video quality keep changing while I watch?
+
+Your player re-evaluates at every segment boundary. If download speed falls or the buffer drains, it steps down to avoid stalling; when conditions improve, it steps back up. Frequent switching usually means your throughput sits between two rungs or the network is unstable.
+
+### How long are streaming segments?
+
+Commonly two to ten seconds for on-demand and standard live, with low-latency modes adding partial segments of a fraction of a second. Shorter segments adapt faster and reduce live delay but increase request overhead.
+
+### Does adaptive streaming use more data than downloading?
+
+It can use less, because the player only downloads the quality your connection and screen justify, and stops buffering far ahead when you pause or leave. On a fast connection with a large screen, however, it will happily climb to 4K and use data accordingly unless you cap quality.
+
+### Why is live streaming delayed compared with broadcast?
+
+Encoding, segmenting, manifest updates, CDN distribution, and player buffering each add seconds. Low-latency HLS and DASH reduce the total to a few seconds, but traditional setups run tens of seconds behind, which is why a neighbour may cheer a goal before you see it.
+
+## Try these free tools
+
+Working with streamed video often means preparing subtitles and checking media details before publishing. These free tools from MeridianParagon help with those everyday jobs.
+
+- [Add Subtitles to Video](https://meridianparagon.com/add-subtitles-to-video)
+- [SRT to VTT Converter](https://meridianparagon.com/srt-to-vtt)
+- [VTT to SRT Converter](https://meridianparagon.com/vtt-to-srt)
+- [Video Info](https://meridianparagon.com/video-info)
+- [Video Metadata Viewer](https://meridianparagon.com/video-metadata)
+
+Add captions directly to a video file, convert subtitle tracks between the SRT and WebVTT formats your player expects, and inspect a file's resolution, duration, codecs, and embedded metadata before you build a ladder or upload it anywhere.
