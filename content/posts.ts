@@ -111,6 +111,15 @@ import HowSpellCheckersWork from './posts/how-spell-checkers-and-autocorrect-wor
 import HowSmartHomeMatterWorks from './posts/how-smart-home-matter-and-thread-work.mdx';
 import HowLidarWorks from './posts/how-lidar-works.mdx';
 
+import HowBitTorrentWorks from './posts/how-bittorrent-works-peer-to-peer-file-sharing.mdx';
+import HowOcrWorks from './posts/how-ocr-works-optical-character-recognition.mdx';
+import HowKeyboardSwitchesWork from './posts/how-mechanical-keyboard-switches-work.mdx';
+import HowTimeSeriesDatabasesWork from './posts/how-time-series-databases-work.mdx';
+import HowWirelessChargingWorks from './posts/how-wireless-charging-works-qi-and-magsafe.mdx';
+import HowE2eEncryptionWorks from './posts/how-end-to-end-encryption-in-messaging-works.mdx';
+import HowPwasWork from './posts/how-progressive-web-apps-work-service-workers.mdx';
+import HowRayTracingWorks from './posts/how-ray-tracing-works.mdx';
+
 export type Category =
   | 'Artificial Intelligence'
   | 'Programming'
@@ -1035,6 +1044,70 @@ export const posts: Post[] = [
     description: 'Time-of-flight ranging, scanning vs flash LiDAR, point clouds, SLAM mapping, sensor fusion and where cameras and radar still win.',
     category: 'Systems & Hardware', date: '2026-12-30', readTime: 13, author: AUTHOR,
     authorInitials: INITIALS, image: '/images/how-lidar-works.jpg', popular: 94, Content: HowLidarWorks,
+  },
+  {
+    slug: 'how-bittorrent-works-peer-to-peer-file-sharing',
+    tags: ['BitTorrent','peer-to-peer','DHT','magnet links','file sharing'],
+    title: 'How BitTorrent Works: Peers, Pieces, Trackers, DHT and Magnet Links Explained',
+    description: 'How swarms split files into verified pieces, find peers through trackers and DHT, choose rarest pieces first and keep transfers fast without a central server.',
+    category: 'Web Development', date: '2026-12-30', readTime: 13, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-bittorrent-works-peer-to-peer-file-sharing.jpg', popular: 93, Content: HowBitTorrentWorks,
+  },
+  {
+    slug: 'how-ocr-works-optical-character-recognition',
+    tags: ['OCR','optical character recognition','document AI','scanning','text extraction'],
+    title: 'How OCR Works: From Scanned Pixels to Searchable Text With Modern AI',
+    description: 'Preprocessing, layout analysis, neural text recognition and language correction: how OCR turns photos and scans into accurate, searchable text.',
+    category: 'Artificial Intelligence', date: '2026-12-30', readTime: 13, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-ocr-works-optical-character-recognition.jpg', popular: 94, Content: HowOcrWorks,
+  },
+  {
+    slug: 'how-mechanical-keyboard-switches-work',
+    tags: ['mechanical keyboards','switches','linear','tactile','Hall effect'],
+    title: 'How Mechanical Keyboard Switches Work: Linear, Tactile, Clicky, Optical and Hall Effect Explained',
+    description: 'Springs, stems, contacts, actuation points, optical sensing and magnetic Hall effect switches: what really differs under each keycap.',
+    category: 'Systems & Hardware', date: '2026-12-30', readTime: 13, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-mechanical-keyboard-switches-work.jpg', popular: 92, Content: HowKeyboardSwitchesWork,
+  },
+  {
+    slug: 'how-time-series-databases-work',
+    tags: ['time series','databases','metrics','compression','downsampling'],
+    title: 'How Time Series Databases Work: Timestamps, Compression, Downsampling and Retention Explained',
+    description: 'Why metrics need a different database: timestamp compression, columnar storage, continuous aggregates, retention policies and cardinality traps.',
+    category: 'Data & Databases', date: '2026-12-30', readTime: 13, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-time-series-databases-work.jpg', popular: 91, Content: HowTimeSeriesDatabasesWork,
+  },
+  {
+    slug: 'how-wireless-charging-works-qi-and-magsafe',
+    tags: ['wireless charging','Qi','MagSafe','induction','batteries'],
+    title: 'How Wireless Charging Works: Qi, MagSafe, Induction Coils, Alignment and Heat Explained',
+    description: 'Electromagnetic induction, Qi negotiation, magnetic alignment, efficiency losses and heat: why wireless charging is slower and how Qi2 improves it.',
+    category: 'Systems & Hardware', date: '2026-12-30', readTime: 13, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-wireless-charging-works-qi-and-magsafe.jpg', popular: 94, Content: HowWirelessChargingWorks,
+  },
+  {
+    slug: 'how-end-to-end-encryption-in-messaging-works',
+    tags: ['end-to-end encryption','Signal protocol','double ratchet','messaging','privacy'],
+    title: 'How End-to-End Encryption in Messaging Works: Signal Protocol, Double Ratchet and Safety Numbers Explained',
+    description: 'X3DH key agreement, the double ratchet, forward secrecy, sealed sender and safety numbers: how messengers keep servers blind to your chats.',
+    category: 'Cybersecurity', date: '2026-12-30', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-end-to-end-encryption-in-messaging-works.jpg', popular: 95, Content: HowE2eEncryptionWorks,
+  },
+  {
+    slug: 'how-progressive-web-apps-work-service-workers',
+    tags: ['progressive web apps','service workers','offline','caching','web manifest'],
+    title: 'How Progressive Web Apps Work: Service Workers, Caching Strategies, Manifests and Offline Mode Explained',
+    description: 'Service worker lifecycle, cache-first vs network-first strategies, installability, push notifications and the limits of web apps versus native apps.',
+    category: 'Web Development', date: '2026-12-30', readTime: 13, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-progressive-web-apps-work-service-workers.jpg', popular: 92, Content: HowPwasWork,
+  },
+  {
+    slug: 'how-ray-tracing-works',
+    tags: ['ray tracing','graphics','GPU','BVH','denoising'],
+    title: 'How Ray Tracing Works: Reflection, Refraction, BVH Acceleration and Denoising Explained',
+    description: 'How rays simulate real light: primary and secondary rays, BVH acceleration, path tracing, AI denoising and why ray tracing is so expensive.',
+    category: 'Systems & Hardware', date: '2026-12-30', readTime: 13, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-ray-tracing-works.jpg', popular: 93, Content: HowRayTracingWorks,
   },
 ];
 
