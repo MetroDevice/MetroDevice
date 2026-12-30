@@ -1,0 +1,109 @@
+import { Callout } from '@/components/Callout';
+
+Every device in your home probably has an address that begins with 192.168, yet the websites you visit see a completely different address, one assigned by your internet provider. Somewhere between your laptop and the wider internet, a quiet translation happens thousands of times a day. Your router rewrites the source address on outgoing packets, remembers the substitution, and reverses it when replies return. That mechanism is Network Address Translation, universally shortened to NAT, and it is one of the most consequential hacks in computing history. NAT was meant as a temporary patch for a shortage of IPv4 addresses. Instead it reshaped how networks are built, how applications are designed, how security is imagined, and why the supposedly inevitable transition to IPv6 has taken decades. This guide explains how NAT works in detail: private address ranges, port mapping, translation tables, the different flavors of NAT, carrier-grade NAT, NAT traversal, and the real trade-offs that keep it alive long after its expiration date.
+
+![Diagram of a home router translating private 192.168 addresses from a laptop, phone and console into one public IPv4 address with different source ports toward the internet](/images/how-nat-works-network-address-translation.jpg)
+
+## The problem NAT solved: IPv4 scarcity
+
+IPv4 addresses are 32 bits long, which allows about 4.3 billion unique addresses. That sounded enormous in the early 1980s, when the internet connected universities and research labs. It stopped sounding enormous once personal computers, phones, tablets, televisions, cameras, and industrial sensors all wanted addresses of their own. Worse, early allocation was wasteful: large organizations received blocks far bigger than they needed, and the address space fragmented in ways that made efficient use difficult. By the early 1990s, engineers could see exhaustion coming, and they pursued two answers in parallel. One was a successor protocol, which became IPv6 with its 128-bit addresses. The other was a set of conservation measures to stretch IPv4, and NAT was the most powerful of them.
+
+The core insight is that not every device needs a globally unique, publicly reachable address at all times. Most devices mostly initiate outbound connections: loading web pages, streaming video, checking mail, syncing files. For those flows, what matters is that replies can find their way back, not that the whole internet can address the device directly. NAT exploits that asymmetry. An entire household, office, or even a mobile carrier network can share a small pool of public addresses, while internally using private addresses that never appear on the public internet. One public IPv4 address can serve thousands of simultaneous connections because NAT distinguishes them by port numbers as well as addresses. That multiplication is why IPv4, declared scarce thirty years ago, still carries the majority of traffic today.
+
+## Private address ranges and reserved space
+
+Private addresses come from ranges reserved by RFC 1918, a standard published in 1996. Three blocks are set aside for private use: 10.0.0.0/8, which provides over sixteen million addresses; 172.16.0.0/12, which provides about a million; and 192.168.0.0/16, which provides 65,536. The slash notation is CIDR, Classless Inter-Domain Routing, where the number counts fixed network bits. A typical home network uses 192.168.1.0/24, giving 254 usable host addresses, plenty for a household. Enterprises often use the 10 range because it subdivides neatly into departments, sites, and cloud virtual networks. The key rule is that private addresses are not routable on the public internet. Internet routers drop or ignore them, which is exactly why translation is required at the boundary.
+
+```text
+Private and special IPv4 ranges at a glance
+10.0.0.0/8        Private, large organizations and cloud networks
+172.16.0.0/12     Private, medium networks, Docker often uses this area
+192.168.0.0/16    Private, typical home routers
+100.64.0.0/10     Shared address space, carrier-grade NAT
+169.254.0.0/16    Link-local, self-assigned when DHCP fails
+127.0.0.0/8       Loopback, the device talking to itself
+```
+
+## The flavors of NAT: static, dynamic, and PAT
+
+NAT is a family of techniques, not a single algorithm. Static NAT maps one private address to one public address permanently, in both directions. A server that must be reachable from the internet can sit behind a firewall with a private address, while the gateway presents a fixed public address for it. Static NAT conserves nothing, since the mapping is one to one, but it hides internal addressing and lets administrators renumber inside without changing what the outside world sees. Dynamic NAT maps private addresses to a pool of public addresses on a first-come basis. It conserves addresses only when fewer internal hosts are active than the pool size, so it suits networks where not everyone is online at once, a situation that has become rare.
+
+The form almost everyone actually uses is Port Address Translation, also called NAT overload or NAPT. PAT maps many private address and port combinations onto a single public address, distinguished by unique source ports. Your laptop at 192.168.1.20 using port 51000 and your phone at 192.168.1.21 using port 51000 can both talk to the same website; the router might present them as public address port 62001 and port 62002 respectively. Since TCP and UDP ports are 16-bit values, one public address offers roughly 65,000 ports per protocol, and because a mapping is really identified by the full combination of addresses and ports on both sides, practical capacity is high, though not infinite. Home routers, office firewalls, cloud NAT gateways, and mobile networks all rely on PAT as their default behavior.
+
+| Type | Mapping | Public addresses needed | Typical use |
+| --- | --- | --- | --- |
+| Static NAT | One private to one public, permanent | Equal to hosted servers | Publishing a server behind a firewall |
+| Dynamic NAT | Private to pool, temporary | Pool sized for peak active hosts | Older enterprise designs |
+| PAT or NAT overload | Many private hosts to one public, split by port | Often just one | Homes, offices, mobile, cloud egress |
+| Carrier-grade NAT | Subscriber networks to shared public pool | Far fewer than subscribers | ISPs conserving IPv4 |
+| NAT64 | IPv6 clients to IPv4 servers | IPv4 pool at translator | IPv6-only networks reaching IPv4 |
+
+<Callout title="PAT is the NAT you actually live behind" tone="blue">
+When people say NAT without qualification, they almost always mean port address translation: many private devices sharing one public IPv4 address, separated by source port numbers recorded in the gateway translation table. Static and dynamic NAT exist, but PAT is what stretched IPv4 across billions of devices.
+</Callout>
+
+## Inside the translation table, step by step
+
+Imagine your laptop at 192.168.1.20 opens a connection to a web server at 93.184.216.34 on port 443. The operating system picks an ephemeral source port, say 51000, and sends a packet with source 192.168.1.20 port 51000 and destination 93.184.216.34 port 443. The router receives it on its LAN interface and checks its translation table. Finding no existing entry, it creates one: it chooses a public source port, perhaps preserving 51000 if free or allocating another value, rewrites the packet source to its own public address, for example 203.0.113.7 port 62001, recalculates checksums, and forwards the packet. The server sees a connection from 203.0.113.7 port 62001 and replies to that address, knowing nothing about your laptop.
+
+When the reply arrives, the router looks up the destination address and port in its table, finds the entry pointing to 192.168.1.20 port 51000, rewrites the destination accordingly, and delivers the packet on the LAN. Your laptop sees a reply from the server to the socket it opened, unaware that translation occurred. Subsequent packets in the same flow reuse the entry. When the connection closes or sits idle beyond a timeout, the entry expires and the public port returns to the pool. Timeouts matter: TCP mappings may last minutes to hours depending on state, while UDP mappings, which have no explicit close, often expire in thirty seconds to a few minutes. Applications that need long-lived idle UDP flows, such as voice calls and VPN tunnels, send periodic keepalive packets purely to refresh the mapping before it vanishes.
+
+## What NAT breaks, and the workarounds
+
+NAT violates the original end-to-end principle of the internet, the idea that any host can address any other host directly and intelligence lives at the endpoints. Because internal hosts have no public address, unsolicited inbound connections have nowhere to go. That is fine for web browsing and terrible for hosting a game server, receiving a voice call, or running a peer-to-peer application from home. The standard workaround is port forwarding: the administrator tells the router that traffic arriving at a specific public port should always be delivered to a specific internal device. It works, but it is manual, exposes the service to the internet, and does not scale to many devices wanting the same port.
+
+The robust modern answer is NAT traversal, a set of techniques coordinated by frameworks such as ICE, Interactive Connectivity Establishment, used by WebRTC. A device asks a STUN server on the public internet what its public mapping looks like, learning the address and port the NAT assigned. Two peers exchange candidate addresses through a signaling channel and probe each other; with endpoint-independent mapping, simultaneous outbound packets open pinholes in both NATs and a direct path forms, a trick called hole punching. When hole punching fails, notably behind symmetric or carrier-grade NAT, traffic relays through a TURN server, which always works but costs bandwidth and adds latency. Every video call, multiplayer game, and file-sharing session you use is quietly running this negotiation. UPnP and NAT-PMP, and their successor PCP, let applications ask the gateway directly for a forwarding mapping, convenient at home but risky if malware abuses the same permission.
+
+<Callout title="NAT is not a firewall, even though it feels like one" tone="amber">
+Unsolicited inbound traffic usually has no mapping, so it gets dropped, which gives real incidental protection. But NAT was designed for address sharing, not security policy. It does not inspect content, authenticate users, or stop outbound malware. Keep the firewall enabled, forward ports deliberately, and never treat translation alone as a security boundary.
+</Callout>
+
+## Carrier-grade NAT and the double NAT problem
+
+When ISPs ran out of public IPv4 addresses to give each subscriber, many added another layer: carrier-grade NAT, or CGNAT, standardized with the shared address space 100.64.0.0/10. Your home router receives a 100.64 address on its WAN side instead of a true public address, and the ISP gateway translates again to a genuinely public address shared among many households. From a website perspective, hundreds of customers may appear behind one address, which complicates abuse handling, rate limiting, and geolocation. For subscribers, the pain is loss of control: port forwarding on the home router accomplishes nothing because the ISP layer still blocks inbound traffic, so home servers, some game hosting, and direct remote access stop working unless the ISP offers a public address, often for a fee, or IPv6.
+
+## NAT64, DNS64, and the road to IPv6
+
+IPv6 removes the scarcity that justified NAT: 128-bit addresses provide about 340 undecillion addresses, enough for every device to have globally unique addresses with room to spare. In an IPv6 network, a home typically receives a prefix such as a /56 or /64, devices configure their own global addresses, and the router routes rather than translates, while a stateful firewall still blocks unsolicited inbound traffic for safety. Privacy extensions rotate the host portion of addresses so devices are not permanently trackable by a fixed identifier. Notably, IPv6 deliberately has no NAT in its original design, and NAT66 proposals remain discouraged, because translation would reintroduce the breakage IPv6 exists to eliminate. Where IPv6-only clients must still reach IPv4 servers, NAT64 with DNS64 provides a compatibility bridge, synthesizing addresses and translating packets at the boundary.
+
+## Practical guidance for living with NAT
+
+For most people, NAT should be invisible, and good defaults keep it that way. Keep router firmware updated, since translation code is internet-facing and bugs there are serious. Forward only the ports you truly need, to the specific device that needs them, and prefer VPN access to your home network over exposing services directly; a modern WireGuard or similar tunnel gives you reachability without publishing ports. If games report strict NAT, check for double NAT first, then consider whether your ISP uses CGNAT and whether a public IPv4 address or IPv6 is available. For voice problems, try disabling SIP ALG. For developers, assume clients sit behind PAT, never trust that a source address identifies a single user, handle many users sharing one address gracefully, and design peer-to-peer features with ICE and a TURN fallback from the start rather than bolting them on later.
+
+## Frequently asked questions
+
+### What does NAT stand for and what does it do?
+
+NAT stands for Network Address Translation. A gateway, usually your router, rewrites private source addresses and ports on outgoing packets into its public address and a chosen port, records the mapping in a table, and reverses the translation for replies. This lets many private devices share one public IPv4 address.
+
+### Why do home devices use 192.168 addresses?
+
+The 192.168.0.0/16 block is reserved for private networks under RFC 1918, along with 10.0.0.0/8 and 172.16.0.0/12. Private addresses are reusable in every home and office but are not routable on the public internet, so the router translates them to a public address at the boundary.
+
+### What is the difference between NAT and PAT?
+
+NAT in the strict sense maps addresses, sometimes one to one. PAT, port address translation, also rewrites source ports, so many internal devices share a single public address simultaneously. Home routers use PAT, which is why people use the terms interchangeably even though PAT is the specific mechanism.
+
+### Does NAT make my network secure?
+
+NAT incidentally blocks unsolicited inbound traffic because no mapping exists for it, but it is not a firewall and does not inspect traffic or stop malicious outbound connections. Real protection comes from a stateful firewall, updated firmware, strong passwords, and forwarding only ports you deliberately need.
+
+### What is carrier-grade NAT and why does port forwarding fail behind it?
+
+Carrier-grade NAT is a second translation layer run by your ISP, sharing public addresses among many subscribers using the 100.64.0.0/10 range. Your home port forwarding cannot open the ISP layer, so inbound connections never reach your router. A public IPv4 address from the ISP or IPv6 solves it.
+
+### Will IPv6 eliminate NAT?
+
+Mostly, yes. IPv6 provides enough addresses for devices to be globally unique without translation, restoring direct reachability while firewalls handle safety. NAT64 will remain as a compatibility bridge so IPv6-only networks can reach IPv4 servers, but everyday address sharing should fade as IPv6 adoption completes.
+
+## Try these free tools
+
+Working with addresses, subnets, and network identifiers is easier with the right calculators open. These free MeridianParagon tools run in your browser:
+
+- [CIDR Calculator](https://meridianparagon.com/cidr-calculator) — expand CIDR notation into network ranges, broadcast addresses, and host counts for private blocks.
+- [Subnet Calculator](https://meridianparagon.com/subnet-calculator) — split a network into subnets and check usable addresses before configuring a router or VLAN.
+- [ASN Lookup](https://meridianparagon.com/asn-lookup) — identify which autonomous system and provider announce a public address you are investigating.
+- [User Agent Detector](https://meridianparagon.com/user-agent-detector) — inspect the browser and device details a client presents when debugging web access problems.
+- [MIME Type Lookup](https://meridianparagon.com/mime-type-lookup) — find the correct content type for a file extension when configuring servers behind your gateway.
+
+Understand the translation table, respect its limits, and NAT stops being magic and becomes what it always was: an ingenious, imperfect bridge that carried the internet across an address shortage.

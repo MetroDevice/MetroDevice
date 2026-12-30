@@ -1,0 +1,113 @@
+import { Callout } from '@/components/Callout';
+
+Read this sentence slowly: the animal did not cross the street because it was too tired. Your brain instantly knows that it refers to the animal, not the street, even though both nouns are grammatically possible. Now change one word: the animal did not cross the street because it was too wide. Suddenly it means the street. Human readers resolve references like this using context, world knowledge, and a sense of which words belong together. For decades, that ability was painfully hard for computers. Recurrent neural networks read text one token at a time and squeezed everything they had seen into a fixed-size memory, so early words faded by the end of a long paragraph. The transformer changed that bargain. Introduced in the 2017 paper Attention Is All You Need by researchers at Google, the transformer replaced recurrence with a mechanism called self-attention, which lets every token in a sequence look directly at every other token and decide, in a learned and differentiable way, how much each one matters. That single idea sits underneath modern large language models, machine translation, speech recognition, vision transformers, protein folding systems, and much of contemporary artificial intelligence. This guide explains how the transformer attention mechanism works, from queries, keys, and values to multi-head attention, positional encoding, masking, and the computational costs that shape how models are built today.
+
+![Diagram of transformer self-attention showing tokens connected by weighted lines, with query key and value vectors feeding into multi-head attention blocks](/images/how-transformer-attention-mechanism-works.jpg)
+
+## Why attention was needed
+
+Language is full of long-distance dependencies. A pronoun near the end of a paragraph may refer to a name mentioned five sentences earlier. A verb must agree with a subject separated by a long clause. In translation, word order changes completely between languages, so a word early in an English sentence may correspond to a word late in a German one. Earlier sequence models struggled with these patterns for structural reasons. Recurrent networks processed tokens sequentially, which made training slow because each step waited for the previous one, and gradients had to travel through many steps to connect distant words, often vanishing or exploding on the way. Convolutional models parallelized better but still needed many layers for distant tokens to interact, because each layer only widened the visible window by a little.
+
+Attention offered a shortcut: a direct connection between every pair of positions. Instead of passing information hand to hand through intermediate tokens, each token can gather information from anywhere in the sequence in a single step, weighted by relevance. Just as important, those weights are not hand-written rules. They are computed from the data itself, so the same mechanism can learn to track pronouns in one head, syntactic structure in another, and semantic similarity in a third. Because all positions are processed in parallel as matrix operations, transformers also map beautifully onto graphics processors, which is why they scaled so effectively when researchers gave them more data and compute. The famous scaling of language models is, in large part, the story of attention plus parallelism plus enormous training corpora.
+
+## Queries, keys, and values
+
+The core of attention is easiest to understand through a retrieval analogy, like searching a library or a database. Each token produces three different vectors from its embedding, using three learned projection matrices. The query represents what this token is looking for. The key represents what this token advertises about itself, the label it can be found by. The value represents the actual content this token will contribute if it is selected. When a token wants context, its query is compared against the keys of all tokens, including itself. Tokens whose keys match the query strongly receive high attention weight, and their values are mixed into the token's new representation in proportion to those weights.
+
+Formally, if the input sequence is a matrix X with one row per token, then queries Q, keys K, and values V are computed by multiplying X by learned weight matrices. Attention scores come from multiplying Q by the transpose of K, giving a score for every query-key pair. Those scores are scaled, passed through a softmax so each row sums to one, and multiplied by V to produce the output. Every token's output is therefore a weighted average of all value vectors, with weights determined by query-key compatibility.
+
+```text
+Scaled dot-product attention, step by step
+1. Start with token embeddings X, one row per token.
+2. Compute Q = X times Wq, K = X times Wk, V = X times Wv.
+3. Score every pair: S = Q times transpose of K.
+4. Scale: divide S by the square root of the key dimension.
+5. Optionally mask positions that must not be attended to.
+6. Softmax each row so attention weights sum to one.
+7. Output = weights times V, a weighted mix of values.
+8. Project the result back to the model dimension.
+```
+
+## Why scaling and softmax matter
+
+One detail in that recipe deserves attention of its own: scaling by the square root of the key dimension, before the softmax turns scores into weights that sum to one and forces tokens to compete for attention. Dot products between long vectors grow in magnitude simply because they sum many terms. If scores become very large, the softmax saturates: one weight approaches one, the rest approach zero, and gradients through the softmax become tiny, which stalls learning. Dividing by the square root of the dimension keeps score variance roughly constant regardless of vector size, keeping the softmax in a regime where it can still learn. It is a small normalization with outsized consequences, and it is why the mechanism is called scaled dot-product attention.
+
+<Callout title="Attention is soft retrieval" tone="blue">
+Think of attention as a differentiable database lookup. The query asks a question, keys decide which entries match, and values supply the content that gets returned. Because the lookup is soft, the model can blend several entries at once, and because it is differentiable, the matching rules themselves are learned from data rather than programmed by hand.
+</Callout>
+
+## Multi-head attention
+
+A single attention operation can only express one kind of relationship at a time. A token might need to know its syntactic subject, the previous occurrence of the same word, the topic of the paragraph, and the entity it refers to, all simultaneously. Multi-head attention solves this by running several attention operations in parallel, each with its own learned query, key, and value projections, operating in a lower-dimensional subspace. Each head can specialize: research probing trained models has found heads that track previous tokens, heads that copy rare words, heads that attend from verbs to subjects, and heads that focus on punctuation or sentence boundaries. The outputs of all heads are concatenated and passed through a final projection matrix, letting the model combine these different views into one representation.
+
+The arithmetic is elegant. If the model dimension is 1024 and there are 16 heads, each head works with vectors of dimension 64. The total computation is roughly the same as one large attention, but the representational flexibility is far greater, because each head's softmax makes its own independent choices. A single head forced to split weight between a subject and a referent would blur both; sixteen heads can each commit fully to a different relationship. This is a recurring theme in transformer design: many parallel, specialized pathways beat one monolithic pathway of the same size.
+
+| Component | Role | Learned or computed | Analogy |
+| --- | --- | --- | --- |
+| Query | What a token is looking for | Learned projection of the embedding | A search request |
+| Key | What a token advertises about itself | Learned projection of the embedding | An index entry or label |
+| Value | Content a token contributes if selected | Learned projection of the embedding | The document returned |
+| Attention weights | How much each token contributes | Computed by scaled dot product and softmax | Relevance scores |
+| Head | One specialized attention view | Separate projections per head | One expert reader |
+| KV cache | Stored keys and values for past tokens | Computed during generation | Short-term memory |
+
+
+## Position, masking, and the full block
+
+Attention by itself is order-blind. If you shuffle the tokens, the set of query-key matches is the same, just permuted, so the model would have no idea whether dog bites man or man bites dog. Transformers therefore inject position information into token representations. The original design added sinusoidal positional encodings, fixed waves of different frequencies that let the model infer relative distances. Learned positional embeddings followed, and most modern models use rotary position embeddings, known as RoPE, which rotate query and key vectors by an angle proportional to position, so their dot product naturally depends on relative distance. Position handling turns out to be crucial for long-context behavior: how a model encodes position largely determines whether it can generalize to sequences longer than those seen in training.
+
+Masking controls who may attend to whom. In encoder models such as BERT, every token attends to every other token, which suits understanding tasks like classification and search. In decoder models such as GPT-style language models, a causal mask prevents each position from attending to future tokens, because the model is trained to predict the next token and must not peek at the answer. During generation this same structure lets the model produce text one token at a time, each new token attending to everything before it. Cross-attention, used in the original translation architecture and in many multimodal models, lets queries from one sequence attend to keys and values from another, for example letting a text decoder attend to an encoded image or a source sentence.
+
+## The quadratic cost and how engineers fight it
+
+Attention has a famous weakness: its cost grows with the square of sequence length. Doubling the context quadruples the number of query-key pairs, and the attention matrix for a 128,000-token context contains billions of entries per head. This quadratic wall is why context windows were short for years and why long-context models remain expensive. Several lines of work attack the problem. FlashAttention reorganizes the computation to avoid materializing the full attention matrix in slow memory, computing softmax in tiles that fit in fast on-chip memory; it is exact, not approximate, and it made long contexts practical. Sparse attention patterns restrict each token to attend to a subset, such as nearby tokens plus a few global ones, trading some expressiveness for speed. Sliding-window attention, used in models like Mistral, limits each token to a local window while stacked layers still propagate information across long distances.
+
+<Callout title="The context window is an attention budget" tone="amber">
+When a model advertises a context window, it is really advertising how much attention it can afford. Every token in that window must be compared with, stored for, and potentially retrieved by later tokens. Longer windows help only if the model can still find the relevant needle, which is why retrieval quality, not just window size, decides real usefulness.
+</Callout>
+
+## What attention heads actually learn
+
+One of the most satisfying developments in transformer research is how interpretable some attention patterns turn out to be. Induction heads, discovered through mechanistic interpretability work, implement in-context learning: when a pattern repeats, these heads attend back to the previous occurrence and copy what followed it, letting the model complete sequences by analogy. This two-head circuit, one head marking previous tokens and another matching them, is a key reason language models can learn from examples in a prompt without any weight updates. Other heads attend to the first token of the sequence as a kind of resting state, sometimes called attention sinks, which matters when engineers try to compress the KV cache and discover that evicting those early tokens damages quality.
+
+## Where attention is used beyond language
+
+Although attention was born in translation, it now appears almost everywhere. Vision transformers split images into patches and treat them as tokens, letting attention capture global relationships that convolutional networks needed many layers to reach; they underpin modern image classification, detection, and many generative systems. Speech models attend over audio frames. Protein structure prediction uses attention-like mechanisms over amino acid sequences and spatial relationships. Recommendation systems attend over a user's history to weigh which past actions matter for the next suggestion. Time-series forecasting, robotics, and scientific simulation all use transformer variants, because the pattern, a set of elements that need to exchange information based on content and position, recurs across domains.
+
+## Frequently asked questions
+
+### What is self-attention in simple terms?
+
+Self-attention lets every token in a sequence look at every other token and decide how much each one should influence its meaning. Each token asks a question through its query, other tokens advertise themselves through keys, and the matching tokens contribute their values. The result is a context-aware representation for every token, computed in parallel.
+
+### Why are they called queries, keys, and values?
+
+The names come from database retrieval. A query is what you search with, keys are the index entries you match against, and values are the content you retrieve. In a transformer all three are learned vector projections of token embeddings, so the model learns both how to ask and how to be found.
+
+### What does multi-head attention add?
+
+Multi-head attention runs several attention operations in parallel, each with its own projections, so different heads can track different relationships at once, such as syntax, coreference, and copying. Their outputs are concatenated and projected back to the model dimension. It costs roughly the same as one large attention but is far more expressive.
+
+### Why do transformers need positional encoding?
+
+Attention alone cannot tell word order, because matching queries to keys does not depend on sequence position. Positional methods such as sinusoidal encodings, learned embeddings, or rotary embeddings inject order information, letting the model distinguish dog bites man from man bites dog and reason about relative distance between tokens.
+
+### Why is attention expensive for long sequences?
+
+Every token is compared with every other token, so computation and memory grow with the square of sequence length. Doubling context quadruples the pairs. FlashAttention, sparse and sliding-window patterns, grouped-query attention, and KV cache compression all exist to manage this quadratic cost in practice.
+
+### Is attention the same as understanding?
+
+No. Attention is a routing mechanism that moves information between tokens based on learned relevance. Understanding, to the extent models display it, emerges from many stacked layers of attention and feed-forward processing trained on vast data. Attention weights can hint at what a model is doing, but they are not a full explanation.
+
+## Try these free tools
+
+Working with prompts, drafts, and model output means constantly generating placeholder text, estimating reading time, checking originality, and comparing versions. These free MeridianParagon tools run in your browser:
+
+- [Lorem Code Generator](https://meridianparagon.com/lorem-code-generator) — generate placeholder code snippets for testing layouts, editors, and documentation examples.
+- [Reading Time Calculator](https://meridianparagon.com/reading-time-calculator) — estimate how long an article or draft takes to read before you publish it.
+- [Plagiarism Checker](https://meridianparagon.com/plagiarism-checker) — check text for duplicated passages so your writing stays original.
+- [Text Diff](https://meridianparagon.com/text-diff) — compare two versions of a prompt, draft, or document and highlight every change.
+- [Find and Replace](https://meridianparagon.com/find-and-replace) — swap terms, names, or formatting patterns across a whole document in one pass.
+
+Master queries, keys, and values, and the transformer becomes learned, parallel, soft retrieval, stacked deep enough to change computing.

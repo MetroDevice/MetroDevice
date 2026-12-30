@@ -1,0 +1,116 @@
+import { Callout } from '@/components/Callout';
+
+A rooftop solar array looks deceptively simple: dark glass rectangles tilted toward the sun, a box on the wall, and a meter that sometimes spins backward. Behind that simplicity sits a chain of physics and power electronics that has to work in concert every second the sun is up. Photons strike silicon and free electrons. Those electrons flow as direct current whose voltage and current shift with every passing cloud. An inverter must then find the exact operating point that extracts the most power, convert that direct current into clean alternating current synchronized with the grid, and shut down safely within milliseconds if the grid fails. When any link in that chain is misunderstood, systems underperform, shade on one panel drags down a whole roof, or a well-meaning upgrade creates a safety hazard. This guide explains how solar panels and inverters actually work, from the photovoltaic effect inside a single cell to maximum power point tracking, string inverters, microinverters, and power optimizers, so you can judge designs and datasheets with confidence.
+
+![Illustration of rooftop solar panels with sunlight striking photovoltaic cells, direct current flowing to an inverter that converts it to alternating current for a home and the grid](/images/how-solar-panels-and-inverters-work.jpg)
+
+## The photovoltaic effect: light becomes current
+
+A solar cell is a semiconductor junction, most commonly made from crystalline silicon. Silicon atoms each share electrons with neighbors in a stable lattice, but pure silicon is a poor conductor because few electrons are free to move. Manufacturers dope the silicon with trace impurities to change that. Adding phosphorus creates n-type material with surplus electrons. Adding boron creates p-type material with electron vacancies called holes, which behave like positive charges. Joining the two forms a p-n junction with a built-in electric field at the boundary, and that field is the engine of the cell.
+
+When a photon with enough energy strikes the silicon, it can knock an electron free from its bond, creating an electron-hole pair. This is the photovoltaic effect, distinct from solar heating: the energy arrives as discrete packets, and each packet either has enough energy to free an electron or it does not. The junction field sweeps the freed electron toward the n-type side and the hole toward the p-type side before they can recombine. Connect the two sides through an external circuit and electrons flow through that circuit doing useful work, then return to recombine. Metal contacts and fine gridlines on the cell surface collect the current with minimal shading and resistance, and an anti-reflective coating, which gives panels their deep blue or black appearance, reduces the light bounced away before it can be absorbed.
+
+Not every photon counts. Photons below silicon's bandgap of about 1.1 electron-volts become heat or pass through, while excess energy in stronger photons is also wasted as heat. That mismatch limits single-junction silicon to roughly 29 percent theoretical efficiency, with commercial cells at 22 to 26 percent.
+
+## From cells to panels: voltage, current, and ratings
+
+A single silicon cell produces only about 0.5 to 0.7 volts, so panels wire many cells in series to reach useful voltage. A typical residential panel contains 54, 60, 66, or 72 cells, often half-cut into two parallel halves to reduce resistive losses and improve shade tolerance. Series wiring adds voltage while current stays roughly that of one cell; parallel wiring adds current. A modern residential panel might be rated around 400 to 450 watts, with an open-circuit voltage near 37 to 50 volts and a short-circuit current near 13 to 14 amperes under standard test conditions.
+
+Those ratings assume standard test conditions: 1,000 watts per square meter and 25-degree cells. Real roofs run hotter, and the temperature coefficient, typically minus 0.3 to minus 0.4 percent per degree, means a 65-degree panel may produce 12 to 16 percent below nameplate. Efficiency matters most when roof area is limited; elsewhere cost per watt and durability may matter more.
+
+<Callout title="Panels are current sources, not batteries" tone="blue">
+A solar panel does not push a fixed voltage the way a battery does. Sunlight determines how much current the cells can generate, and the connected load or inverter decides the voltage at which that current is drawn. Power is the product of the two, and finding the best combination moment by moment is the inverter's job.
+</Callout>
+
+## The current-voltage curve and maximum power point tracking
+
+Plot a panel's current against voltage and you get a distinctive curve. At short circuit, current is maximal but voltage is zero, so power is zero. At open circuit, voltage is maximal but current is zero, so power is again zero. Between those extremes sits a knee where the product of voltage and current peaks: the maximum power point. Its location moves constantly. Brighter sun raises current almost proportionally. Higher temperature lowers voltage. Partial shade can create multiple local peaks, because bypass diodes route current around shaded cell groups and reshape the curve into steps.
+
+Maximum power point tracking, or MPPT, is the algorithm that hunts that peak. The inverter's DC-DC converter stage adjusts the voltage it presents to the array, measures the resulting power, and nudges the operating point uphill. Classic perturb-and-observe methods step the voltage, keep going if power rises, and reverse if it falls, which causes a small perpetual oscillation around the peak. Incremental conductance methods compare the rate of change of current with voltage to find the peak more precisely. Modern trackers also periodically sweep a wider voltage range to escape local peaks caused by shade, a feature sometimes marketed as shade optimization. A good MPPT captures 99 percent or more of the theoretically available energy, while a fixed-voltage or poorly tracking design can leave a tenth of the harvest in the panels. MPPT inputs also have voltage windows: strings must be long enough to stay above the minimum tracking voltage on hot days, when voltage sags, and short enough to stay below the maximum input voltage on cold bright mornings, when voltage peaks. String sizing calculations check both extremes against local record temperatures, and getting them wrong either wastes energy or damages equipment.
+
+```text
+Worked example: sizing a rooftop string
+Panel rating: 430 W, open-circuit voltage 38.5 V, max-power voltage 31.8 V
+Temperature coefficient of voltage: -0.27 percent per degree C
+Coldest expected morning: -10 C, which is 35 degrees below test conditions
+Cold voltage rise: 35 x 0.27 percent = 9.45 percent
+Cold open-circuit voltage per panel: 38.5 x 1.0945 = about 42.1 V
+Twelve panels in series: about 505 V, safely below a 600 V inverter limit
+Hottest cell temperature: 70 C, which is 45 degrees above test conditions
+Hot max-power voltage per panel: 31.8 x (1 - 0.004 x 45) = about 26.1 V
+Twelve panels hot: about 313 V, comfortably inside a 90 to 550 V MPPT window
+Daily energy estimate: 5.16 kW array x 4.5 peak sun hours x 0.82 system factor
+Result: about 19 kWh per day before household consumption
+```
+
+## Inside the inverter: DC to grid-synchronized AC
+
+Homes and grids run on alternating current, so the inverter must synthesize a smooth sine wave at the local grid voltage and frequency, 120 or 240 volts at 60 hertz in North America, or 230 volts at 50 hertz in much of the world. It does this with power semiconductor switches, increasingly silicon carbide or gallium nitride devices that switch faster with less loss than older silicon transistors. Pulse-width modulation chops the DC input thousands of times per second, varying the width of pulses so that, after filtering with inductors and capacitors, the output averages into a clean sine wave. A phase-locked loop tracks the grid waveform so the inverter's output stays in step, injecting current in phase with grid voltage to deliver real power, and modern smart inverters can also shift phase to supply or absorb reactive power, supporting grid voltage.
+
+Quality inverters peak around 97 to 98.5 percent efficiency and derate in excessive heat. They also perform anti-islanding: if the grid fails, they stop energizing the lines within seconds so repair crews stay safe. That is why standard grid-tied solar shuts down in a blackout unless a battery and transfer switch form a local grid. Rapid shutdown rules often require module-level electronics for firefighter safety.
+
+## String inverters, microinverters, and power optimizers
+
+Three architectures dominate residential solar, and the choice shapes cost, shade behavior, monitoring, and maintenance. A string inverter connects panels in series strings to one central box, usually on a wall near the meter. It is the simplest and usually cheapest per watt, easy to service because the electronics sit at ground level, and efficient at full power. Its weakness is coupling: panels in a string share current, so shade, soiling, or a weak panel can pull down its neighbors, although bypass diodes and modern MPPT with shade sweeps limit the damage. String inverters typically last 10 to 15 years, so one replacement during the panels' 25-year life is a realistic budget line.
+
+Microinverters put a small inverter under each panel, converting DC to AC at the module. Each panel then operates at its own maximum power point, so shade on one barely affects others, and panel-level monitoring shows exactly which module underperforms. They suit complex roofs with multiple orientations, simplify expansion one panel at a time, and satisfy rapid shutdown inherently. The trade-offs are higher upfront cost per watt, electronics baking on a hot roof, and more devices that could individually fail, even though warranties of 25 years are now common. Power optimizers split the difference: a DC-DC optimizer at each panel performs module-level MPPT, then feeds a central string inverter that handles DC-to-AC conversion. That keeps much of the shade and monitoring benefit while retaining a central inverter, at the price of depending on one vendor's ecosystem and still replacing the central unit eventually.
+
+| Architecture | Where conversion happens | Shade behavior | Monitoring | Typical strengths | Watch-outs |
+| --- | --- | --- | --- | --- | --- |
+| String inverter | One central unit | Weakest panel can limit a string | String level | Lowest cost, easy service | Single point of failure, roof layout constraints |
+| Microinverters | At each panel | Panels independent | Panel level | Complex roofs, easy expansion | Higher cost, roof-mounted electronics |
+| Power optimizers | Optimizer per panel plus central inverter | Panels largely independent | Panel level | Shade tolerance with central efficiency | Vendor lock-in, central unit still replaced |
+
+<Callout title="Shade is an electrical problem, not just a light problem" tone="amber">
+Because series panels share current, a chimney shadow covering a few cells can cut a string's output far more than the shaded area suggests. Bypass diodes, half-cut cells, optimizers, and microinverters all exist to contain that mismatch. When comparing quotes, ask how each design behaves with your actual shade pattern at different times of day, not just its unshaded peak rating.
+</Callout>
+
+## Batteries, hybrid inverters, and using your own power
+
+A hybrid inverter manages panels, battery, home, and grid together. DC-coupled designs charge the battery directly from panels for higher efficiency, while AC-coupled designs suit retrofits. Round-trip efficiency of 85 to 95 percent and usable capacity matter more than nameplate figures, and where export pay is low, self-consumption often decides the economics.
+
+Designers often install 1.15 to 1.35 watts of panels per watt of inverter capacity, since panels rarely reach nameplate. This improves morning and evening output at the cost of brief midday clipping, which typically loses under one percent of annual energy.
+
+## Safety, standards, and what to check in a quote
+
+Panels produce dangerous DC voltage whenever light falls on them, and DC arcs sustain themselves readily, so matched connectors, correct crimps, grounding, surge protection, permits, and inspection matter. Ask installers for string calculations, MPPT windows, temperature coefficients, and expected annual yield, and compare quotes on cost per watt and per kilowatt-hour over 25 years.
+
+Understood as a system, solar stops being a black box. Cells turn photons into current with losses set by physics. Strings set voltage. MPPT finds the moving peak. The inverter synthesizes grid-quality AC, guards against islanding, and reports its own health. Architecture choices trade cost against shade tolerance and serviceability. That mental model lets you read any datasheet or proposal and ask the questions that separate a durable power plant on your roof from an expensive ornament.
+
+## Frequently asked questions
+
+### Why does my solar system shut off during a power outage?
+
+Grid-tied inverters must stop energizing the utility lines when the grid fails, a safety function called anti-islanding that protects line workers. Without a battery, transfer switch, and an inverter capable of forming its own local grid, the system cannot legally or safely power your home during an outage, however sunny it is.
+
+### What is MPPT and why does it matter?
+
+Maximum power point tracking continuously adjusts the voltage drawn from the panels to the point where voltage times current is highest as sunlight and temperature change. Good MPPT captures nearly all available energy, while poor tracking or a badly sized string that falls outside the tracking window wastes a noticeable share of the harvest.
+
+### Are microinverters better than a string inverter?
+
+Neither is universally better. Microinverters give panel-level optimization and monitoring and suit shaded or multi-angle roofs, but cost more and place electronics on the roof. String inverters cost less and are easier to service, but couple panels together and usually need one replacement over the system's life. Optimizers offer a middle path.
+
+### Why do panels produce less than their rated watts?
+
+Ratings assume 1,000 watts per square meter of irradiance and 25-degree cells. Real irradiance is usually lower, roofs run hot and heat cuts voltage, and inverter, wiring, soiling, and mismatch losses subtract a few percent more. Expect peak output around 75 to 85 percent of nameplate on a typical warm sunny day.
+
+### How much shade can a panel tolerate?
+
+Even a small hard shadow on a few cells can disproportionately reduce a series string's current, though bypass diodes and half-cut designs contain the loss to a section of the panel. Module-level electronics, microinverters or optimizers, confine the penalty to the shaded panel itself, which matters on roofs with chimneys, vents, or trees.
+
+### What size inverter do I need for my panels?
+
+Designers commonly pair panels totaling 1.15 to 1.35 times the inverter's AC rating, because panels rarely hit nameplate output. This improves morning and evening production and efficiency, with brief midday clipping that costs little annual energy. The right ratio depends on climate, orientation, export rules, and whether a battery is present.
+
+## Try these free tools
+
+Planning a solar system involves unit conversions, energy estimates, and cost comparisons. These free MeridianParagon tools run in your browser:
+
+- [Power Converter](https://meridianparagon.com/power-converter) — convert between watts, kilowatts, horsepower, and other power units when comparing panels and loads.
+- [Energy Converter](https://meridianparagon.com/energy-converter) — translate kilowatt-hours into joules, calories, and other energy units for yield calculations.
+- [Temperature Converter](https://meridianparagon.com/temperature-converter) — switch between Celsius and Fahrenheit when checking panel temperature coefficients and derating.
+- [Fuel Cost Calculator](https://meridianparagon.com/fuel-cost-calculator) — estimate generator or vehicle fuel costs to compare against solar savings.
+- [Unit Price Comparison](https://meridianparagon.com/unit-price-comparison) — compare quotes by cost per watt and cost per kilowatt-hour on equal footing.
+
+Follow the photons to the meter, respect shade and heat, and your roof becomes a power station you actually understand.

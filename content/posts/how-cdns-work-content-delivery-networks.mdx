@@ -1,0 +1,113 @@
+import { Callout } from '@/components/Callout';
+
+Open a popular website from almost anywhere on Earth and it loads in a blink, even though the company behind it may run its main servers on another continent. A video starts instantly in high definition, a software update downloads at full line speed, and a news homepage survives a traffic spike that would flatten a single server. None of this happens by accident. Behind the scenes sits a content delivery network, or CDN, a globally distributed system of servers whose job is to bring content physically closer to the people requesting it, cache copies of that content at the edge of the network, and absorb load that would otherwise crush the origin. CDNs carry a large share of all internet traffic, including most streaming video, software downloads, game patches, and the static assets of nearly every major website. This guide explains how CDNs work, from edge caching and anycast routing to cache invalidation, TLS termination, and the trade-offs involved in putting a distributed cache in front of your application.
+
+![World map illustration of a content delivery network with edge server locations connected to an origin server and users on different continents](/images/how-cdns-work-content-delivery-networks.jpg)
+
+## Why distance hurts: latency and the speed of light
+
+Every web request is a conversation. The browser resolves a domain name, opens a connection, negotiates encryption, sends a request, and waits for bytes to return, often repeating round trips for each asset on the page. Each round trip is bounded by physics: light in fiber travels at roughly two thirds of its vacuum speed, so a request crossing an ocean and back spends well over a hundred milliseconds in transit alone, before any server processing. Add queuing, congestion, and imperfect routing, and a distant origin can make a page feel sluggish no matter how powerful its servers are. Bandwidth can be bought; latency can only be reduced by shortening the path.
+
+A CDN shortens the path by placing edge servers, sometimes called points of presence, in cities around the world, often inside or beside the networks of internet service providers. When a user requests content, the request goes to a nearby edge location instead of a faraway origin. If that edge server already holds a cached copy, it answers immediately, in a few milliseconds. If not, it fetches the content from the origin or from another cache tier, serves it, and stores a copy for the next visitor. The first request pays the long-distance cost so that thousands of following requests do not. This is the fundamental bargain of every CDN: trade storage and complexity at the edge for speed and scale everywhere.
+
+## Edge caching: what gets stored and for how long
+
+Caching works because much web content is the same for everyone. Images, stylesheets, scripts, fonts, videos, and software packages rarely change between requests, so serving one stored copy to millions of users is safe and enormously efficient. The rules governing this are expressed through HTTP cache headers. A Cache-Control header can declare content public and set a max-age, the number of seconds a cache may reuse it without checking back. Validators such as ETag and Last-Modified let a cache revalidate stale content cheaply, asking the origin whether its copy is still current and receiving a tiny not-modified response if so. Well-designed sites fingerprint static assets, embedding a content hash in the filename, so those files can be cached for a year while any change produces a brand-new URL.
+
+Not everything is cacheable, and pretending otherwise causes real bugs. Personalized pages, account dashboards, shopping carts, and API responses tied to a user must either bypass the cache or be cached with extreme care, because serving one user's page to another is both a correctness and a privacy failure. CDNs respect signals such as private and no-store directives, cookies, and authorization headers, though configurations can override defaults. Modern CDNs also cache dynamic content intelligently: a page might be assembled at the edge from a cached shell plus small personalized fragments, or an API response might be cached for a few seconds to absorb a thundering herd of identical requests. Even a five-second cache on a hot endpoint can reduce origin load by orders of magnitude during a spike.
+
+Cache hit ratio, the share of requests served from cache without contacting the origin, is the headline metric of CDN health. High hit ratios mean low latency, low origin bandwidth bills, and resilience when the origin struggles. Improving the ratio is a craft of its own: normalizing URLs so tracking parameters do not fragment the cache, choosing cache keys that include only headers that actually change the response, and pre-warming popular content before a launch. Large CDNs add a shield or mid-tier cache between edge locations and the origin, so that even cache misses from many cities collapse into a single origin fetch.
+
+```text
+Life of a request through a CDN
+1. Browser asks DNS for the site and receives a CDN address.
+2. Routing sends the connection to a nearby edge location.
+3. Edge checks its cache for the requested URL.
+4. Hit: serve the stored copy immediately.
+5. Miss: fetch from a shield cache or the origin server.
+6. Store the response according to its cache headers.
+7. Serve the user, and reuse the copy for later visitors.
+8. On expiry, revalidate with ETag or fetch a fresh copy.
+```
+
+## Anycast and DNS: finding the nearest edge
+
+How does a user in Dhaka, Berlin, or São Paulo end up talking to a nearby edge server without knowing any of them exist? Two mechanisms dominate. The first is DNS-based steering: the CDN's authoritative DNS servers answer with the address of an edge location chosen for that resolver's location, current load, and health. The second is anycast, in which the same IP address is announced from many locations worldwide through BGP routing, and the internet's routing system naturally delivers packets to a topologically nearby announcement. Anycast is elegant because failover is automatic: if a location withdraws its announcement, traffic flows to the next nearest. It also powers the root DNS system and many public resolvers.
+
+<Callout title="A CDN is a cache with a global routing system" tone="blue">
+Two ideas do most of the work: store copies near users, and route each user to a nearby copy. Everything else, from image optimization to bot filtering, is built on top of that foundation. When a site feels fast everywhere on Earth, this pairing of edge caching and smart routing is usually why.
+</Callout>
+
+## Cache invalidation: the hard part
+
+Caching is easy; knowing when a cached copy is wrong is famously hard. If a product price changes, a news story is corrected, or a security fix ships in a script, stale copies at hundreds of edge locations must not keep serving the old version. CDNs offer several invalidation strategies, each with trade-offs. Time-based expiry is simplest: set a short max-age and accept that content may be stale for that window. Purge APIs let you explicitly evict a URL everywhere, typically propagating within seconds, which suits urgent corrections. Surrogate keys or cache tags group related objects, so purging one tag evicts every page mentioning a product, an author, or a category in a single operation.
+
+| Strategy | How it works | Freshness | Best for |
+| --- | --- | --- | --- |
+| Long max-age with fingerprinting | New content gets a new hashed URL | Immediate for new versions | Scripts, styles, images, fonts |
+| Short max-age | Copies expire after seconds or minutes | Bounded staleness | HTML pages, listings, feeds |
+| Explicit purge | API evicts a URL from all edges | Seconds after purge | Corrections, takedowns, price changes |
+| Cache tags | Purge groups of related objects at once | Seconds after purge | Product pages, categories, authors |
+| Stale-while-revalidate | Serve stale, refresh in background | Slightly behind, never slow | Popular pages and APIs |
+| Stale-if-error | Serve old copy when origin fails | Dated but available | Outage resilience |
+
+
+## Beyond caching: TLS, security, and edge compute
+
+Modern CDNs do far more than cache. They terminate TLS connections at the edge, so the expensive cryptographic handshake happens near the user with modern protocols, session resumption, and HTTP/3 over QUIC, which reduces connection setup round trips further. The edge then opens an optimized, persistent connection back to the origin, reusing it across many users. This split, fast local handshake plus efficient backbone, is a large part of why CDN-fronted sites feel snappier even for uncacheable requests. Certificate management is automated too, with providers issuing and renewing certificates so sites stay encrypted without manual work.
+
+The edge is also a security perimeter. Because all traffic passes through the CDN, it can absorb distributed denial-of-service attacks by spreading flood traffic across its global capacity, filtering malicious requests before they reach the origin, and hiding the origin's real address so attackers cannot bypass the shield. Web application firewalls inspect requests for injection attempts and known exploit patterns. Bot management distinguishes scrapers and credential-stuffing tools from real browsers. Rate limiting throttles abusive clients per location. For many sites, the CDN is the difference between an attack being a non-event and being downtime, simply because the provider's network is bigger than the flood.
+
+Edge computing pushes this further by running small pieces of application code at edge locations. Developers deploy functions that rewrite URLs, personalize responses, check authentication tokens, A/B test variants, or assemble pages from cached fragments, all within milliseconds of the user. Image optimization at the edge resizes and converts images per device, serving modern formats like AVIF or WebP at the right dimensions without storing every variant. Video delivery adapts bitrate per viewer and caches segments aggressively. The boundary between CDN and cloud platform keeps blurring, and the edge is increasingly where latency-sensitive logic lives.
+
+<Callout title="Never cache what you cannot afford to share" tone="amber">
+The most damaging CDN mistakes come from caching private or personalized responses and serving them to the wrong visitor. Mark authenticated and user-specific content private or no-store, be careful with cookies in cache keys, and test with two different accounts before trusting a new caching rule in production.
+</Callout>
+
+## Choosing and configuring a CDN well
+
+Picking a CDN involves geography, performance, features, and price. A provider with many points of presence near your actual audience matters more than a headline location count; a site serving South Asia and Europe needs strength there, not just in North America. Evaluate cache hit ratio reporting, purge speed, HTTP/3 support, image optimization, and the quality of logs and analytics, because you cannot tune what you cannot see. Pricing models vary, often combining bandwidth, requests, and feature tiers, and egress costs deserve attention because video and downloads can dominate a bill.
+
+## The limits of CDNs
+
+A CDN is not magic, and its limits are worth understanding. It cannot fix a slow origin for truly dynamic, uncacheable work; a database query that takes two seconds still takes two seconds, plus a network hop. It adds a dependency: if the provider has an outage or misconfiguration, every site behind it can suffer at once, as several high-profile incidents have shown. Caching introduces consistency questions that product teams must answer honestly, about how stale is acceptable and who can force a refresh. Debugging becomes harder when the response a user received came from a cache in another city, making good cache-status headers and logging essential. Costs scale with success, and a viral moment can produce a surprising bandwidth bill even as it proves the architecture works.
+
+None of this argues against using a CDN; it argues for using one deliberately. For most public websites, the combination of edge caching, anycast routing, TLS termination, and attack absorption is close to a free lunch, and the engineering effort goes into headers, invalidation, and measurement rather than building global infrastructure yourself. The internet's speed is largely the speed of its caches, and understanding them is understanding why the modern web feels instant despite spanning the planet.
+
+## Frequently asked questions
+
+### What does a CDN actually do?
+
+A content delivery network stores copies of your content on edge servers around the world and routes each visitor to a nearby copy. This cuts latency because requests travel shorter distances, reduces load on your origin server, and absorbs traffic spikes and attacks across the provider's global capacity.
+
+### What is the difference between a CDN and a web host?
+
+A web host, or origin, is where your site actually lives and where dynamic work happens. A CDN sits in front of the origin, caching and delivering content from locations near users. The origin remains the source of truth; the CDN is a distributed delivery and protection layer.
+
+### What is anycast and why do CDNs use it?
+
+Anycast announces the same IP address from many locations, and internet routing delivers each user to a nearby announcement automatically. CDNs use it so one address works worldwide, traffic finds a close edge server without configuration, and failures reroute naturally when a location withdraws.
+
+### How do I update content that is cached on a CDN?
+
+Use the provider's purge API to evict specific URLs or cache tags, wait for a short max-age to expire, or avoid the problem by versioning assets with hashed filenames so new content gets a new URL. Fingerprinting plus brief HTML caching is the most reliable combination.
+
+### Can a CDN cache dynamic or personalized pages?
+
+Carefully, and often partially. Personalized responses must not be shared between users, so they are usually marked private or no-store. CDNs can still help by caching page shells and fragments, caching API responses for a few seconds, and running edge functions to personalize at delivery time.
+
+### Does a CDN improve SEO and security?
+
+Yes, indirectly but meaningfully. Faster load times and better Core Web Vitals support search rankings, while TLS termination, DDoS absorption, web application firewalls, and bot filtering improve security. Hiding the origin address behind the CDN also reduces direct attacks on your servers.
+
+## Try these free tools
+
+Once content is delivered from the edge, you still need to verify speed, uptime, links, and redirects from the outside. These free MeridianParagon tools run in your browser:
+
+- [Speed Test](https://meridianparagon.com/speed-test) — measure connection speed to understand the baseline your visitors experience.
+- [Website Status Checker](https://meridianparagon.com/website-status-checker) — confirm a site is reachable and responding from outside your own network.
+- [Broken Link Checker](https://meridianparagon.com/broken-link-checker) — find dead links that waste crawl budget and frustrate visitors.
+- [Redirect Header Checker](https://meridianparagon.com/redirect-header-checker) — inspect redirect chains and response headers, including cache behavior.
+- [URL Shortener](https://meridianparagon.com/url-shortener) — create compact shareable links for campaigns, posts, and documentation.
+
+Put copies near your users, route them to the nearest edge, invalidate with intent, and the whole planet gets a fast website.

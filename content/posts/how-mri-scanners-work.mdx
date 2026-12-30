@@ -1,0 +1,113 @@
+import { Callout } from '@/components/Callout';
+
+An MRI scanner looks deceptively simple from the outside: a large doughnut-shaped machine, a sliding table, and a patient asked to lie still while the room fills with rhythmic knocking and buzzing. Inside that doughnut, however, one of the most elegant measurement systems in medicine is at work. A powerful magnet aligns hydrogen nuclei in the body, precisely tuned radio waves tip them out of alignment, gradient coils label signals by position, and sophisticated mathematics reconstructs detailed images of soft tissue without any ionizing radiation. Magnetic resonance imaging can distinguish gray matter from white matter, reveal a torn ligament, map blood flow, and watch brain activity change during a task. This guide explains how MRI scanners work from first principles: proton spin, resonance, relaxation, pulse sequences, k-space, image reconstruction, contrast, safety, and the engineering trade-offs that decide image quality, scan time, and cost.
+
+![Cutaway illustration of an MRI scanner showing the main magnet, gradient coils, radiofrequency coil around a patient, and a reconstructed brain image on a monitor](/images/how-mri-scanners-work.jpg)
+
+## Hydrogen protons: the signal source
+
+MRI mostly images hydrogen, for two practical reasons. Hydrogen is abundant, because water and fat fill much of the body, and its nucleus, a single proton, behaves like a tiny magnet with a property called spin. In everyday life these microscopic magnets point in random directions and cancel out. Inside the scanner main magnetic field, conventionally called B0, slightly more protons align with the field than against it. The excess is tiny, roughly a few parts per million at clinical field strengths, but the body contains so many protons that the net magnetization is measurable. That net magnetization points along B0, and by itself it produces no signal a receiver can detect. The trick of MRI is to disturb it in a controlled way and listen as it recovers.
+
+Protons in a magnetic field also precess, wobbling around the field direction like a tilted spinning top, at the Larmor frequency. That frequency is proportional to field strength: about 42.58 megahertz per tesla for hydrogen. At 1.5 tesla, the common clinical strength, protons precess near 64 megahertz, in the FM radio band. At 3 tesla they precess near 128 megahertz. This proportionality is the foundation of everything that follows. If frequency depends on local magnetic field, then deliberately varying the field across the body makes frequency encode position. And if a radio wave at exactly the Larmor frequency can interact with the protons, resonance lets us manipulate them selectively. MRI is, at heart, applied resonance physics plus spatial encoding.
+
+## The main magnet and why scanners are cold
+
+The main magnet must produce a field that is strong, stable, and extraordinarily uniform across the imaging volume, uniform to a few parts per million, because any unintended variation blurs the position encoding. Clinical scanners achieve this with superconducting coils: loops of niobium-titanium wire cooled by liquid helium to about 4 kelvin, near absolute zero, where electrical resistance vanishes. Once energized, current circulates for years without a power supply, a persistent mode that keeps the field rock steady. The cryostat, vacuum insulation, and helium management explain much of the scanner size, weight, and operating cost. Shim coils, small adjustable electromagnets, plus passive iron shims correct residual field imperfections for each installation and, in advanced systems, for each patient.
+
+Field strength is a trade-off, not a simple more-is-better dial. Higher field increases signal-to-noise ratio, which can be spent on finer resolution or faster scans, and 3 tesla systems excel at brain, joint, and spectroscopy work. But higher field also lengthens some relaxation times, increases susceptibility artifacts near air and metal, raises radiofrequency power deposition in tissue, and makes field uniformity harder. Lower-field systems, including modern 0.55 tesla designs with strong gradients and AI reconstruction, can be cheaper, quieter, more open, and kinder near implants, while 7 tesla research scanners reveal structures invisible at clinical strengths. Permanent magnet and resistive designs exist for niche uses, but superconductors dominate because nothing else delivers the same combination of strength and stability.
+
+<Callout title="MRI uses no ionizing radiation" tone="blue">
+Unlike X-ray and CT, MRI does not use ionizing radiation. Its images come from magnetic fields and radio waves interacting with hydrogen protons. That does not make MRI risk-free, because the magnet, radiofrequency energy, noise, and implants require careful safety screening, but radiation dose is not part of the equation.
+</Callout>
+
+## Radiofrequency pulses and resonance
+
+To create a signal, the scanner transmits a short radiofrequency pulse at the Larmor frequency through a transmit coil. Resonance means the pulse efficiently tips the net magnetization away from the B0 direction by a chosen flip angle, commonly 90 degrees into the transverse plane, or 180 degrees to invert it. Once tipped, the magnetization precesses around B0 and induces a tiny oscillating voltage in a nearby receive coil, the same principle as a generator. That induced signal, decaying over tens to hundreds of milliseconds, is the raw data of MRI. Receiver coils are placed close to the anatomy, shaped as head coils, knee coils, spine arrays, and flexible surface coils, because signal falls off quickly with distance and proximity is the cheapest signal-to-noise improvement available.
+
+## Relaxation: T1, T2, and where contrast comes from
+
+After excitation, magnetization recovers through two simultaneous processes that create MRI famous soft-tissue contrast. Longitudinal relaxation, characterized by time constant T1, is the regrowth of magnetization along B0 as protons exchange energy with their molecular surroundings, the lattice. Transverse relaxation, characterized by T2, is the loss of coherent precession in the transverse plane as protons dephase, partly from interactions among themselves. Different tissues have different T1 and T2 values. Fat recovers quickly with short T1 and appears bright on T1-weighted images. Fluid has long T1 and long T2, appearing dark on T1-weighted images and bright on T2-weighted images. Gray and white matter differ subtly in both, enough for exquisite brain anatomy. Pathology often changes water content, so edema, inflammation, tumors, and infarcts stand out, especially on fluid-sensitive sequences.
+
+A related effect, T2-star decay, includes dephasing from local field inhomogeneity, such as near sinuses, iron deposits, or blood products. Sequences that embrace T2-star sensitivity, like susceptibility-weighted imaging, highlight veins and hemorrhage. Sequences that refocus inhomogeneity with a 180-degree pulse, spin-echo methods, measure purer T2. Diffusion adds another contrast dimension: water molecules wander randomly, and diffusion-weighted imaging sensitizes the signal to that motion, so areas where diffusion is restricted, as in acute stroke or dense cellular tumors, appear bright. By choosing pulse timing, flip angles, and preparation modules, the scanner can emphasize T1, T2, proton density, diffusion, flow, perfusion, or chemical shift. One machine thereby becomes many different cameras, which is why an MRI examination is a tailored protocol of sequences rather than a single snapshot.
+
+| Sequence family | Main contrast | Typical strengths | Watch out for |
+| --- | --- | --- | --- |
+| T1-weighted spin echo | Anatomy, fat bright | Structure, post-contrast enhancement | Fluid dark, slower |
+| T2-weighted fast spin echo | Fluid bright | Edema, joints, spine, pelvis | Motion and flow artifacts |
+| FLAIR | Fluid suppressed, lesions bright | Brain white matter disease | Longer scan, inversion timing |
+| Diffusion-weighted | Water motion restriction | Acute stroke, tumor cellularity | Distortion near air and metal |
+| Gradient echo | T2-star, blood products | Hemorrhage, veins, cartilage | Susceptibility artifacts |
+| MR angiography | Flowing blood | Vessels without catheter | Flow direction and saturation effects |
+
+## Gradient coils: encoding position in frequency and phase
+
+A signal from the whole body at once would be useless without knowing where each part came from. Gradient coils solve this by adding small, controlled field variations along the x, y, and z axes, switched on and off in milliseconds. Slice selection applies a gradient during the radiofrequency pulse, so only protons in one slice experience the exact resonant frequency and get excited. Frequency encoding applies a gradient during signal readout, so position along one axis maps to frequency in the received signal. Phase encoding applies brief gradient blips before readout, stamping position along another axis as phase shifts, repeated many times to build the dataset. Three-dimensional acquisitions encode a volume instead of individual slices.
+
+Gradients are also why MRI is loud. Current-carrying coils in a strong magnetic field experience Lorentz forces, flexing with each rapid switch and producing knocking sounds that can exceed 100 decibels without protection, hence earplugs and headphones. Gradient performance, described by amplitude and slew rate, limits resolution, speed, and diffusion sensitivity. Faster, stronger gradients enable echo-planar imaging for functional MRI and diffusion, but they demand more power, better cooling, and careful control of peripheral nerve stimulation, the tingling that rapidly changing fields can induce. Eddy currents, unwanted currents induced in surrounding structures, must be compensated or they distort encoding. The gradient system is the scanner workhorse, and much of modern MRI progress is really gradient and reconstruction progress.
+
+```text
+A simplified spin-echo acquisition, one slice
+1. Slice-select gradient on, 90-degree radiofrequency pulse excites one slice.
+2. Phase-encoding gradient blip stamps one line of spatial information.
+3. Wait half the echo time while transverse magnetization dephases.
+4. 180-degree pulse refocuses dephasing from static field differences.
+5. Frequency-encoding gradient on, receiver records the echo signal.
+6. Repeat with a new phase-encoding step until the data grid is filled.
+7. Fourier transform converts the filled grid, k-space, into an image.
+```
+
+## K-space and image reconstruction
+
+Raw MRI data do not look like an image. Each readout fills one line of a frequency-domain grid called k-space, where the center holds low spatial frequencies governing overall contrast and brightness, and the periphery holds high spatial frequencies governing fine detail and edges. A two-dimensional Fourier transform converts the completed grid into the familiar anatomical image. This framework explains many artifacts and acceleration tricks. Motion during acquisition corrupts lines inconsistently, producing ghosting across the image. Undersampling k-space causes aliasing, wrapping anatomy from one side to the other, unless parallel imaging or compressed sensing uses coil information and sparsity assumptions to unfold it. Partial Fourier methods acquire slightly more than half the grid and exploit symmetry to save time.
+
+Reconstruction has become a field of its own. Classical pipelines correct gradient imperfections, combine coil channels, and apply Fourier transforms with filtering. Compressed sensing reconstructs from deliberately incoherent undersampling, enabling dynamic cardiac and contrast-enhanced imaging at temporal resolutions once impossible. Deep learning reconstruction, now in clinical products, trains networks to remove noise and aliasing from undersampled data, allowing shorter scans or sharper images, with ongoing validation to ensure pathology is neither erased nor invented. Quantitative mapping goes further, estimating physical parameters such as T1, T2, fat fraction, or iron concentration per voxel, turning pictures into measurements. The image on the radiologist screen is therefore the end of a long computational chain, not a photograph, and understanding that chain is essential to trusting it.
+
+<Callout title="Contrast in MRI is chosen, not fixed" tone="green">
+A CT image is largely determined by X-ray attenuation. An MRI examination chooses contrast by sequence design: T1 for anatomy, T2 and FLAIR for fluid and lesions, diffusion for stroke, angiography for vessels. When a report mentions multiple sequences, it means the scanner asked the tissue several different physical questions.
+</Callout>
+
+## Contrast agents, flow, and functional imaging
+
+Sometimes native contrast is not enough. Gadolinium-based contrast agents, injected intravenously, shorten T1 in nearby water, making enhancing tissue bright on T1-weighted images. They reveal blood-brain barrier breakdown in tumors and inflammation, characterize liver lesions, and power contrast-enhanced angiography. Modern macrocyclic agents are considered stable, screening focuses on kidney function and allergy history, and gadolinium retention in tissue remains an area of study and prudent dosing. Other agents and techniques target iron, perfusion, or specific organs, while non-contrast methods exploit flow: time-of-flight angiography makes inflowing blood bright, phase-contrast imaging measures velocity and direction for cardiac and cerebrospinal fluid studies, and arterial spin labeling magnetically tags blood water to map brain perfusion without injection.
+
+## Safety, implants, and practical limitations
+
+The magnet is always on in a superconducting scanner, and its fringe field attracts ferromagnetic objects with dangerous force, the projectile effect. Screening therefore covers pacemakers and defibrillators, cochlear implants, aneurysm clips, shrapnel, occupational metal exposure, and every device a patient carries, each checked against MR Conditional labeling that specifies field strength and conditions. Many modern implants are designed for MRI under defined conditions, but verification is mandatory, never assumed. Radiofrequency energy deposition, measured as specific absorption rate, is limited by regulation and scanner monitoring to prevent tissue heating, with extra care for implants and leads. Gradient switching can stimulate nerves and always makes noise, so hearing protection is standard. Claustrophobia, pain, tremor, and inability to lie still are common practical barriers, addressed with open or wide-bore designs, coaching, music, mirrors, and sometimes sedation.
+
+## Frequently asked questions
+
+### Does an MRI scan use radiation?
+
+No. MRI uses a strong magnetic field, gradient fields, and radiofrequency pulses to interact with hydrogen protons. It does not use ionizing radiation like X-ray or CT. Safety screening still matters because of the magnet, implants, radiofrequency heating limits, and loud gradient noise.
+
+### Why does an MRI scanner make loud knocking sounds?
+
+Gradient coils switch current rapidly to encode position. Current-carrying conductors in the main magnetic field experience Lorentz forces and vibrate, producing knocking and buzzing. The sound pattern reflects the sequence being run, and earplugs or headphones are provided because levels can be very high.
+
+### What is the difference between T1 and T2 images?
+
+T1-weighted images emphasize longitudinal recovery, so fat is bright and fluid is dark, which suits anatomy and contrast enhancement. T2-weighted images emphasize transverse decay, so fluid and edema are bright. A typical examination includes both because they answer different questions about the same tissue.
+
+### Why must I remove metal and answer implant questions?
+
+The main magnet is always on and can attract ferromagnetic objects, move or heat some implants, or reset device electronics. Many implants are MR Conditional under specified conditions, but each device must be verified. Screening protects patients, staff, and equipment, so answer every question carefully.
+
+### Why does MRI take longer than CT?
+
+MRI builds images line by line in k-space, repeating excitation and encoding many times per sequence, and an examination usually includes several sequences with different contrast. Acceleration methods such as parallel imaging, compressed sensing, and deep learning reconstruction are steadily reducing times, but MRI remains slower than CT.
+
+### What do 1.5 tesla and 3 tesla mean?
+
+Tesla measures main magnetic field strength. Higher field generally gives more signal, which can improve resolution or speed, but also increases some artifacts, heating constraints, and implant restrictions. The best strength depends on the body part, clinical question, implants, and available system, not on the number alone.
+
+## Try these free tools
+
+General health numbers provide useful context alongside imaging, though they never replace medical advice or a clinician interpretation of a scan. These free MeridianParagon tools run in your browser:
+
+- [BMI Calculator](https://meridianparagon.com/bmi-calculator) — compute body mass index from height and weight as a rough screening measure.
+- [Body Fat Calculator](https://meridianparagon.com/body-fat-calculator) — estimate body fat percentage from body measurements and compare methods.
+- [Ideal Weight Calculator](https://meridianparagon.com/ideal-weight-calculator) — see several formula-based healthy weight ranges for your height.
+- [Calorie Calculator](https://meridianparagon.com/calorie-calculator) — estimate daily calorie needs from age, size, and activity level.
+- [BMR Calculator](https://meridianparagon.com/bmr-calculator) — calculate basal metabolic rate, the energy your body uses at rest.
+
+Align the protons, tip them with resonance, label them with gradients, and mathematics turns a whisper of radio signal into a body map.
