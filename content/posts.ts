@@ -119,6 +119,14 @@ import HowWirelessChargingWorks from './posts/how-wireless-charging-works-qi-and
 import HowE2eEncryptionWorks from './posts/how-end-to-end-encryption-in-messaging-works.mdx';
 import HowPwasWork from './posts/how-progressive-web-apps-work-service-workers.mdx';
 import HowRayTracingWorks from './posts/how-ray-tracing-works.mdx';
+import HowTransformerAttentionWorks from './posts/how-transformer-attention-mechanism-works.mdx';
+import HowCdnsWork from './posts/how-cdns-work-content-delivery-networks.mdx';
+import HowSolarPanelsWork from './posts/how-solar-panels-and-inverters-work.mdx';
+import HowSoftwareTestingWorks from './posts/how-software-testing-works-unit-integration-e2e.mdx';
+import HowMachineTranslationWorks from './posts/how-machine-translation-works.mdx';
+import HowElectricVehiclesWork from './posts/how-electric-vehicles-work-motors-and-regenerative-braking.mdx';
+import HowNatWorks from './posts/how-nat-works-network-address-translation.mdx';
+import HowMriScannersWork from './posts/how-mri-scanners-work.mdx';
 
 export type Category =
   | 'Artificial Intelligence'
@@ -1108,6 +1116,70 @@ export const posts: Post[] = [
     description: 'How rays simulate real light: primary and secondary rays, BVH acceleration, path tracing, AI denoising and why ray tracing is so expensive.',
     category: 'Systems & Hardware', date: '2026-12-30', readTime: 13, author: AUTHOR,
     authorInitials: INITIALS, image: '/images/how-ray-tracing-works.jpg', popular: 93, Content: HowRayTracingWorks,
+  },
+  {
+    slug: 'how-transformer-attention-mechanism-works',
+    tags: ['transformers','attention mechanism','multi-head attention','deep learning'],
+    title: 'How the Transformer Attention Mechanism Works: Queries, Keys, Values and Multi-Head Attention Explained',
+    description: 'Scaled dot-product attention, queries keys and values, multi-head attention, positional encoding and why transformers replaced recurrence in modern AI.',
+    category: 'Artificial Intelligence', date: '2026-12-30', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-transformer-attention-mechanism-works.jpg', popular: 95, Content: HowTransformerAttentionWorks,
+  },
+  {
+    slug: 'how-cdns-work-content-delivery-networks',
+    tags: ['CDN','content delivery network','edge caching','anycast'],
+    title: 'How CDNs Work: Content Delivery Networks, Edge Caching, Anycast and Cache Invalidation Explained',
+    description: 'Edge servers, anycast routing, cache hit ratios, TTLs, purging and origin shielding: how CDNs make websites fast everywhere on Earth.',
+    category: 'Web Development', date: '2026-12-30', readTime: 13, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-cdns-work-content-delivery-networks.jpg', popular: 93, Content: HowCdnsWork,
+  },
+  {
+    slug: 'how-solar-panels-and-inverters-work',
+    tags: ['solar panels','photovoltaic','inverters','MPPT','renewable energy'],
+    title: 'How Solar Panels and Inverters Work: Photovoltaic Cells, MPPT, String vs Microinverters Explained',
+    description: 'The photovoltaic effect, panel ratings, MPPT tracking, DC to AC conversion and string versus microinverters: how rooftop solar really generates power.',
+    category: 'Systems & Hardware', date: '2026-12-30', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-solar-panels-and-inverters-work.jpg', popular: 92, Content: HowSolarPanelsWork,
+  },
+  {
+    slug: 'how-software-testing-works-unit-integration-e2e',
+    tags: ['software testing','unit tests','integration tests','end-to-end','code coverage'],
+    title: 'How Software Testing Works: Unit, Integration, End-to-End Tests, Mocks and Coverage Explained',
+    description: 'The testing pyramid, mocks and fakes, coverage and mutation testing, flaky tests and CI: how teams catch bugs before users do.',
+    category: 'Programming', date: '2026-12-30', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-software-testing-works-unit-integration-e2e.jpg', popular: 91, Content: HowSoftwareTestingWorks,
+  },
+  {
+    slug: 'how-machine-translation-works',
+    tags: ['machine translation','neural machine translation','NLP','tokenization'],
+    title: 'How Machine Translation Works: Neural Models, Tokenization, BLEU Scores and Why Idioms Still Break It',
+    description: 'From rule-based systems to neural translation: subword tokenization, encoder-decoder models, BLEU evaluation and the idioms machines still mistranslate.',
+    category: 'Artificial Intelligence', date: '2026-12-30', readTime: 13, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-machine-translation-works.jpg', popular: 92, Content: HowMachineTranslationWorks,
+  },
+  {
+    slug: 'how-electric-vehicles-work-motors-and-regenerative-braking',
+    tags: ['electric vehicles','electric motors','regenerative braking','inverters'],
+    title: 'How Electric Vehicles Work: Electric Motors, Inverters, Regenerative Braking and One-Pedal Driving Explained',
+    description: 'Permanent magnet and induction motors, power electronics, single-speed gearing and regenerative braking: what actually moves an EV.',
+    category: 'Systems & Hardware', date: '2026-12-30', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-electric-vehicles-work-motors-and-regenerative-braking.jpg', popular: 94, Content: HowElectricVehiclesWork,
+  },
+  {
+    slug: 'how-nat-works-network-address-translation',
+    tags: ['NAT','network address translation','private IP','IPv4','routers'],
+    title: 'How NAT Works: Network Address Translation, Private IPs, Port Mapping and Why IPv4 Survived',
+    description: 'Private address ranges, port mapping tables, NAT types, hole punching and carrier-grade NAT: how one public IP serves a whole household.',
+    category: 'Web Development', date: '2026-12-30', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-nat-works-network-address-translation.jpg', popular: 91, Content: HowNatWorks,
+  },
+  {
+    slug: 'how-mri-scanners-work',
+    tags: ['MRI','medical imaging','magnets','radio waves'],
+    title: 'How MRI Scanners Work: Magnets, Radio Waves, Hydrogen Protons and Image Reconstruction Explained',
+    description: 'Superconducting magnets, proton alignment, radio-frequency pulses, gradient coils and Fourier reconstruction: how MRI sees inside the body without radiation.',
+    category: 'Systems & Hardware', date: '2026-12-30', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-mri-scanners-work.jpg', popular: 93, Content: HowMriScannersWork,
   },
 ];
 
