@@ -1,0 +1,133 @@
+import { Callout } from '@/components/Callout';
+
+Text-to-speech has quietly become one of the most human-facing technologies in computing. It reads books aloud to people who cannot see the page, gives voices to navigation apps and smart speakers, narrates videos, powers phone menus, and lets people who cannot speak communicate in a voice that can even sound like their own. A decade ago, synthetic speech was easy to spot: robotic, flat, and strangely paced. Today, neural voices pause in the right places, stress the right syllables, and carry emotion well enough that listeners sometimes cannot tell them from recordings. That leap did not come from one invention. It came from a pipeline of ideas, text normalization, pronunciation modeling, acoustic models that predict how speech should sound, vocoders that turn those predictions into waveforms, and end-to-end systems that learn the whole mapping at once. This guide explains how text-to-speech works, from the moment raw text enters the system to the moment sound leaves the speaker, including prosody control, streaming, voice cloning, evaluation, and the ethics that now surround synthetic voices.
+
+![Illustration of a text-to-speech pipeline turning written words into phonemes, a mel spectrogram and finally a spoken audio waveform](/images/how-text-to-speech-works.jpg)
+
+## The pipeline at a glance
+
+A classic text-to-speech system is a chain of stages, each solving a narrower problem than the one before. First, text normalization expands the written form into the spoken form: numbers, abbreviations, dates, currencies, and symbols become words. Next, linguistic analysis, often centered on grapheme-to-phoneme conversion, turns words into sequences of phonemes, the smallest units of sound that distinguish meaning, along with stress and syllable structure. An acoustic model then predicts a time-varying acoustic representation, usually a mel spectrogram, from those phonemes, deciding durations, pitch contour, and energy. Finally, a vocoder converts that representation into an actual audio waveform, sample by sample. Modern end-to-end systems such as VITS fuse the acoustic model and vocoder into one network, but the conceptual stages remain useful because each corresponds to a real source of errors and a real design choice.
+
+| Stage | Input | Output | Typical failure |
+| --- | --- | --- | --- |
+| Text normalization | Raw text with numbers and symbols | Words as they should be spoken | Reading 2026 as two thousand twenty six in the wrong context |
+| Grapheme-to-phoneme | Words | Phoneme sequence with stress | Mispronouncing names and rare words |
+| Acoustic model | Phonemes | Mel spectrogram, durations, pitch | Flat prosody, wrong emphasis |
+| Vocoder | Mel spectrogram | Audio waveform | Buzziness, metallic artifacts |
+| Post-processing | Waveform | Cleaned, leveled audio | Volume jumps between sentences |
+
+## Text normalization: deciding what the words even are
+
+Written text is full of things that are not pronounced as written. The string 12/03/2026 could be a date in either order. $4.50 is four dollars fifty, or four point five zero dollars in a financial report. Dr. could be doctor or drive. The abbreviation St. changes meaning with position, Roman numerals must become numbers, URLs and email addresses need special handling, and units such as km/h expand to kilometers per hour. Text normalization is the stage that resolves these ambiguities, traditionally with large sets of hand-written rules per language, increasingly with neural models trained to predict spoken forms in context. It sounds mundane, yet it is where many real-world TTS embarrassments originate, because a perfectly natural voice reading the wrong words is still wrong.
+
+Normalization also handles punctuation, capitalization, and structure. Sentence boundaries determine pauses and final pitch falls. Quotation marks, parentheses, and lists influence intonation. Emoji may be spoken, skipped, or described depending on the product. Languages without spaces between words, such as Chinese, Japanese, and Thai, need segmentation before anything else can happen, and languages with rich morphology need analysis to choose correct pronunciations for inflected forms. A robust front end is therefore deeply language-specific, which is one reason high-quality voices arrive language by language rather than all at once, and why the same neural architecture can sound excellent in English and mediocre in a lower-resource language with less training data and weaker normalization rules.
+
+## Grapheme-to-phoneme conversion: from letters to sounds
+
+English spelling is a historical accident, and the same letters make many sounds: consider tough, though, through, and thought. Grapheme-to-phoneme conversion, or G2P, maps written words to phoneme sequences, typically using a pronunciation dictionary for common words and a learned model for everything else, especially names, technical terms, and newly coined words. Dictionaries such as the CMU Pronouncing Dictionary list phonemes and stress for over a hundred thousand English words, and neural G2P models generalize from those examples to unseen words by learning letter-to-sound patterns in context. The output includes lexical stress, which syllable is emphasized, because stress changes vowel quality and timing: the noun record and the verb record differ exactly there.
+
+Homographs, words spelled identically but pronounced differently, such as read, lead, wind, and bass, require context to disambiguate, so modern systems use surrounding words, part-of-speech information, or transformer encoders that read the whole sentence before committing to a pronunciation. Multilingual systems face the additional problem that the same Latin letters map to different sounds in different languages, and code-switching, where a speaker mixes languages mid-sentence, must be detected and handled gracefully. Some newer end-to-end models skip explicit phonemes and learn directly from characters or subword units, letting the network discover pronunciation internally. That simplifies the pipeline but can reduce controllability, because a phoneme input gives engineers and users a precise handle for fixing a mispronounced name, while a character model must be coaxed through spelling tricks.
+
+<Callout title="Pronunciation is a data problem" tone="blue">
+Names are the hardest test for text-to-speech. A name may come from any language, follow none of the local spelling rules, and matter deeply to the person who owns it. Dictionaries, user pronunciation lexicons, and phoneme-level input exist largely to give systems, and users, a way to get names right.
+</Callout>
+
+## Acoustic models: predicting how speech should sound
+
+The acoustic model is where text becomes something resembling sound. Its usual target is a mel spectrogram, a compact representation of audio as energy across frequency bands over time, warped onto the mel scale that approximates human pitch perception. A typical configuration might use 80 mel bands, one frame every 10 to 12 milliseconds, so a ten-second sentence becomes roughly a thousand frames. Predicting this from a phoneme sequence requires solving an alignment problem: which phonemes occupy which frames, and for how long. Early neural systems such as Tacotron and Tacotron 2 used attention mechanisms to learn that alignment from data, reading phonemes and emitting spectrogram frames step by step, like a translator aligning words between languages. Attention-based models produced remarkably natural speech but could occasionally skip or repeat words, stumble on long sentences, and run slowly because generation was strictly sequential.
+
+FastSpeech and its successors took a different approach: predict each phoneme's duration explicitly, expand the phoneme sequence to frame length by repeating representations accordingly, and generate all frames in parallel with a transformer or convolutional network. Explicit duration, pitch, and energy predictors made these models faster, more robust, and more controllable, because speaking rate, pitch contour, and loudness could be adjusted directly at inference time. The trade-off is that duration prediction errors can make speech sound rushed or plodding, and parallel generation can average away some expressiveness if the model is not conditioned well. Either way, the acoustic model is where prosody, the melody and rhythm of speech, is largely decided, and where the difference between a voice that merely pronounces and a voice that communicates is made.
+
+## Vocoders: from spectrogram to waveform
+
+A mel spectrogram is not audio; it is a lossy summary that discards phase information and fine spectral detail. The vocoder's job is to invent a plausible waveform consistent with that summary, thousands of samples per second, typically 16,000 to 48,000. Classical vocoders such as WORLD and Griffin-Lim reconstruction produced intelligible but buzzy, synthetic-sounding speech, which defined the robotic quality of earlier systems. Neural vocoders changed everything. WaveNet, introduced in 2016, generated audio one sample at a time with a deep autoregressive network, achieving startling realism at enormous computational cost. Parallel WaveGAN, MelGAN, and especially HiFi-GAN then showed that generative adversarial networks could produce high-fidelity waveforms in real time, using stacks of transposed convolutions to upsample mel frames to full sample rate, trained against discriminators that judge realism at multiple time scales and frequency resolutions.
+
+Vocoder quality sets a ceiling on the whole system. A superb acoustic model paired with a weak vocoder still sounds synthetic, while a strong vocoder can make even mediocre spectrograms sound clean. Vocoders also determine how well a voice handles extremes: whispering, laughter, singing, and very high or low pitch all stress the assumption that speech is a smooth, periodic signal. Modern systems increasingly train acoustic model and vocoder jointly, or replace both with a single end-to-end network, so that the intermediate representation is whatever helps final audio quality rather than a hand-designed spectrogram. Diffusion-based and flow-based vocoders have joined GANs in this space, trading some speed for stability and fidelity. For product engineering, the practical questions are latency, footprint, and robustness on target hardware, from cloud GPUs to a phone chip to an embedded device with no network at all.
+
+## End-to-end systems: VITS and beyond
+
+VITS, short for Variational Inference with adversarial learning for end-to-end Text-to-Speech, exemplifies the modern approach: one network maps phonemes or characters directly to waveform, combining a variational autoencoder, normalizing flows, a stochastic duration predictor, and a HiFi-GAN-style decoder trained adversarially. Because there is no separate spectrogram bottleneck, the model can allocate capacity where it matters, and because duration is stochastic rather than fixed, repeated synthesis of the same sentence can vary naturally, as human speech does. End-to-end models generally sound better and train more simply than two-stage pipelines, and they underpin many current open-source and commercial voices. Their weakness is the flip side of their strength: with fewer explicit intermediate representations, fine-grained control and debugging can be harder, and errors are less interpretable than a wrong phoneme or a bad duration.
+
+Around these core architectures sits a rapidly evolving research frontier. Large language model style systems treat speech as tokens, discretizing audio with neural codecs and generating those tokens autoregressively from text, which enables expressive, conversational synthesis and even speech-to-speech translation in one model. Diffusion models generate spectrograms or waveforms by iterative denoising, offering fine control at higher compute cost. Multilingual and multi-speaker models condition on speaker embeddings, learned vectors that capture voice identity, so one network can speak many languages in many voices and transfer prosody across them. The direction of travel is clear: bigger models, trained on more speech, with text, audio, and sometimes video jointly, producing voices that are less like instruments and more like performers. The engineering challenge shifts accordingly, from hand-crafting stages to curating data, aligning behavior, and deploying large models within latency and cost budgets.
+
+```text
+A simplified view of the pipeline
+Raw text:      "Dr. Lee paid $4.50 on 12/03."
+Normalized:    "Doctor Lee paid four dollars fifty on December third."
+Phonemes:      D AA1 K T ER0  L IY1  P EY1 D  ...
+Acoustic model: phonemes + durations + pitch -> mel spectrogram
+Vocoder:        mel spectrogram -> waveform at 24,000 samples/sec
+Output:         natural speech, with pauses and emphasis
+```
+
+## Prosody, emotion, and control with SSML
+
+Intelligibility is only the floor. Prosody, the pattern of pitch, timing, loudness, and pausing, carries meaning that words alone do not: questions rise, lists have rhythm, emphasis marks what is new or contrastive, and emotion colors everything. Neural models learn much of this from punctuation and context, but applications often need explicit control. Speech Synthesis Markup Language, SSML, is the standard interface: tags can insert breaks of specified length, set speaking rate and pitch, emphasize words, spell out characters, choose pronunciations through phoneme tags, and in some systems select speaking styles such as cheerful, serious, or whispering. Style tokens and reference-audio conditioning go further, letting a developer steer expressiveness by example, asking the model to speak this text in the manner of that recording.
+
+Control matters because the same text serves different purposes. A screen reader user skimming at high speed wants clarity and predictable pacing, not drama. An audiobook wants character voices and emotional range. A navigation prompt must be understood over road noise in two seconds. A virtual assistant should sound consistent with its persona across thousands of generated replies. Prosody control, voice selection, and careful defaults are how one underlying technology serves all of these without forcing a single compromise. Evaluation must match the use case too: the most expressive voice is not automatically the best voice for reading spreadsheets aloud.
+
+<Callout title="Punctuation is prosody's remote control" tone="green">
+Commas, periods, question marks, and paragraph breaks are strong signals that neural voices use to place pauses and shape pitch. When generated speech sounds rushed or flat, editing the punctuation and sentence length often fixes it faster than any model setting.
+</Callout>
+
+## Streaming, latency, and deployment
+
+Interactive applications cannot wait for a whole paragraph to synthesize before speaking. Streaming TTS generates audio incrementally, sentence by sentence or even chunk by chunk within a sentence, so playback begins after the first fraction of a second while the rest is still being computed. This requires models that can emit early frames without seeing the entire future, careful buffering to avoid gaps, and text segmentation that does not split sentences awkwardly. Latency budgets are unforgiving: in conversation, delays beyond a few hundred milliseconds feel like hesitation, so systems combine fast first-chunk synthesis, caching of common phrases, and sometimes smaller models for the opening words. On-device synthesis removes network delay and works offline, at the cost of model size and device compute; cloud synthesis offers the largest voices and instant updates, at the cost of connectivity, per-request pricing, and sending text to a server.
+
+Deployment choices also shape privacy and reliability. A screen reader speaking personal documents may prefer on-device processing. A call center needs consistent voices, auditability, and uptime guarantees. Embedded devices such as appliances need tiny models that still sound acceptable through small speakers. Audio engineering after synthesis matters as well: loudness normalization so sentences match in volume, gentle compression, resampling to the playback rate, and format choices for storage and streaming. The best TTS product is therefore not only a model; it is a model plus normalization, control interfaces, streaming infrastructure, and audio polish, tuned to the setting where voices will actually be heard.
+
+## Voice cloning, consent, and ethics
+
+Modern systems can clone a voice from a short sample, sometimes seconds of audio, by extracting a speaker embedding and conditioning synthesis on it. The legitimate uses are powerful: a person losing their voice to illness can bank it and keep speaking as themselves; creators can localize content in their own voice across languages; accessibility tools can offer personal voices instead of generic ones. The misuse potential is equally clear: impersonation for fraud, fake endorsements, political disinformation, and harassment. Responsible deployment therefore treats voice as biometric identity. Consent from the voice owner, verification that the person enrolling a voice is its owner, clear labeling of synthetic speech, watermarking or provenance signals where feasible, usage policies with enforcement, and detection tools for platforms are now standard expectations for serious providers.
+
+Regulation is catching up with capability. Laws in several jurisdictions address synthetic media disclosure, likeness rights, and deceptive impersonation, and platform policies increasingly require labeling AI-generated audio. For developers building on TTS, the practical rules are straightforward: only clone voices you have documented permission to use, disclose synthetic speech where a listener might reasonably assume a human, keep records of consent, and design interfaces so users cannot casually impersonate others. The technology itself is neutral in the way recording always was; the obligations come from how easily it now scales. A cloned voice is not a sound effect. It is someone's identity, and it should be handled with the same care as their signature.
+
+## How quality is measured: MOS and beyond
+
+The classic measure of speech quality is the Mean Opinion Score, MOS, in which human listeners rate samples, commonly on a five-point scale from bad to excellent, and scores are averaged. MOS captures overall naturalness but is expensive, subjective, and sensitive to test design: the sentences chosen, the listeners' familiarity with synthetic speech, and whether ratings compare systems side by side. Researchers therefore supplement MOS with targeted tests: intelligibility through transcription accuracy, pronunciation error rates on names and numbers, speaker similarity ratings for cloned voices, prosody appropriateness judgments, and preference tests between two systems. Automatic metrics using speech recognition word error rate, speaker embedding similarity, and learned quality predictors allow fast iteration, though none fully replaces human listening for final judgment.
+
+Real products measure what laboratory scores cannot: task completion, listening fatigue over hours, comprehension at high playback speeds, performance in noise, and user trust. A voice with a slightly lower MOS but flawless numbers and names will outperform a gorgeous voice that misreads dates in a banking app. Evaluation should therefore mirror deployment, with test sets built from real content, including the awkward cases: addresses, code, mixed languages, long numbers, and emotional text. The history of TTS progress is partly a history of better models, and partly a history of learning to measure what listeners actually care about.
+
+## Accessibility and everyday uses
+
+The deepest impact of text-to-speech is accessibility. Screen readers turn interfaces into speech for blind and low-vision users, and voice quality directly affects reading speed, comprehension, and fatigue across a working day. People with dyslexia, motor impairments, or temporary injuries use TTS to read and write. Augmentative and alternative communication devices give non-speaking people a voice in conversation, increasingly a personal one. Beyond accessibility, TTS narrates audiobooks and articles, voices games and animated characters, reads notifications hands-free while driving or cooking, teaches pronunciation in language learning, and lets small teams produce polished voiceovers without a studio. Each use pushes the technology in a slightly different direction, toward speed, expressiveness, robustness, or personalization, and the field advances by serving all of them.
+
+Looking ahead, the boundary between text-to-speech, speech-to-speech translation, and conversational agents is dissolving. Systems increasingly understand text, generate speech with intent and emotion, listen, and respond, in many languages, with voices that can be chosen or created by their owners. The core pipeline ideas, normalize, pronounce, model acoustics, vocode, will remain the mental model for understanding these systems even as architectures merge. What changes is the expectation: synthetic speech is becoming a primary interface between people and computers, and its quality, controllability, and trustworthiness now matter as much as any screen or keyboard.
+
+## Frequently asked questions
+
+### What is the difference between an acoustic model and a vocoder?
+
+The acoustic model predicts an intermediate representation of speech, usually a mel spectrogram with durations and pitch, from phonemes or text. The vocoder converts that representation into the actual audio waveform. End-to-end systems such as VITS combine both jobs in one network.
+
+### Why do neural voices sometimes mispronounce names?
+
+Names often come from other languages and break local spelling rules, and they may be rare or absent in training data. Pronunciation dictionaries, grapheme-to-phoneme models, and user-supplied phoneme overrides in SSML are the main tools for fixing them.
+
+### What is SSML used for?
+
+Speech Synthesis Markup Language lets developers control pauses, rate, pitch, emphasis, spelling, and pronunciation, and in some systems speaking style. It is the standard way to direct a voice beyond what plain punctuation implies.
+
+### How much audio is needed to clone a voice?
+
+Modern systems can produce a recognizable clone from seconds to minutes of clean speech, with quality and expressiveness improving with more, varied recordings. Legitimate cloning requires the voice owner's consent, and reputable providers verify identity and label synthetic output.
+
+### What does MOS measure?
+
+Mean Opinion Score is the average of human listener ratings, typically on a one-to-five scale, for speech quality or naturalness. It is supplemented by intelligibility, pronunciation, and speaker-similarity tests, plus product-level measures such as comprehension and listening fatigue.
+
+### Why does streaming matter for voice assistants?
+
+Conversation feels broken if speech starts late. Streaming synthesis begins playback after the first chunk is ready while later audio is still generating, keeping perceived latency low. It requires models and buffering designed for incremental output.
+
+## Try these free tools
+
+Recording, trimming, and inspecting audio are natural companions to synthetic speech. These free MeridianParagon tools run in your browser:
+
+- [Voice Recorder](https://meridianparagon.com/voice-recorder) — record voice samples directly in your browser for testing and comparison.
+- [Audio Trimmer](https://meridianparagon.com/audio-trimmer) — cut unwanted sections from recordings and synthesized clips.
+- [Waveform Viewer](https://meridianparagon.com/waveform-viewer) — visualize audio waveforms to inspect pauses, peaks, and silence.
+- [Audio Info](https://meridianparagon.com/audio-info) — check duration, format, and technical details of an audio file.
+- [Sound Level Meter](https://meridianparagon.com/sound-level-meter) — measure playback and recording levels before you synthesize or record.
+
+From normalization to neural vocoders, text-to-speech turns written language into a voice people can listen to, trust, and make their own.

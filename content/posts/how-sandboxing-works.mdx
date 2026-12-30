@@ -1,0 +1,152 @@
+import { Callout } from '@/components/Callout';
+
+Every day your computer runs code it has no reason to trust. A web page downloads JavaScript from a dozen origins and executes it instantly. A chat app renders a stranger's image. A phone installs an application written by a developer you will never meet. A cloud service compiles and runs a student's homework, a customer's plugin, or a model's generated Python. None of this would be survivable if that code had the same authority as you. Sandboxing is the set of techniques that lets untrusted code run usefully while being denied the ability to do harm: it can compute, draw, and communicate through narrow, checked channels, but it cannot read your files, steal another site's cookies, open arbitrary network connections, or persist after it should be gone. This guide explains how sandboxing works in practice, from the principle of least privilege through browser site isolation, Linux seccomp and namespaces, WebAssembly, containers and microVMs such as Firecracker, mobile app sandboxes, sandbox escapes, and the layered design of modern code-execution services.
+
+![Layered illustration of untrusted code running inside nested transparent boxes, with a browser process, a container and a microVM separated from host files and network by checked gates](/images/how-sandboxing-works.jpg)
+
+## The core idea: least privilege and a narrow waist
+
+A sandbox is not one mechanism but a boundary plus a policy. The boundary separates code into an inside that is assumed hostile or buggy and an outside that must be protected. The policy states exactly which operations may cross that boundary, under what conditions, and with what arguments. The guiding principle is least privilege: code receives only the authority it needs for its task, for only as long as it needs it, and nothing else by default. A photo filter needs pixels, not your address book. A renderer for one website needs that site's data, not another site's. A build job needs a workspace directory and a package registry, not the host's credentials.
+
+Good sandboxes share three design habits. First, default deny: anything not explicitly allowed is refused, so new capabilities do not silently become available. Second, a narrow waist: instead of exposing the full operating system, the sandbox exposes a small, auditable interface, such as a handful of system calls, a message channel, or a capability-based API where holding an unforgeable handle is what grants access. Third, defense in depth: several independent layers, process isolation, syscall filtering, resource limits, and network restrictions, so that a bug in one layer does not by itself hand over the host. When people say a sandbox is strong or weak, they usually mean how small its exposed interface is, how well tested the boundary is, and how much damage remains possible even if the code inside behaves as badly as it can.
+
+It also helps to separate confidentiality, integrity, and availability. A sandbox may stop code from reading secrets yet still let it burn CPU, fill a disk, or flood a network, which is why resource quotas are part of sandboxing rather than an afterthought. Conversely, a sandbox may limit resources tightly while still leaking information through timing side channels. Mature designs name which of these properties they claim, against which attacker, and at what cost, instead of promising safety in the abstract.
+
+<Callout title="Assume the inside is hostile" tone="blue">
+Sandbox design starts by assuming the code inside will try every allowed operation in the worst possible way, and will exploit any bug in the boundary. The question is never whether the code is well behaved; it is what remains protected when it is not.
+</Callout>
+
+## Browser sandboxing and site isolation
+
+The web browser is the most widely deployed sandbox in history, because it must run arbitrary code from arbitrary servers on machines holding banking sessions and private mail. Modern browsers such as Chrome, Edge, Firefox, and Safari use a multi-process architecture. A privileged browser process owns the user interface, storage, and network stack. Web content runs in renderer processes that are heavily restricted: on Windows they run with limited tokens and integrity levels, on macOS under the App Sandbox, and on Linux inside user, mount, PID, and network namespaces with seccomp filters. A renderer cannot open files directly; it asks the browser process over an inter-process communication channel, and the browser checks whether that request makes sense for the origin the renderer serves.
+
+Site isolation, shipped broadly after the Spectre and Meltdown disclosures in 2018, strengthened this model by placing pages from different sites into different renderer processes. Before site isolation, a malicious page might share a process with a victim site in another frame and use speculative-execution side channels to read memory it should never see. With site isolation, cross-site frames live in separate processes, cookies and storage for a site are kept out of other sites' renderers, and the browser process enforces checks such as Cross-Origin Read Blocking so a renderer does not even receive certain cross-origin responses. The same-origin policy, which governs what JavaScript may read, is thus backed by an operating-system process boundary rather than by software checks alone.
+
+Browsers also sandbox the components that parse hostile input. PDF viewers, image decoders, media codecs, GPU command buffers, and network services increasingly run in their own sandboxed processes or utility processes, so a memory-corruption bug in a decoder yields a crashed helper rather than full compromise. JavaScript engines add their own layers: typed arrays and WebAssembly are checked, just-in-time compilers generate code under W^X rules that memory is writable or executable but not both, and pointer compression and sandboxing of the V8 heap aim to contain corruption. The result is not invulnerability; browser exploits still exist and are valuable precisely because escaping requires chaining multiple bugs. The economic point matters: a good sandbox raises the cost of attack from one bug to several independent bugs.
+
+## Seccomp-BPF: filtering system calls
+
+On Linux, the fundamental interface between a process and the kernel is the system call: open, read, write, socket, execve, ptrace, mount, and hundreds more. A compromised process that can call all of them can do almost anything the user can. Seccomp, short for secure computing mode, lets a process install a filter, written as a small Berkeley Packet Filter program, that the kernel evaluates on every system call. The filter sees the syscall number and its scalar arguments and returns an action: allow, return an error, kill the process, trap to a supervisor, or log. Once installed, a seccomp filter cannot be removed, and it is inherited by child processes, which makes it a one-way ratchet toward less privilege.
+
+Well-built services use seccomp as an allowlist. A renderer or a worker first does its privileged setup, opens the files and sockets it needs, then installs a filter permitting only the calls required for steady-state work, such as read, write, futex, and clock_gettime, and denies dangerous calls such as execve, mount, ptrace, and keyctl. Docker's default seccomp profile, for example, blocks a set of roughly forty syscalls considered risky for containers, while specialized sandboxes such as gVisor, Bubblewrap, and Firejail combine seccomp with namespaces. The limits are equally important to understand. Seccomp filters cannot safely dereference pointers, so it cannot inspect a pathname string argument without a time-of-check to time-of-use race; path-based policy belongs in mechanisms such as Landlock, mount namespaces, or a supervising process using seccomp user notification. Seccomp reduces kernel attack surface; it does not by itself create a filesystem view, limit memory, or stop network abuse.
+
+```c
+// Sketch of a seccomp allowlist installed after setup.
+// Anything not listed returns EPERM instead of reaching the kernel.
+#include <seccomp.h>
+
+scmp_filter_ctx ctx = seccomp_init(SCMP_ACT_ERRNO(EPERM));
+seccomp_rule_add(ctx, SCMP_ACT_ALLOW, SCMP_SYS(read), 0);
+seccomp_rule_add(ctx, SCMP_ACT_ALLOW, SCMP_SYS(write), 0);
+seccomp_rule_add(ctx, SCMP_ACT_ALLOW, SCMP_SYS(futex), 0);
+seccomp_rule_add(ctx, SCMP_ACT_ALLOW, SCMP_SYS(clock_gettime), 0);
+seccomp_rule_add(ctx, SCMP_ACT_ALLOW, SCMP_SYS(exit_group), 0);
+seccomp_load(ctx);  // Irreversible for this process and its children.
+```
+
+## Namespaces, cgroups, and capabilities
+
+Linux namespaces partition what a process can see. A mount namespace gives a private view of the filesystem tree, so a sandbox can mount a minimal root, bind only a workspace directory, and hide the host's home directory entirely. A PID namespace hides other processes and makes the sandboxed init process PID 1 inside its world. A network namespace provides a separate network stack, which can mean no interfaces at all, a loopback only, or a virtual Ethernet pair with firewall rules. User namespaces map user IDs so a process can be root inside the sandbox while being an unprivileged user outside, enabling unprivileged containers. IPC, UTS, time, and cgroup namespaces isolate shared memory, hostname, clocks, and cgroup visibility. Together they create the illusion of a separate machine without a separate kernel.
+
+Cgroups, control groups, partition what a process can consume. They cap CPU time, memory, process count, and I/O bandwidth, and they let the host kill or throttle a runaway workload without affecting neighbors. Linux capabilities split the traditional all-powerful root into discrete privileges such as CAP_NET_ADMIN or CAP_SYS_PTRACE; a sandbox drops all capabilities it does not need and sets no-new-privileges so executing a setuid binary cannot regain them. Mandatory access control systems such as SELinux and AppArmor add label- or path-based policy enforced by the kernel. None of these mechanisms is sufficient alone. Namespaces without seccomp still expose a large kernel surface; seccomp without namespaces still lets code see host files through allowed calls; either without cgroups invites denial of service. The art is composing them so each covers another's blind spot.
+
+| Layer | What it restricts | Typical failure if missing |
+| --- | --- | --- |
+| Process boundary | Memory and crash impact | One bug corrupts everything |
+| Site or tenant isolation | Which data shares a process | Cross-site or cross-tenant leaks |
+| Seccomp-BPF | Which syscalls reach the kernel | Kernel exploitation via exotic calls |
+| Namespaces | Visible files, processes, network | Host filesystem and process exposure |
+| Cgroups | CPU, memory, PIDs, I/O | Resource exhaustion of neighbors |
+| Capabilities and MAC | Privileged operations | Privilege escalation after compromise |
+| Network policy | Egress destinations and ports | Data exfiltration and abuse |
+| Timeouts and quotas | Lifetime and total work | Hung jobs and runaway cost |
+
+## WebAssembly as a sandbox
+
+WebAssembly, or Wasm, was designed as a safe compilation target for the web and has become a general sandboxing technology. A Wasm module runs in a linear memory that is separate from the host's memory; it cannot fabricate pointers into host data, and every memory access is bounds-checked or guarded by virtual-memory traps. The module has no ambient authority: it can only call host functions explicitly imported into it, a capability-style design. Control flow is structured, the type system is validated before execution, and there is no undefined behavior for an attacker to exploit in the language semantics themselves, though engine bugs remain possible.
+
+Outside the browser, runtimes such as Wasmtime, Wasmer, and WasmEdge run Wasm with the WebAssembly System Interface, WASI, which grants file and network access through preopened directories and explicit descriptors rather than global paths. This makes Wasm attractive for plugins, edge functions, and user-defined functions in databases, where starting a container per invocation would be too slow and trusting native code would be too risky. Cold starts can be milliseconds, and many instances can share a process with strong isolation between linear memories. The trade-offs are real: Wasm lacks threads and some operating-system features in portable form, system-interface coverage is still maturing, performance can trail native code for certain workloads, and side channels and resource exhaustion still need quotas and fuel or epoch interruption. Wasm narrows the interface dramatically, which is exactly why it is interesting, but the host functions you expose become your new attack surface and must be designed as carefully as any API.
+
+<Callout title="Capabilities beat ambient authority" tone="green">
+In a capability design, code can act only through handles it was explicitly given: an open directory, a socket, a function import. There is no global filesystem to wander and no default network. Wasm with WASI, browser origin checks, and mobile permission prompts are all variations on this idea.
+</Callout>
+
+## VMs, containers, and microVMs
+
+Containers and virtual machines are often confused because both package an environment, but their isolation boundaries differ fundamentally. A container is a set of Linux processes sharing the host kernel, separated by namespaces, cgroups, capabilities, and seccomp. That sharing makes containers light and fast to start, and it also means a kernel vulnerability can break every container on the host. A virtual machine runs a separate guest kernel under a hypervisor such as KVM, Xen, or Hyper-V, with virtual hardware between guest and host. The boundary is smaller and more battle-tested in some respects, but a full VM boots slowly and carries memory overhead, which historically made per-request VMs impractical.
+
+MicroVMs split the difference. Firecracker, built by Amazon for Lambda and Fargate, uses KVM to run a minimal guest with a stripped-down device model, a tiny set of emulated devices, a seccomp-filtered virtual machine monitor process, and fast snapshot restore. Startup can be on the order of a hundred milliseconds, memory overhead is a few megabytes beyond the guest, and each function or tenant can receive its own kernel boundary. Similar projects include Cloud Hypervisor, crosvm, and Kata Containers, which runs containers inside lightweight VMs. A different approach, gVisor, interposes a user-space kernel written in Go that implements Linux syscalls itself, so the sandboxed process talks to the Sentry rather than directly to the host kernel, trading compatibility and performance for a reduced host-kernel surface.
+
+Choosing among them is a threat-model decision. Running your own team's services, containers with good policy are usually appropriate. Running arbitrary customer code, multi-tenant functions, or code generated by a language model argues for a VM or microVM boundary, or for Wasm where the workload fits. The more hostile and less trusted the code, and the more valuable the neighbors, the more you should pay for a boundary that does not share a kernel.
+
+## App sandboxes on iOS and Android
+
+Mobile operating systems sandbox every application by default, because apps are untrusted code installed at scale. On iOS, each app runs in its own container directory, under code-signing enforcement, with entitlements declaring capabilities such as network access, keychain groups, or background modes. The kernel and the sandbox profile deny access to other apps' data, and privacy permissions gate the camera, microphone, location, contacts, and photo library, with prompts mediated by the system. On Android, each app receives a distinct Linux user ID, its private storage is protected by discretionary access control and SELinux policy, and sensitive capabilities require runtime permissions; inter-app communication goes through intents and content providers with permission checks.
+
+These sandboxes explain everyday experiences: an app cannot silently read another app's messages, a flashlight app asking for contacts is visibly over-privileged, and revoking a permission actually removes a capability rather than merely hiding a button. They also show the limits. Permissions are coarse, users approve prompts they do not understand, data shared willingly with an app can be uploaded by that app, and vulnerabilities in media parsers, basebands, or the kernel can escape the sandbox entirely. Mobile platforms therefore add hardware-backed keystores, verified boot, rapid patching, and app review as additional layers, while accepting that the sandbox is the foundation rather than the whole building.
+
+## How sandboxes escape, and what that teaches
+
+A sandbox escape is any technique that lets code inside obtain authority the policy meant to deny. Escapes usually chain bugs: a memory-corruption flaw in a renderer gives code execution inside the sandbox, then a flaw in the IPC interface, the kernel, or a privileged helper converts that into host access. Logic errors are as important as memory bugs. A helper that accepts a path without checking for directory traversal, a broker that trusts a length field from the renderer, a container configured with --privileged or a mounted Docker socket, or a cloud metadata endpoint reachable from inside a workload can each collapse the boundary without any exotic exploitation. The Capital One breach in 2019, involving a server-side request forgery reaching the instance metadata service, is a reminder that network reachability from inside a sandbox is itself a capability that must be scoped.
+
+Side channels form another escape class. Spectre-style speculative execution, cache timing, and row-hammer style memory attacks leak information across boundaries that look solid at the architectural level. Defenses include process isolation per site, timer coarsening, site-isolated heaps, memory tagging, and hardware mitigations, all with performance costs. Supply-chain compromise is a third class: if the code you intended to run is replaced before it enters the sandbox, isolation still limits damage but cannot restore trust in the workload's outputs. The lesson is humility in design. Keep the trusted computing base small, fuzz parsers and IPC surfaces, patch quickly, log boundary crossings, assume escape is possible, and ensure that even a successful escape lands in a place with minimal credentials, no broad network access, and short-lived tokens. Blast-radius reduction is the layer that saves you when prevention fails.
+
+<Callout title="The Docker socket is root" tone="blue">
+Mounting the host Docker socket, running a container as privileged, or exposing cloud metadata credentials inside a workload effectively hands over the host, no matter how good the other layers are. Audit what is reachable from inside the sandbox, not only what is formally allowed.
+</Callout>
+
+## Running untrusted code as a service
+
+Code-execution services, online judges, notebook kernels, continuous-integration runners, and AI code interpreters combine every technique above into a pipeline. A typical design accepts source code, places it in a fresh ephemeral environment, a microVM, a gVisor sandbox, or a hardened container, with no inbound network, tightly filtered or absent egress, a read-only root filesystem, a small writable tmpfs, dropped capabilities, seccomp and namespace isolation, CPU and memory cgroup limits, a wall-clock timeout, and output size caps. The environment is destroyed after the run, and nothing is reused between tenants unless it is reset to a known snapshot. Secrets are never injected into the sandbox; if the job needs to fetch packages, a proxy allowlists registries and strips credentials.
+
+Operational details decide whether the design holds. Images are minimal and patched, because every extra binary is attack surface. The supervisor that talks to the sandbox validates message sizes and types as if the sandbox were already compromised, because one day it will be. Logs and metrics watch for escape attempts, resource abuse, and egress to unexpected destinations. Rate limits and abuse detection handle the economic attacks, crypto-mining, spam, and scanning, that pure isolation does not solve. For language-model-generated code, the same rules apply with extra suspicion: the model may be manipulated by prompt injection into writing malicious code, so the sandbox, not the model's intentions, is the security boundary. Treat generated code exactly like code from an anonymous internet user, because in effect it is.
+
+Testing closes the loop. Teams fuzz the boundary, run known escape payloads in staging, verify that metadata endpoints and host addresses are unreachable, confirm that fork bombs and memory balloons are contained by cgroups, and rehearse incident response for a host that must be drained and rebuilt. A sandbox that has never been attacked in testing is a hypothesis, not a control.
+
+## Choosing the right sandbox
+
+Start from the workload and the attacker. For a plugin system inside your own application, Wasm or a separate process with a narrow IPC API is often ideal. For browser content, rely on the browser's site isolation and add content security policy, cross-origin isolation headers, and careful handling of cross-origin data. For server-side jobs from known developers, hardened containers with seccomp, dropped capabilities, read-only filesystems, and network policy are a sound default. For arbitrary or AI-generated code, prefer microVMs or gVisor-class isolation, ephemeral environments, and no credentials inside. For mobile and desktop apps, request the fewest permissions and entitlements, and treat every granted capability as a liability to justify.
+
+Cost is part of the decision. Stronger isolation can mean slower starts, higher memory use, reduced syscall compatibility, and more operational complexity. Those costs are worth paying where the alternative is a cross-tenant breach, and wasteful where code is trusted and data is public. The mature question is not which sandbox is best in general, but which boundary, policy, quotas, and monitoring match the value of what is outside and the hostility of what is inside. Answer that honestly, layer independent mechanisms, and sandboxing turns the internet's most dangerous habit, running strangers' code, into an engineering discipline rather than an act of faith.
+
+## Frequently asked questions
+
+### What is the difference between a sandbox and a container?
+
+A container is one packaging and isolation mechanism based on Linux namespaces and cgroups sharing a host kernel. A sandbox is the broader goal and policy of running untrusted code with limited authority, which may use containers, VMs, microVMs, Wasm, browser processes, or language-level restrictions, usually in combination.
+
+### Is a container secure enough for untrusted code?
+
+For code from parties you somewhat trust, a hardened container can be appropriate. For truly arbitrary code, the shared host kernel is a significant risk, and many providers use microVMs such as Firecracker, gVisor, or Wasm so that a kernel bug alone does not expose other tenants.
+
+### What does seccomp actually do?
+
+Seccomp lets a Linux process install a kernel-enforced filter over its own system calls, typically an allowlist installed after setup. Calls not on the list return an error or kill the process, reducing the kernel attack surface available to compromised code. It does not by itself hide files or limit resources.
+
+### Why did browsers add site isolation?
+
+Spectre-class side channels showed that sharing a process between sites could leak memory across origins. Site isolation places different sites in different renderer processes, so the operating-system boundary backs the same-origin policy and cross-site data is not present in a malicious page's process.
+
+### Is WebAssembly safe to run untrusted code?
+
+Wasm is designed for that purpose: linear memory isolation, validated code, and capability-style host imports give a narrow interface. Safety still depends on the host functions you expose, resource quotas, and engine patching, so Wasm is a strong layer rather than a guarantee.
+
+### What is a sandbox escape?
+
+It is a technique that gains authority the sandbox policy intended to deny, often by chaining a bug inside the sandbox with a flaw in IPC, the kernel, a privileged helper, or a misconfiguration such as a mounted Docker socket or reachable cloud metadata endpoint.
+
+### How do code-execution services stay safe?
+
+They run each job in a fresh ephemeral microVM, gVisor sandbox, or hardened container with no secrets inside, filtered or absent network egress, read-only filesystems, seccomp and namespace isolation, cgroup resource limits, timeouts, and output caps, then destroy the environment and monitor for abuse.
+
+## Try these free tools
+
+Security work often means checking certificates, tokens, and hashes while you harden a system. These free MeridianParagon tools run in your browser:
+
+- [SSL Checker](https://meridianparagon.com/ssl-checker) — inspect a site's TLS certificate details and expiry.
+- [HMAC Generator](https://meridianparagon.com/hmac-generator) — generate HMAC signatures to verify message authenticity.
+- [Basic Auth Header Generator](https://meridianparagon.com/basic-auth-header-generator) — build an HTTP Basic authorization header for testing.
+- [JWT Decoder](https://meridianparagon.com/jwt-decoder) — decode a JSON Web Token to inspect its header and claims.
+- [Bcrypt Generator](https://meridianparagon.com/bcrypt-generator) — hash passwords with bcrypt for secure storage testing.
+
+Least privilege, a narrow interface, and independent layers: that is how hostile code becomes merely untrusted, instead of dangerous.

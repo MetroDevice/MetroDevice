@@ -1,0 +1,186 @@
+import { Callout } from '@/components/Callout';
+
+Imagine you run a huge database, a web cache, or a browser that must answer one question millions of times per second: have I seen this item before? Storing every key exactly can cost gigabytes of memory, yet most lookups are for things that were never stored at all, and fetching them from disk just to discover their absence wastes time, bandwidth, and money. A Bloom filter solves this problem with a deliberately imperfect memory. It is a compact probabilistic data structure, invented by Burton Howard Bloom in 1970, that can tell you an item is definitely not in a set, or that it is probably in the set, while using only a handful of bits per element. It never stores the elements themselves, never returns a false negative, and occasionally returns a false positive at a rate you choose in advance. That unusual trade, certainty in one direction and a controlled error rate in the other, is exactly what databases, caches, content delivery networks, spell checkers, and browsers need to avoid expensive work. This guide explains how Bloom filters work from first principles: the bit array and hash functions, insertion and lookup, the mathematics of sizing and false positives, variants such as counting, scalable, and cuckoo filters, real-world uses, limitations, and a working Python implementation you can adapt.
+
+![Diagram of a Bloom filter showing several hash functions mapping items into a shared bit array, with one query rejected because a required bit is zero](/images/how-bloom-filters-work.jpg)
+
+## The core idea: a bit array and k hash functions
+
+A Bloom filter is built from two ingredients. The first is a bit array of length m, initially all zeros. The second is a set of k independent hash functions, each of which maps any input, a string, a URL, a user ID, a file block, to a position in that array, an integer between 0 and m minus 1. There is no list of stored items, no keys, no values, and no pointers. The entire state of the filter is those m bits, which is why it is so small: a filter for ten million items at a one percent false positive rate needs roughly 96 million bits, about 12 megabytes, regardless of how long the original keys are. A set of ten million URLs stored exactly could easily occupy several hundred megabytes once strings, hash table overhead, and allocator metadata are counted.
+
+The hash functions must behave like good random oracles: uniform over the array, independent of one another, and fast. Cryptographic strength is unnecessary and usually wasteful, because the filter is not a security boundary; non-cryptographic hashes such as MurmurHash, xxHash, CityHash, or FNV are typical choices. In practice, implementations rarely run k completely separate hash algorithms. A standard trick derives k positions from two base hashes, h1 and h2, by computing h1 plus i times h2 modulo m for i from 0 to k minus 1, a technique called double hashing. Research by Kirsch and Mitzenmacher showed this performs essentially as well as fully independent hashes, so one pass over the input produces two values and simple arithmetic produces the rest. Some libraries instead split one wide hash output into slices, or use enhanced double hashing with a quadratic term to avoid patterns when m is a power of two. What matters is that insertion and lookup always use exactly the same derivation, and that different items scatter across the array as evenly as possible.
+
+## Inserting an item
+
+Insertion is simple and irreversible. To add an item, compute its k hash positions and set each of those bits to 1. Bits that are already 1 stay 1; there is no counting, no collision resolution, and no record of which item set which bit. Adding the same item twice changes nothing, so the structure naturally behaves like a set rather than a multiset. Insertion takes time proportional to k, uses constant extra memory, and never fails because the array is full in the way a hash table might need to grow. Instead, as more items are inserted, more bits become 1, and the filter gradually becomes less informative. This graceful degradation is central to the design: capacity is a statistical choice made when the filter is created, not a hard limit enforced during use.
+
+Consider a tiny example with m equal to 16 bits and k equal to 3. Inserting the word apple might set bits 2, 7, and 11. Inserting banana might set bits 7, 9, and 14, sharing bit 7 with apple. The array now contains five set bits, but nothing records that two items were inserted or which bits belong to which word. That loss of attribution is precisely what buys the compression, and it is also why ordinary Bloom filters cannot delete items or list their contents. Every later operation must work with the merged pattern of bits alone.
+
+## Querying: definitely absent or probably present
+
+Lookup mirrors insertion. Compute the k positions for the queried item and inspect those bits. If any one of them is 0, the item was definitely never inserted, because inserting it would have set that bit, and bits are never cleared. If all k bits are 1, the answer is probably present: either the item really was inserted, or other items happened to set all of its bits between them, producing a false positive. There are no false negatives as long as the filter is used correctly, meaning items are only added, the same hash functions and array size are used throughout, and no bits are corrupted. This asymmetry is the whole point. A negative answer can be trusted completely and used to skip a disk read, a network request, or a database query. A positive answer is a hint that must be verified against the authoritative store when correctness matters.
+
+<Callout title="The one-sentence summary" tone="blue">
+A Bloom filter answers membership questions with a tiny bit array: a zero among an item's hashed bits proves absence with certainty, while all ones mean presence is likely but not guaranteed. You trade a small, tunable false positive rate for dramatic space savings.
+</Callout>
+
+The false positive probability is not a defect to be eliminated but a dial to be set. A one percent rate means that one in a hundred absent items will be reported as probably present, causing one unnecessary verification. A rate of one in a million is achievable too, at the cost of more bits per item. The right setting depends on the cost of a wasted check compared with the cost of memory. In a database, a false positive might cause one extra disk read, which is cheap if it happens rarely and expensive if it happens constantly. In a cache admission policy, a false positive might admit a one-hit wonder that pollutes the cache. Engineers therefore size filters from an error budget, not from a hope that errors will not occur.
+
+## The mathematics: sizing m, choosing k, and predicting p
+
+Three quantities govern a Bloom filter: m, the number of bits; n, the number of items expected; and k, the number of hash functions. A fourth, p, the false positive probability, follows from them. After inserting n items with k hashes each, the probability that a given bit is still 0 is approximately e raised to the power of negative k n divided by m. For a query of an absent item, all k of its bits must be 1 by accident, so p is approximately the quantity 1 minus e to the negative k n over m, all raised to the power k. These approximations assume hash positions are uniform and independent, which good implementations make true enough for engineering purposes.
+
+For a fixed ratio of bits per item, m divided by n, there is an optimal k that minimizes p: k equals m over n multiplied by the natural logarithm of 2, about 0.693 times the bits per item. At that optimum, about half the bits are set, which intuitively maximizes the information each bit carries. Substituting the optimum back gives a memorable rule: each additional bit per item roughly halves the false positive rate, and p is approximately 0.6185 raised to the power of m over n. Working backwards, to achieve a target p you need about 1.44 times log base 2 of 1 over p bits per item. Concretely, a 1 percent false positive rate needs about 9.6 bits per item with k around 7; 0.1 percent needs about 14.4 bits per item with k around 10; one in a million needs about 28.8 bits per item with k around 20. Even the strictest of these is far smaller than storing 64-bit hashes, let alone the original keys, and the filter additionally avoids per-entry overhead entirely.
+
+| Target false positive rate | Bits per item | Optimal k | Memory for 10 million items |
+| --- | --- | --- | --- |
+| 10 percent | about 4.8 | about 3 | about 6 MB |
+| 1 percent | about 9.6 | about 7 | about 12 MB |
+| 0.1 percent | about 14.4 | about 10 | about 18 MB |
+| 0.01 percent | about 19.2 | about 13 | about 24 MB |
+| 1 in a million | about 28.8 | about 20 | about 36 MB |
+
+Two practical warnings follow from the math. First, the filter must be sized for the number of items it will actually hold. Inserting twice the planned n does not double the error rate; it raises it dramatically, because p grows roughly as a power of the fill level. A filter designed for 1 percent at n items can exceed 10 percent if overloaded twofold, and approaches uselessness, answering probably present to everything, as the array saturates toward all ones. Second, k should not be made huge in pursuit of accuracy. Beyond the optimum, extra hash functions set more bits per item, fill the array faster, and increase p while also slowing every operation. More hashing is not more safety; balance between m, n, and k is what matters.
+
+## Why false positives happen and false negatives do not
+
+A false positive is a case of mistaken identity by committee. No single stored item needs to collide with the query on all k positions; several items can each contribute some of the required bits, and together they impersonate the absent item. As the array fills, such accidental coalitions become more likely, which is why error rates climb with load. Importantly, false positives are deterministic for a given filter state and query: asking the same absent item repeatedly always yields the same probably present answer, unlike a coin flip. Systems that retry on positive results must therefore verify against the real store rather than re-asking the filter, and anyone measuring error rates should test with fresh random items, not repeated queries.
+
+False negatives are impossible in a correctly maintained classic filter because insertion sets bits and nothing clears them. If an item was inserted, all of its bits are 1 forever, so lookup must find them set. Apparent false negatives in production always indicate a bug or an operational mismatch: different hash seeds between writer and reader, a resized or rebuilt filter that lost entries, serialization that truncated the array, concurrent updates without proper synchronization on some platforms, or a counting variant whose counters overflowed or were decremented wrongly. When debugging, verify that the same m, k, hash function, seed, and byte order are used everywhere the filter is read, especially across languages and service versions, because a filter file is meaningless without its exact hashing recipe.
+
+<Callout title="Design for the load you will really have" tone="green">
+Size a Bloom filter for the maximum number of items, not the average. Overloading does not degrade accuracy gently; the false positive rate climbs steeply as the bit array fills, and a saturated filter answers probably present to almost everything, wasting the work it was meant to save.
+</Callout>
+
+## Variants: counting, scalable, partitioned, and cuckoo filters
+
+The classic filter cannot delete, so several variants extend it. A counting Bloom filter replaces each bit with a small counter, typically 4 bits, incremented on insertion and decremented on deletion; lookup checks that all counters are above zero. This supports removal, at roughly four times the memory, and introduces new failure modes: counter overflow, and false negatives if an item is deleted that was never inserted or deleted more times than it was added. Counting filters suit caches and network devices that need eviction, where the extra memory is acceptable and deletions are disciplined.
+
+A scalable Bloom filter handles unknown or growing n by chaining a series of classic filters, each larger than the last with a tighter error target, and querying all of them. When the current filter fills, a new one is started rather than rebuilding, so growth is incremental; the total false positive rate is the sum across stages, kept bounded by geometric tightening. Partitioned and blocked Bloom filters reorganize the array so that all k bits for an item fall within one cache line or block, improving lookup speed on modern hardware at a slight cost in accuracy, a trade that matters when filters are queried billions of times. Quotient filters and related structures store compact fingerprints in a hash table-like layout, supporting deletion, merging, and resizing with good cache behavior.
+
+Cuckoo filters deserve special mention because they are the most common alternative. Instead of bits, a cuckoo filter stores a short fingerprint of each item in one of two candidate buckets, using cuckoo hashing to relocate entries when buckets fill. Lookups check both buckets for the fingerprint. Cuckoo filters support deletion, often use less space than Bloom filters at low false positive rates, and can report approximate counts, but insertion can fail when the table is too full, requiring a rebuild, and fingerprints must be chosen carefully to allow relocation. The choice between Bloom and cuckoo usually turns on deletion needs, target error rate, and operational simplicity: Bloom filters never fail to insert and are trivial to merge by bitwise OR when they share parameters, which makes them attractive for distributed systems that combine partial filters from many nodes.
+
+| Structure | Deletion | Insert can fail | Typical strength |
+| --- | --- | --- | --- |
+| Classic Bloom filter | No | No | Simplicity, merging by OR, tiny code |
+| Counting Bloom filter | Yes, with counters | No, but counters can overflow | Caches needing eviction |
+| Scalable Bloom filter | No | No | Unknown or growing set size |
+| Cuckoo filter | Yes | Yes, when too full | Low error rates, deletion, counts |
+| Quotient filter | Yes | No, grows by resizing | Cache efficiency, merging, resizing |
+
+## Where Bloom filters are used
+
+Databases are the canonical application. Log-structured merge tree stores such as LevelDB, RocksDB, Cassandra, and HBase keep data in sorted files on disk and consult a Bloom filter per file before reading it, so a point lookup for an absent key skips most files entirely. Given that random disk reads dominate latency, even a 1 percent false positive rate removes the vast majority of useless I/O. Cassandra also uses Bloom filters to decide which nodes and tables might hold a row. Bigtable-style systems, search engines checking whether a term appears in a shard, and backup systems deduplicating content blocks all apply the same pattern: a cheap in-memory maybe test guards an expensive authoritative check.
+
+Caches use filters in the opposite direction, to decide what not to store. A Bloom filter tracking recently seen keys lets a cache admit an item only on its second request, filtering out one-hit wonders that would evict useful entries; this is the idea behind TinyLFU-style admission and several CDN designs. Akamai famously used Bloom filters to identify one-hit wonders in web traffic, where a large fraction of objects are requested once and caching them wastes space. Content delivery networks also use filters to summarize which edge servers hold which objects, exchanging compact summaries instead of full inventories. Peer-to-peer and distributed systems similarly exchange Bloom filters to advertise holdings, accepting occasional false positives as the price of tiny messages.
+
+Browsers and everyday software use them too. Chrome historically used a Bloom filter derived from Safe Browsing data to check URLs locally before contacting a server, so that most safe URLs never triggered a network request and user browsing stayed more private; the exact mechanism has evolved over versions, but the principle, local probabilistic screening of a huge blocklist, remains a textbook application. Spell checkers can store a dictionary in a filter to test words quickly, accepting that a rare misspelling might slip through as probably correct, though modern checkers usually need suggestions and therefore richer structures. Network routers, firewalls, and intrusion detection systems use variants to match packets against large rule or signature sets at line rate. Recommendation systems, ad tech frequency capping, and fraud pipelines use them to remember seen identifiers without storing them all exactly, where an occasional false positive merely skips a duplicate check.
+
+## Limitations and common pitfalls
+
+The limitations are as important as the benefits. A classic Bloom filter cannot enumerate its contents, cannot count how many items it holds precisely, although the fraction of set bits allows a good estimate, cannot delete, and cannot tell you anything about an item beyond probable membership. It is not a compression format from which data can be recovered, and it is not a privacy guarantee: an attacker who obtains the filter can test guesses offline, so hashing sensitive identifiers into a published filter still leaks membership to anyone willing to enumerate candidates, a concern sometimes called a dictionary attack against the filter. Salting or keyed hashing helps only if the key stays secret from whoever receives the filter.
+
+Saturation is the operational pitfall that bites most often. Because insertion never fails, a filter quietly becomes useless if the data grows beyond the design point, and the symptom, rising downstream load from false positives, can look like a database problem rather than a filter problem. Monitoring the fill ratio, the fraction of bits set, gives early warning: at the optimal load about half the bits are set, and a fill ratio climbing toward 70 or 80 percent means the error rate has already risen well above target. Systems that cannot bound n should use a scalable or quotient design, rebuild filters periodically from the authoritative store, or shard filters by time window, expiring old ones wholesale, a pattern common in streaming deduplication where only recent items matter.
+
+Hash quality and parameter consistency deserve equal care. Weak hashes that correlate across positions, such as using consecutive outputs of a poor generator, raise the real error rate above the formula. Changing the hash seed, the number of hash functions, or the array size invalidates existing filters, so these parameters belong in the serialized format alongside the bits. Finally, remember that a positive answer is not proof. Any workflow that treats probably present as certainly present, skipping verification where correctness, billing, or security is at stake, has misunderstood the data structure. The filter's job is to eliminate work on definite negatives, not to replace the source of truth.
+
+## A small Python implementation
+
+The following implementation uses double hashing from two SHA-256-derived values for clarity; production code would prefer a faster non-cryptographic hash. It sizes the array from a target false positive rate using the standard formulas and supports insertion, lookup, fill ratio, and an estimated item count.
+
+```python
+import hashlib
+import math
+
+
+class BloomFilter:
+    def __init__(self, expected_items, false_positive_rate=0.01):
+        n = expected_items
+        p = false_positive_rate
+        self.m = int(-n * math.log(p) / (math.log(2) ** 2)) + 1
+        self.k = max(1, round(self.m / n * math.log(2)))
+        self.bits = bytearray((self.m + 7) // 8)
+        self.inserted = 0
+
+    def _positions(self, item):
+        digest = hashlib.sha256(item.encode("utf-8")).digest()
+        h1 = int.from_bytes(digest[:8], "little")
+        h2 = int.from_bytes(digest[8:16], "little") or 1
+        for i in range(self.k):
+            yield (h1 + i * h2) % self.m
+
+    def add(self, item):
+        for pos in self._positions(item):
+            self.bits[pos // 8] |= 1 << (pos % 8)
+        self.inserted += 1
+
+    def __contains__(self, item):
+        return all(
+            self.bits[pos // 8] & (1 << (pos % 8))
+            for pos in self._positions(item)
+        )
+
+    def fill_ratio(self):
+        set_bits = sum(bin(byte).count("1") for byte in self.bits)
+        return set_bits / self.m
+
+
+bf = BloomFilter(expected_items=100000, false_positive_rate=0.01)
+for i in range(100000):
+    bf.add("user-%d" % i)
+
+print("bits:", bf.m, "hashes:", bf.k)
+print("fill ratio:", round(bf.fill_ratio(), 3))
+print("user-42 present:", "user-42" in bf)          # True, always
+print("user-999999 present:", "user-999999" in bf)  # usually False
+
+false_positives = sum(1 for i in range(100000, 200000)
+                      if ("user-%d" % i) in bf)
+print("observed false positive rate:", false_positives / 100000)
+```
+
+Running this typically shows a fill ratio near one half and an observed false positive rate close to the 1 percent target, confirming that the sizing formulas work as advertised. Notice what the code does not contain: no stored strings, no deletion method, and no way to list members. Extending it toward production would mean choosing a faster hash, adding serialization of m, k, and the seed, considering a blocked layout for cache efficiency, and deciding how the filter is rebuilt or rotated before it saturates. Those engineering choices, rather than the core algorithm, are where real deployments differ.
+
+## Bloom filters versus exact sets and hash tables
+
+It is worth stating plainly when not to use a Bloom filter. If the set fits comfortably in memory and exact answers are required, a hash set is simpler and correct. If you need to retrieve values, iterate members, count occurrences, or delete arbitrary items frequently, a filter is the wrong tool or needs a variant that gives back some of the space savings. Bloom filters shine when the set is huge relative to available memory, most queries are for absent items, a definite negative is valuable, and positives can be verified cheaply against a backing store. They also shine when the summary must travel: sending a 12 megabyte filter across a network or embedding it in a file header is feasible where sending the full key set is not.
+
+There is also a middle ground worth knowing. Storing truncated hashes, for example 16-bit fingerprints in a sorted array or a quotient filter, gives exact answers up to fingerprint collisions, which behave much like false positives, while supporting deletion and sometimes better space efficiency at very low error rates. Modern research continues to refine this space with ribbon filters, xor filters, and binary fuse filters, which can approach information-theoretic limits for static sets. Yet the classic Bloom filter endures because it is simple, mergeable, streaming-friendly, and good enough, and because its error behavior is understood by generations of engineers. Choosing it is rarely about squeezing the last bit; it is about removing expensive work with a structure you can implement, explain, and operate confidently.
+
+## Frequently asked questions
+
+### Can a Bloom filter return a false negative?
+
+No, not when used correctly. Insertion sets all k bits for an item and bits are never cleared, so a later lookup for that item must find every bit set. Apparent false negatives indicate mismatched hash functions, seeds, or array sizes between writer and reader, corrupted data, or a counting variant that was decremented incorrectly.
+
+### How much memory does a Bloom filter need?
+
+About 9.6 bits per item for a 1 percent false positive rate, 14.4 bits per item for 0.1 percent, and roughly 28.8 bits per item for one in a million. Memory depends only on the number of items and the target error rate, not on how long the stored keys are.
+
+### Why not just use more hash functions to reduce errors?
+
+Because extra hash functions also set more bits, filling the array faster. For a given bits-per-item ratio there is an optimal k, approximately 0.693 times the bits per item, at which about half the bits are set. Beyond that point, more hashing increases both the false positive rate and the cost of every operation.
+
+### Can items be deleted from a Bloom filter?
+
+Not from the classic structure, because bits are shared between items and clearing one item's bits could create false negatives for others. Counting Bloom filters use small counters to support deletion, and cuckoo and quotient filters support deletion by storing fingerprints, each with its own trade-offs.
+
+### What happens if I insert more items than planned?
+
+The false positive rate rises steeply as the bit array fills, and eventually the filter answers probably present to nearly everything, becoming useless. Monitor the fill ratio, size for maximum expected load, and use scalable filters, periodic rebuilds, or time-windowed rotation when the set size is unpredictable.
+
+### Are Bloom filters private or secure?
+
+No. Anyone holding the filter can test candidate items offline and learn probable membership, so publishing a filter of sensitive identifiers enables dictionary attacks. Keyed hashing with a secret key can help, but a Bloom filter by itself is a space optimization, not a privacy mechanism.
+
+## Try these free tools
+
+Working with sets, hashes, and data sizes often means converting, validating, and generating test data. These free MeridianParagon tools run in your browser:
+
+- [Data Size Converter](https://meridianparagon.com/data-size-converter) — convert between bits, bytes, kilobytes, megabytes, and larger units when sizing filters and datasets.
+- [CSV to JSON](https://meridianparagon.com/csv-to-json) — turn tabular test data into JSON for loading into scripts and services.
+- [JSON Validator](https://meridianparagon.com/json-validator) — check that serialized filter metadata and configuration JSON are well formed.
+- [Fake Data Generator](https://meridianparagon.com/fake-data-generator) — generate realistic sample records to load-test membership structures at scale.
+- [Average Mean Median Mode Calculator](https://meridianparagon.com/average-mean-median-mode-calculator) — summarize measured error rates and latencies when tuning filter parameters.
+
+A bit array, a few hash functions, and a carefully chosen error rate: that modest recipe lets systems skip enormous amounts of unnecessary work, which is why the Bloom filter remains one of the most useful ideas in practical computer science.

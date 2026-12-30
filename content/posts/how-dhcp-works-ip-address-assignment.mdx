@@ -1,0 +1,155 @@
+import { Callout } from '@/components/Callout';
+
+Every time a phone joins Wi-Fi, a laptop wakes on an office network, or a smart television powers on at home, it faces a chicken-and-egg problem: it needs an IP address to communicate, but it has no address yet, does not know the gateway, and may not even know which network it is on. The Dynamic Host Configuration Protocol, DHCP, solves this bootstrap problem automatically. Defined for IPv4 in RFC 2131 and descended from the older BOOTP protocol, DHCP lets a device broadcast a request into the local network and receive, within moments, an IP address, a subnet mask, a default gateway, DNS servers, and a bundle of other settings, all leased for a limited time and renewable in the background. It is one of the most invisible and most essential protocols in networking: when it works, nobody notices; when it fails, devices show addresses beginning with 169.254, web pages stop loading, and an entire office can grind to a halt. This guide explains how DHCP works in depth: the DORA exchange, ports and broadcasts, leases and renewal timers, options, reservations versus static addresses, relay agents, DHCPv6 and SLAAC, address conflicts, security threats such as rogue servers, and how to troubleshoot the failures you will actually meet.
+
+![Illustration of a new device broadcasting a DHCP Discover message to a router, which replies with an offered IP address, gateway and DNS settings](/images/how-dhcp-works-ip-address-assignment.jpg)
+
+## Why automatic configuration matters
+
+Manual IP configuration does not scale. In the early days of networking, administrators assigned each machine an address by hand and recorded it in a spreadsheet, an approach that broke as soon as laptops moved between networks, visitors arrived, or a subnet was renumbered. Mistyped gateways, duplicated addresses, and stale DNS settings were routine. DHCP replaced that manual work with a client-server protocol in which a server manages a pool of addresses and hands them out on demand, reclaiming them when leases expire. A device that leaves the network frees its address for someone else, a device that moves to a new network simply asks again, and an administrator who changes DNS providers updates one server instead of touching every machine.
+
+The configuration DHCP delivers goes well beyond an address. A typical reply includes the subnet mask that defines the local network, the default gateway for reaching other networks, DNS server addresses for name resolution, a domain name and search list, NTP time servers, and sometimes boot file information for diskless machines, proxy settings, or vendor-specific options for IP phones and other appliances. In other words, DHCP is how a bare network interface becomes a fully configured citizen of a network, and it does so before the device can use ordinary IP communication at all. That bootstrap nature shapes every design decision in the protocol, starting with the fact that the first messages must be broadcasts.
+
+## The DORA exchange: Discover, Offer, Request, Acknowledge
+
+DHCP address assignment follows a four-step exchange remembered by the acronym DORA. First, the client broadcasts a DHCP Discover message from address 0.0.0.0, because it has no address yet, to the broadcast address 255.255.255.255, asking any DHCP server on the local network to respond. The message carries the client's hardware address, usually its MAC address, a transaction ID to match replies, and a list of options it would like to receive. Second, one or more servers reply with a DHCP Offer, proposing an available address from their pool along with configuration parameters and a lease duration. The offer is a proposal, not yet a commitment, and the server typically reserves the offered address briefly so it is not promised to two clients at once.
+
+Third, the client chooses one offer, usually the first acceptable one, and broadcasts a DHCP Request naming the server it selected and the address it wants. Broadcasting this step matters: other servers that made offers hear the request, understand they were not chosen, and return their offered addresses to their pools. Fourth, the chosen server confirms with a DHCP Acknowledge, the ACK, finalizing the lease. The client then configures its interface with the address and options, and typically performs a final check, often an ARP probe, to confirm no other device is already using the address. If the server cannot grant the request, for example because the address was taken in the meantime, it replies with a NAK, and the client starts over with a fresh Discover. The whole exchange normally completes in well under a second on a healthy network, though clients retry with backoff if no server answers.
+
+| Step | Message | Direction | Purpose |
+| --- | --- | --- | --- |
+| 1 | Discover | Client broadcast | Find DHCP servers and request configuration |
+| 2 | Offer | Server to client | Propose an address and options |
+| 3 | Request | Client broadcast | Accept one offer, decline the others implicitly |
+| 4 | Acknowledge | Server to client | Confirm the lease and configuration |
+
+Two details make DORA robust. The transaction ID, a random number chosen by the client, lets it match offers and acknowledgements to its own request even amid broadcasts from many devices booting at once. And because the client has no address, replies may be sent to the broadcast address or directly to the client's hardware address depending on flags in the request, ensuring the offer reaches a machine that cannot yet receive ordinary unicast IP traffic. Clients also remember their previous address and may ask for it again when they return to a network, which is why a home device often keeps the same address for months even though nothing guarantees it.
+
+<Callout title="Why the Request is broadcast" tone="blue">
+The client's Request is broadcast, not sent only to the winning server, so that every other server that made an Offer knows it lost and can reclaim the address it proposed. One broadcast keeps all servers' pools consistent without extra messages.
+</Callout>
+
+## Ports, broadcasts, and the BOOTP heritage
+
+DHCP uses UDP, with servers listening on port 67 and clients on port 68, ports inherited from BOOTP, whose message format DHCP extended. UDP is the right choice for a bootstrap protocol: there is no connection to establish, the client has no address for a TCP handshake anyway, and reliability is handled by simple retries at the application layer. Because the initial Discover is a broadcast, it reaches only the local broadcast domain, typically one VLAN or one home network. Routers do not forward broadcasts by default, which is a deliberate safety property and also the reason relay agents, discussed below, exist for larger networks.
+
+The BOOTP heritage explains several fields in the DHCP packet, including the client hardware address, a server host name, and a boot file name used by diskless workstations and network booting systems such as PXE. Modern DHCP kept that skeleton and added the options mechanism that carries almost all real configuration, plus the lease concept that BOOTP lacked. Understanding this lineage helps when reading packet captures: a DHCP message looks like a BOOTP message with a magic cookie and a long list of options appended, and tools such as Wireshark decode it accordingly. It also explains why DHCP servers and BOOTP clients historically interoperated, and why some embedded devices still behave in surprisingly BOOTP-like ways.
+
+## Leases, renewal timers T1 and T2, and rebinding
+
+A DHCP address is leased, not owned. Every ACK specifies a lease time, from minutes on busy guest networks to days or weeks on stable home networks, after which the client must stop using the address unless the lease is renewed. Two timers govern renewal. At T1, conventionally 50 percent of the lease, the client unicasts a Request directly to the server that granted the lease, asking to extend it; the server replies with an ACK carrying a fresh lease, and the cycle repeats, usually invisibly. If that server does not respond, at T2, conventionally 87.5 percent of the lease, the client enters rebinding and broadcasts its Request to any server, accepting renewal from whichever responds. If the lease fully expires with no renewal, the client must abandon the address and restart with Discover, which can interrupt connections.
+
+Lease length is an operational trade-off. Short leases recycle addresses quickly, suiting conference venues, cafes, and ISP access networks with many transient devices, but they generate more renewal traffic and make clients vulnerable to brief server outages. Long leases are stable and quiet, suiting home and office networks, but they slow the reuse of addresses and delay configuration changes, because clients only pick up new DNS or gateway settings at renewal. Administrators also use lease behavior during migrations: shortening leases in advance of a renumbering makes the whole network adopt new settings promptly when the change comes. Clients that shut down cleanly may send a Release message to return the address immediately, and a client that detects its address is already in use sends a Decline, prompting the server to mark that address as bad and offer another.
+
+## Options: gateway, DNS, NTP, and the rest of the bundle
+
+DHCP options are numbered type-length-value fields, and they carry nearly everything that makes a connection useful. Option 1 is the subnet mask, option 3 the default gateway or router, option 6 the DNS servers, option 15 the domain name, option 42 NTP time servers, and option 51 the lease time itself. Option 119 supplies a DNS search list, option 121 supplies classless static routes for networks with multiple gateways, and options 66 and 67 point PXE-booting machines at a TFTP server and boot file. Vendor options configure IP phones, wireless controllers, and provisioning systems, and option 43 often carries vendor-specific sub-options. A well-run network treats its DHCP options as a single source of truth for client configuration, because a mistake here, a wrong gateway, a decommissioned DNS server, breaks every client at once.
+
+Clients indicate which options they want through the parameter request list, and servers reply with the subset they are configured to provide. This negotiation explains a common troubleshooting pattern: a device has a valid address and gateway but cannot resolve names, because the DNS option was missing or pointed at a dead server, or it can reach local devices but not the internet, because the gateway option was wrong. When diagnosing connectivity, checking the full bundle, address, mask, gateway, and DNS together, is far more effective than checking the address alone. On most systems, the lease details shown by network settings or command-line tools reveal exactly what the server sent, making them the first place to look.
+
+| Option | Name | What it configures |
+| --- | --- | --- |
+| 1 | Subnet mask | Size of the local network |
+| 3 | Router | Default gateway for other networks |
+| 6 | DNS servers | Name resolution servers |
+| 15 | Domain name | Local DNS suffix |
+| 42 | NTP servers | Time synchronization sources |
+| 51 | Lease time | How long the address may be used |
+| 66 and 67 | TFTP server and boot file | Network booting, PXE |
+| 119 | Domain search list | Suffixes appended to short names |
+| 121 | Classless static routes | Additional routes beyond the gateway |
+
+## Reservations versus static addresses
+
+Some devices need predictable addresses: printers, servers, network storage, cameras, and anything other systems connect to by address. There are two ways to achieve this, and choosing correctly prevents a classic class of outages. A DHCP reservation binds a specific address to a client's MAC address on the server, so the device still uses DHCP but always receives the same address and the same options as everyone else. A static address is configured manually on the device itself, bypassing DHCP entirely. Reservations are usually the better choice: configuration stays centralized, gateway and DNS changes propagate automatically, and the server knows the address is taken. Static addresses configured inside a DHCP pool, without telling the server, cause conflicts when the server later leases that address to someone else.
+
+Good practice is to carve the address space deliberately. For example, on a 192.168.1.0/24 home or small-office network, reserve the low addresses for infrastructure, assign reservations for printers and servers, and let the dynamic pool cover the rest, ensuring the pool never overlaps statically configured devices. Documenting this plan matters more than the exact numbers. Enterprises extend the same idea with scopes per subnet, failover pairs of DHCP servers that synchronize leases so either can renew clients, and IP address management systems that track allocations across thousands of subnets. The principle is unchanged from the home router: one authority should know which addresses are promised to whom.
+
+<Callout title="Prefer reservations over static addresses" tone="green">
+A DHCP reservation gives a printer or server the same address every time while keeping gateway, DNS, and other options centrally managed. Manually configured static addresses inside the DHCP pool are a leading cause of duplicate-address conflicts, because the server does not know the address is taken.
+</Callout>
+
+## Relay agents: DHCP across subnets
+
+Broadcasts stop at routers, but organizations rarely want a DHCP server on every subnet. The solution is the DHCP relay agent, usually a feature of the router or switch serving each subnet, configured with the address of one or more central DHCP servers. When a client broadcasts a Discover, the relay agent forwards it as a unicast packet to the server, stamping it with the relay's own address in the giaddr field so the server knows which subnet the request came from and can choose an address from the correct pool. The server replies to the relay agent, which delivers the Offer to the client locally. Renewals after T1 are unicast and need no relay, but rebinding broadcasts and initial discovery depend on it.
+
+Relay agents also enable useful policy. Options such as Option 82, inserted by the relay or access switch, can identify the physical port or circuit a request arrived on, letting the server assign addresses based on location, which ISPs use to tie addresses to subscriber lines. Centralized servers with relays give administrators one place to manage scopes, reservations, and failover for an entire campus, while clients still experience the simple local broadcast. When a whole subnet suddenly cannot obtain addresses while others can, a missing or misconfigured relay, or a firewall blocking UDP ports 67 and 68 between relay and server, is a prime suspect.
+
+## DHCPv6, SLAAC, and how IPv6 differs
+
+IPv6 changed the balance. In IPv6, a host can configure its own address through SLAAC, Stateless Address Autoconfiguration, by combining a prefix advertised by routers through Router Advertisement messages with an interface identifier it generates itself, then checking for duplicates. SLAAC needs no server and no lease, which suits the vast IPv6 address space, but by itself it historically did not provide DNS server addresses, so networks added either DHCPv6 or DNS options inside router advertisements. DHCPv6, defined in RFC 8415, is the stateful counterpart: clients multicast to a well-known address rather than broadcasting, use UDP ports 546 and 547, and are identified by a DHCP Unique Identifier, DUID, rather than simply a MAC address. A stateless variant of DHCPv6 supplies only options such as DNS while SLAAC provides the address.
+
+In practice, many networks run both worlds at once: DHCP for IPv4, SLAAC plus router-advertisement DNS for IPv6, or DHCPv6 where central control and logging of assignments matter, such as in enterprises that must know which device held which address. The operational lesson is that IPv6 address assignment is not simply DHCP with longer addresses. Router advertisements, neighbor discovery, and duplicate address detection all participate, and a misconfigured advertisement can break connectivity even when DHCPv6 is healthy. Anyone troubleshooting a dual-stack network should verify each protocol family separately rather than assuming one mechanism covers both.
+
+## Address conflicts and the 169.254 fallback
+
+Conflicts arise when two devices use the same address, typically because a static address overlaps the DHCP pool, a rogue server hands out duplicates, a reservation was copied to a replacement device without updating the MAC address, or a virtual machine was cloned with a fixed configuration. Symptoms are intermittent and confusing: connections work, then stall, as ARP caches flip between the two owners. DHCP has partial defenses. Servers may ping an address before offering it, clients probe with ARP after receiving an ACK and send Decline if the address answers, and switches with dynamic ARP inspection can drop traffic that contradicts recorded bindings. None of these replaces a clean addressing plan.
+
+When no DHCP server answers at all, most operating systems fall back to link-local addressing in the 169.254.0.0/16 range, sometimes labeled APIPA on Windows. The device picks an address, checks that it is unused, and can talk to other link-local devices on the same segment, but it has no gateway and no DNS, so the internet is unreachable. Seeing a 169.254 address is therefore a diagnostic gift: it says clearly that DHCP failed, pointing investigation at cabling, Wi-Fi association, VLAN assignment, relay configuration, server health, or an exhausted pool, rather than at the application that failed to load. Clients keep retrying DHCP in the background and will replace the link-local address automatically once a server responds.
+
+## Security: rogue servers, starvation, and snooping
+
+Classic DHCP has no authentication. Any device on the local network can answer Discover broadcasts, and a rogue DHCP server, whether malicious or an accidentally connected home router, can hand out addresses with itself as gateway or DNS server, intercepting or breaking traffic for every client that accepts its offer. Because clients usually take the first offer, a fast rogue can win against the legitimate server. Related attacks include DHCP starvation, in which an attacker requests leases with many spoofed MAC addresses to exhaust the pool so legitimate clients get nothing, and simple denial of service against the server itself.
+
+Managed switches counter these threats with DHCP snooping: ports are classified as trusted, toward legitimate servers and uplinks, or untrusted, toward end devices, and DHCP server messages arriving on untrusted ports are dropped. Snooping also builds a binding table of legitimate address, MAC, port, and VLAN combinations, which feeds dynamic ARP inspection and IP source guard to block spoofing. Rate limiting DHCP requests per port blunts starvation attempts. At home, the equivalent defenses are simpler: only one router should serve DHCP, old routers reused as access points must have their DHCP servers disabled, and unexpected gateway or DNS values in a lease are worth investigating. The broader principle is that because DHCP configures trust anchors such as gateway and DNS, protecting who may answer is as important as the answers themselves.
+
+## Home routers versus enterprise deployments
+
+On a home network, the router combines several roles: DHCP server, NAT gateway, DNS forwarder, and often wireless access point, serving one subnet with a pool of a hundred or so addresses and leases of a day or more. This consolidation is convenient and adequate, and its failure modes are correspondingly simple: the router is off, its pool is exhausted by a crowd of guests and gadgets, or a second device is also serving DHCP. Reservations for printers and storage, a sensible pool range, and current firmware cover most home needs.
+
+Enterprise networks separate these roles. Dedicated DHCP servers, often in failover pairs, serve many subnets through relay agents, with scopes, reservations, and options managed per location and device class. IP phones may receive addresses in a voice VLAN with provisioning options, guests receive short leases on an isolated network with filtered DNS, and servers receive reservations or static addresses outside dynamic pools. Logging of leases supports security investigations, tying an address at a given time to a device. The protocol on the wire is identical to the home case, DORA and renewals, but the surrounding machinery, redundancy, segmentation, snooping, and address management, is what makes it dependable at scale. Understanding the home version deeply is therefore a genuine foundation for understanding the enterprise one.
+
+```text
+A typical DORA exchange in a packet capture, simplified
+Client 0.0.0.0:68        -> 255.255.255.255:67   DHCP Discover, xid 0x3f2a
+Server 192.168.1.1:67    -> 255.255.255.255:68   DHCP Offer, 192.168.1.50, lease 86400
+Client 0.0.0.0:68        -> 255.255.255.255:67   DHCP Request, asking for 192.168.1.50
+Server 192.168.1.1:67    -> 255.255.255.255:68   DHCP ACK, mask /24, gateway 192.168.1.1,
+                                                  DNS 192.168.1.1, T1 43200, T2 75600
+Client then ARP-probes 192.168.1.50, finds no conflict, and starts using it.
+At T1 (12 hours) it unicasts a renewal Request to 192.168.1.1.
+```
+
+## Troubleshooting DHCP failures systematically
+
+Effective troubleshooting follows the exchange. First, check the address the client actually received: a 169.254 address means no server answered; an address in the wrong subnet suggests a wrong VLAN or a rogue server; a correct address with broken browsing points at gateway or DNS options. Second, confirm the basics beneath DHCP: link status, Wi-Fi association, switch port VLAN, and whether other devices on the same segment succeed, which separates client problems from infrastructure problems. Third, check the server: is the service running, is the pool exhausted, are there free addresses, and do server logs show the Discover arriving and an Offer being sent? A Discover that never arrives implicates the path, including relay configuration; an Offer that never reaches the client implicates return routing, snooping trust settings, or firewall rules on UDP 67 and 68.
+
+Packet capture settles arguments. Capturing on the client or a mirrored switch port and filtering for DHCP shows exactly which DORA steps complete: Discover with no Offer means servers or relays are not responding; Offer with no Request suggests the client rejected the offer; Request answered by NAK means the server refused the address, often because the client asked for an address from a previous network; a full exchange followed by failure moves suspicion to options, conflicts, or beyond DHCP entirely. Releasing and renewing the lease, ipconfig on Windows or the equivalent network settings elsewhere, forces a fresh exchange and is a reasonable early step, but capture first if the problem is intermittent, because renewing destroys the evidence. Finally, remember scope: one failing device is usually the device, a failing subnet is usually relay or scope configuration, and a failing site is usually the server, its failover partner, or a rogue competitor answering faster than both.
+
+## Frequently asked questions
+
+### What does DORA stand for in DHCP?
+
+Discover, Offer, Request, and Acknowledge, the four messages of a normal address assignment. The client broadcasts a Discover, servers reply with Offers, the client broadcasts a Request accepting one offer, and the chosen server confirms the lease with an Acknowledge.
+
+### Which ports does DHCP use?
+
+UDP port 67 on the server and UDP port 68 on the client for IPv4, inherited from BOOTP. DHCPv6 uses UDP ports 547 on servers and relay agents and 546 on clients, with multicast instead of broadcast.
+
+### Why does my device have a 169.254 address?
+
+That is a self-assigned link-local address, used when no DHCP server answered. The device can reach other link-local devices on the same segment but has no gateway or DNS, so check cabling, Wi-Fi, VLAN, relay configuration, server health, and whether the address pool is exhausted.
+
+### What is the difference between a reservation and a static address?
+
+A reservation is configured on the DHCP server and always gives the same address to a specific MAC address, with centrally managed options. A static address is configured manually on the device and bypasses DHCP, which risks conflicts if it falls inside the dynamic pool. Reservations are generally preferred.
+
+### How long do DHCP leases last, and when do they renew?
+
+Lease times vary from minutes on guest networks to days at home. Clients normally renew at T1, half the lease, by unicasting to the original server, and rebind at T2, seven eighths of the lease, by broadcasting to any server. If the lease expires without renewal, the client must stop using the address and start over.
+
+### What is a rogue DHCP server and how is it stopped?
+
+A rogue server is any unauthorized device answering DHCP requests, potentially supplying a malicious gateway or DNS server, or simply a misconfigured second router. Managed switches stop it with DHCP snooping, trusting only designated server ports, while home networks should ensure exactly one device serves DHCP.
+
+## Try these free tools
+
+Planning subnets and diagnosing connectivity go hand in hand with DHCP. These free MeridianParagon tools run in your browser:
+
+- [CIDR Calculator](https://meridianparagon.com/cidr-calculator) — work out network ranges and host counts when designing DHCP scopes.
+- [Subnet Calculator](https://meridianparagon.com/subnet-calculator) — split address space into subnets for pools, reservations, and infrastructure.
+- [ASN Lookup](https://meridianparagon.com/asn-lookup) — identify the autonomous system behind an IP address when tracing connectivity beyond your network.
+- [Website Status Checker](https://meridianparagon.com/website-status-checker) — confirm whether a site is down for everyone or only unreachable from your network.
+- [Speed Test](https://meridianparagon.com/speed-test) — measure throughput and latency after fixing addressing and gateway problems.
+
+From a broadcast cry for help to a leased address with gateway, DNS, and timers attached, DHCP quietly bootstraps every networked device, and understanding its four messages explains most of what can go right or wrong when a machine joins a network.
