@@ -1,0 +1,111 @@
+import { Callout } from '@/components/Callout';
+
+Open any web page and you are looking at a quiet negotiation between quality, file size, transparency, animation, and browser support, settled one image at a time by the choice of file format. A photograph saved as PNG can be ten times larger than the same photograph as JPEG, with no visible benefit. A logo saved as JPEG sprouts fuzzy halos around its edges, while the same logo as PNG or WebP stays crisp. A modern AVIF file can undercut both by a wide margin yet still puzzle older software. These are not arbitrary quirks. Each format embodies a different theory of what an image is: JPEG sees photographs as smooth waves of color, PNG sees pixels that must survive exactly, WebP borrows a video codec, and AVIF borrows a newer one still. This guide explains how image file formats work from first principles: pixels and color depth, lossless versus lossy compression, the discrete cosine transform inside JPEG, filtering and DEFLATE inside PNG, the VP8 and AV1 heritage of WebP and AVIF, transparency and animation, color spaces and metadata, and how to choose the right format for photographs, graphics, screenshots, and the web.
+
+![Illustration of a colorful landscape photograph dissolving into pixels, transparent layers, and compressed blocks to show how image formats store pictures](/images/how-image-file-formats-work-jpeg-png-webp-avif.jpg)
+
+## Pixels, channels, and why raw images are huge
+
+A raster image is a rectangular grid of pixels, each pixel storing color as numbers. In the common 8-bit-per-channel RGB model, every pixel holds three bytes: red, green, and blue intensities from 0 to 255, giving about 16.7 million possible colors. A modest 4000 by 3000 photograph therefore contains 12 million pixels and 36 megabytes of raw data. Add an alpha channel for transparency and it becomes 48 megabytes. No website, phone gallery, or messaging app can move raw data at that scale, so every practical format is a compression scheme, differing in what it is willing to throw away and how cleverly it predicts what remains.
+
+Compression works because images are redundant. Neighboring pixels in a sky are nearly identical, edges are sparse, and human vision is far more sensitive to brightness detail than to color detail, and to low spatial frequencies than to fine grain. Lossless compression exploits redundancy while guaranteeing bit-perfect reconstruction: decode the file and every pixel returns exactly. Lossy compression additionally discards information judged perceptually unimportant, achieving far smaller files at the cost of irreversible change. The entire format landscape is a set of positions on that spectrum, plus features such as transparency, animation, progressive rendering, and metadata. Choosing a format is choosing which errors you can tolerate: none at all, invisible ones, or visible ones in exchange for speed.
+
+## JPEG: photographs as waves of color
+
+JPEG, standardized in 1992 by the Joint Photographic Experts Group, remains the default photograph format because its assumptions match photographs beautifully. Encoding begins by converting RGB to YCbCr, separating brightness, Y, from two color-difference channels, Cb and Cr. Because vision resolves brightness far better than color, the color channels are usually downsampled, commonly storing color at half resolution in each dimension, a scheme called 4:2:0 chroma subsampling. This single step discards three quarters of the color samples with almost no visible effect on natural scenes, though it visibly softens saturated red text on contrasting backgrounds, one reason screenshots and graphics suffer in JPEG.
+
+Next, each channel is divided into 8 by 8 pixel blocks, and each block passes through the discrete cosine transform, the DCT, which re-expresses the block as a sum of cosine waves of increasing frequency. The top-left coefficient represents the block average; coefficients to the right and below represent finer and finer detail. In typical photographic blocks, most energy concentrates in the low frequencies, so the high-frequency coefficients are small. Quantization then divides each coefficient by a step size from a quality table and rounds, deliberately destroying precision, aggressively for high frequencies the eye barely notices. This rounding is the lossy heart of JPEG, and the quality slider in your editor mostly scales those step sizes. Finally, the quantized coefficients are ordered in a zigzag, run-length coded, and Huffman coded into the file. Decoding reverses the steps, but the rounded-away detail never returns.
+
+JPEG artifacts are the visible signature of this design. At low quality, block boundaries appear because each 8 by 8 block was quantized independently, an effect called blocking. Around sharp edges, ringing or mosquito noise appears as the truncated cosine waves overshoot. Smooth gradients band into visible steps. Re-saving a JPEG repeatedly compounds the damage, because each save re-quantizes already quantized data, a generational loss that makes JPEG a delivery format, never an editing master. JPEG also lacks transparency and animation entirely, and its 8-bit channels can band in skies that a 10-bit pipeline would render smoothly. Progressive JPEG, which stores spectral bands in multiple scans so a blurry preview sharpens as data arrives, improves perceived loading without changing the final pixels.
+
+<Callout title="JPEG quality numbers are not percentages" tone="blue">
+A quality setting of 90 does not mean 90 percent of the image survived. Quality scales quantization step sizes in an encoder-specific way, so quality 90 in one tool differs from quality 90 in another, and the jump from 95 to 100 can multiply file size while adding almost nothing visible. Judge by file size and appearance at final display size, not by the number.
+</Callout>
+
+## PNG: exact pixels, filtering, and DEFLATE
+
+PNG, the Portable Network Graphics format, was created in the mid-1990s as a patent-free, lossless successor to GIF for still images. It makes the opposite bargain from JPEG: every pixel survives exactly, and the file is as large as that honesty requires. PNG compression has two stages. First, each row of pixels passes through a filter chosen per row from five options, None, Sub, Up, Average, and Paeth, which predict each byte from its left, above, or diagonal neighbors and store only the difference. Smooth areas produce long runs of zeros or small numbers. Second, the filtered bytes are compressed with DEFLATE, the same algorithm as ZIP, combining LZ77 dictionary matching with Huffman coding. Good PNG encoders try multiple filter strategies and DEFLATE settings, which is why optimizing tools can shrink a PNG substantially without changing a single pixel.
+
+PNG supports truecolor with an 8-bit or 16-bit alpha channel, grayscale, and palette images with up to 256 colors, the last being excellent for flat graphics, icons, and diagrams. It preserves sharp edges, text, and transparency perfectly, which makes it the right choice for logos, screenshots, user-interface captures, charts, and any image that will be edited further. Its weakness is photographs, where sensor noise and fine texture defeat prediction and DEFLATE alike, producing files many times larger than JPEG at identical appearance. PNG also has no standard animation in its base form; APNG, animated PNG, extends it and is now widely supported, but files remain large compared with video-based formats. Interlaced PNG, Adam7, renders a coarse preview early at some cost to final compression.
+
+## WebP: a video codec in an image container
+
+WebP, released by Google in 2010, is built on the VP8 video codec. Lossy WebP predicts each block of pixels from neighboring blocks using intra-frame prediction modes borrowed from video, transforms the residual, quantizes it, and entropy codes the result with arithmetic coding. Because prediction is smarter than JPEG independent blocks and the entropy coding is stronger, lossy WebP typically produces files roughly 25 to 35 percent smaller than JPEG at comparable quality, with fewer blocking artifacts. It also supports an alpha channel alongside lossy color, something JPEG cannot do, making it excellent for product cutouts and graphics with photographic content.
+
+Lossless WebP uses a different mode with spatial prediction, color cache, and entropy coding that usually beats PNG by roughly a quarter on the same images. Animated WebP stores frames with blending and disposal rules, replacing GIF at far smaller sizes. WebP decoding is now supported across all major browsers, and most image editors and operating systems handle it, though occasional legacy workflows still demand JPEG or PNG. Its limitations include 8-bit channels only, no progressive rendering in the JPEG sense, and encoder settings that reward some experimentation. For the modern web, WebP is the safe default upgrade: broadly compatible, consistently smaller, and feature-complete for stills and simple animation.
+
+## AVIF: AV1 still images and the current frontier
+
+AVIF, standardized by the Alliance for Open Media and based on the AV1 video codec, pushes compression further. It uses larger and more flexible block partitioning, many more intra-prediction modes, directional transforms, film grain synthesis, and powerful entropy coding. In practice, AVIF often delivers photographs 40 to 50 percent smaller than JPEG, and meaningfully smaller than WebP, at similar perceived quality, with visibly cleaner gradients and edges at low bit rates. It supports 10-bit and 12-bit color, wide-gamut color spaces, HDR metadata, alpha, and animation, making it the first mainstream web format designed for modern displays rather than retrofitted to them.
+
+The costs are encoding time and compatibility. AVIF encoding is computationally heavy, sometimes seconds per image at high effort settings, which matters for large libraries and real-time uploads. Browser support is now strong in Chrome, Firefox, and Safari, but older devices, some email clients, and assorted desktop tools still lag. The standard professional answer is content negotiation: serve AVIF where supported, fall back to WebP, then JPEG or PNG, using the HTML picture element or a CDN that negotiates automatically. JPEG XL deserves mention as a technically excellent alternative with lossless JPEG transcoding and progressive features, but its browser support remains inconsistent, so it is not yet a dependable web default.
+
+| Format | Compression | Transparency | Animation | Best for | Watch out for |
+| --- | --- | --- | --- | --- | --- |
+| JPEG | Lossy, DCT blocks | No | No | Photographs, legacy compatibility | Blocking, no alpha, re-save loss |
+| PNG | Lossless, filter + DEFLATE | Full alpha | APNG extension | Logos, screenshots, text, editing | Huge photographs |
+| GIF | Lossless palette, 256 colors | 1-bit | Yes | Maximum-compatibility loops | Banding, very large files |
+| WebP | Lossy or lossless, VP8-based | Full alpha | Yes | General web images, cutouts | 8-bit only, legacy tools |
+| AVIF | Lossy or lossless, AV1-based | Full alpha | Yes | Smallest photos, HDR, gradients | Slow encoding, older software |
+| SVG | Vector description | Yes | Yes, via CSS/SMIL | Icons, logos, diagrams | Not for photographs |
+
+## Transparency, color, and metadata: the hidden dimensions
+
+Transparency is where format choice becomes visible fastest. JPEG has none, so transparent regions must be flattened onto a background color, and any mismatch with the page shows as a rectangle. PNG, WebP, and AVIF carry alpha, with PNG and lossless modes preserving edge pixels exactly. Premultiplied versus straight alpha handling in some pipelines can darken fringes, and lossy alpha in WebP and AVIF is compressed separately, usually well. For crisp brand marks, SVG, a vector format describing shapes rather than pixels, beats every raster option: infinitely scalable, tiny, styleable with CSS, and editable as text. Photographs, of course, cannot be vectors.
+
+```text
+A practical format decision, in order
+1. Is it a logo, icon, or diagram with clean shapes?      -> SVG
+2. Must every pixel survive exactly (text, UI, editing)? -> PNG or lossless WebP
+3. Is it a photograph for the modern web?                -> AVIF, fallback WebP, then JPEG
+4. Does it need transparency over unknown backgrounds?   -> WebP/AVIF, or PNG for exactness
+5. Is it animated?                                       -> Video, else animated WebP/AVIF
+6. Must it open in the oldest possible software?         -> JPEG for photos, PNG for graphics
+Always: resize to display dimensions first, then compress.
+```
+
+## Sizing, responsive images, and performance practice
+
+Format is only half of image performance; dimensions are the other half. Serving a 4000-pixel photograph into an 800-pixel layout slot wastes roughly twenty-five times the pixels, and no codec fully rescues that waste. The HTML srcset and sizes attributes let browsers choose an appropriately sized variant for the viewport and pixel density, while the picture element layers format fallbacks. Lazy loading defers off-screen images, explicit width and height attributes prevent layout shift, and a content delivery network can generate variants and negotiate formats automatically. The largest image on a page is often its Largest Contentful Paint element, so hero images deserve priority loading and careful compression, while below-the-fold images deserve the opposite.
+
+<Callout title="Resize first, then choose the format" tone="green">
+The biggest image savings rarely come from exotic codecs. They come from shipping pixels the screen can actually show. Resize to the display dimensions, provide responsive variants, then pick AVIF or WebP for photographs and PNG, lossless WebP, or SVG for graphics. That order of operations beats any single format switch.
+</Callout>
+
+## Frequently asked questions
+
+### Which format is best for photographs on a website?
+
+AVIF usually gives the smallest file at a given quality, with WebP as a widely supported fallback and JPEG for maximum compatibility. Serve them together with the picture element or a negotiating CDN, resized to the dimensions actually displayed, and test quality at final size rather than trusting default settings.
+
+### Why are PNG photographs so much larger than JPEG?
+
+PNG is lossless and must reproduce every pixel exactly, including sensor noise and fine texture that prediction and DEFLATE cannot compress well. JPEG discards perceptually unimportant detail through chroma subsampling and DCT quantization, so photographic files shrink dramatically with little visible change.
+
+### Does converting a JPEG to PNG or WebP improve quality?
+
+No. Conversion cannot restore detail the JPEG encoder discarded. A PNG made from a JPEG is a larger, exact copy of the already-degraded image, and a lossy WebP made from a JPEG adds a second generation of loss. Always convert from the best available master.
+
+### When should I use SVG instead of PNG?
+
+Use SVG for logos, icons, diagrams, and illustrations built from clean shapes. It scales to any size without blurring, is usually far smaller, and can be styled and animated with CSS. Photographs and complex textured artwork still belong in raster formats such as AVIF, WebP, or JPEG.
+
+### Is AVIF supported everywhere yet?
+
+All major modern browsers support AVIF, but older devices, some email clients, and various desktop applications still do not, and encoding is slower than JPEG or WebP. The safe pattern is AVIF with WebP and JPEG fallbacks, so every visitor gets the best format their software understands.
+
+### How do I keep transparency without huge files?
+
+Use WebP or AVIF with alpha for photographic cutouts, which compress far better than PNG, and PNG or lossless WebP when edges and text must stay exact. For simple shapes, SVG provides transparency at a tiny size. Avoid JPEG, which has no transparency at all.
+
+## Try these free tools
+
+Convert between formats and experiment with the trade-offs yourself using these free MeridianParagon tools, right in your browser:
+
+- [WebP to JPG Converter](https://meridianparagon.com/webp-to-jpg) — turn WebP images into universally compatible JPG files.
+- [WebP to PNG Converter](https://meridianparagon.com/webp-to-png) — convert WebP to lossless PNG while preserving transparency.
+- [Image to Base64 Converter](https://meridianparagon.com/image-base64-converter) — encode an image as a Base64 data string for embedding in code.
+- [PNG to JPG Converter](https://meridianparagon.com/png-to-jpg) — shrink photographic PNG files into compact JPG images.
+- [JPG to WebP Converter](https://meridianparagon.com/jpg-to-webp) — compress JPG photos into smaller modern WebP files.
+
+Pick the format that matches the picture, and the web gets faster without looking worse.

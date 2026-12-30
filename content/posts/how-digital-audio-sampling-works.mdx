@@ -1,0 +1,113 @@
+import { Callout } from '@/components/Callout';
+
+Every song on your phone, every voice note, every podcast and game soundtrack begins as something stubbornly analog: air pressure rising and falling in a smooth, continuous wave. A computer cannot store smoothness. It stores numbers. Digital audio sampling is the bridge between those two worlds, a set of precise rules for measuring a waveform often enough, and finely enough, that the original sound can later be reconstructed so accurately that your ear accepts the copy as the real thing. Behind familiar labels such as 44.1 kilohertz, 16-bit, 24-bit/96 kilohertz, and lossless lies a century of signal theory, from Harry Nyquist and Claude Shannon to the oversampling converters inside modern phones. This guide explains sampling, Nyquist, bit depth, aliasing, dither, and converters from first principles.
+
+![Illustration of a smooth analog sound waveform being measured at regular sampling points and converted into stepped digital values between a microphone and a speaker](/images/how-digital-audio-sampling-works.jpg)
+
+## Sound is a pressure wave, and a microphone turns it into voltage
+
+Sound in air is a traveling pattern of compression and rarefaction. A 440 hertz tone, the A above middle C, completes 440 pressure cycles every second. Human hearing spans roughly 20 hertz to 20 kilohertz in youth, narrowing with age, with extreme sensitivity in the few kilohertz where speech intelligibility and infant cries live. A microphone converts pressure into an electrical voltage that mirrors it: a condenser capsule varies capacitance as its diaphragm moves, a dynamic microphone moves a coil in a magnetic field, and a MEMS microphone in a phone etches a microscopic diaphragm into silicon. At this stage nothing is digital. The voltage is continuous in both time and amplitude, defined at every instant, and it contains everything the microphone picked up, including room reflections, handling noise, and ultrasonic energy nobody can hear.
+
+## Sampling: measuring a waveform at regular instants
+
+Sampling means reading the instantaneous voltage at evenly spaced moments and writing down a number for each reading. At a sample rate of 44,100 hertz, the CD standard, the ADC takes 44,100 measurements per second per channel, one every 22.7 microseconds. Each measurement is a sample. A stereo recording therefore produces 88,200 numbers per second, and a three-minute song contains about 15.9 million samples before any compression. Playback reverses the process: a digital-to-analog converter, the DAC, turns the numbers back into a voltage, a reconstruction filter smooths it, an amplifier drives a speaker or headphone, and air pressure waves reach your ear.
+
+The natural worry is that measuring only at discrete instants must lose everything between the dots. Remarkably, under the right conditions it loses nothing at all. The sampling theorem, associated with Nyquist, Shannon, and Kotelnikov, states that a signal containing no frequencies above some limit can be reconstructed exactly from samples taken at more than twice that limit. Not approximately, and not only at the sample points, but exactly, at every instant, provided the signal is truly band-limited and reconstruction is ideal. The dots plus the band-limit constraint determine the entire curve, the way a handful of points plus a known equation determine a graph. Real converters approximate the ideal with filters and oversampling, but the theorem is why digital audio works at all rather than merely sounding plausible.
+
+## The Nyquist limit and why 44.1 kilohertz was chosen
+
+Half the sample rate is called the Nyquist frequency. A 44.1 kilohertz system has a Nyquist frequency of 22.05 kilohertz, just above the top of human hearing, leaving a narrow transition band between 20 kilohertz, where audio should pass untouched, and 22.05 kilohertz, where energy must be fully removed. That tight margin shaped early digital audio hardware and explains the odd number. The rate was standardized in the late 1970s partly because early digital audio was stored on video tape, and 44,100 divided neatly into both PAL and NTSC video line rates. It also gave just enough room above 20 kilohertz for realizable analog filters of the era. Professional audio settled on 48 kilohertz, the rate for film, television, and most interfaces, whose 24 kilohertz Nyquist frequency relaxes filter design. Telephony historically used 8 kilohertz, capturing speech up to about 3.4 kilohertz, which is why old phone calls sound muffled: consonant detail above that limit simply never existed in the signal.
+
+<Callout title="Sample rate is about frequency, not smoothness" tone="blue">
+A higher sample rate does not make the waveform smoother in the audible band or add detail between samples that a lower rate missed. If both rates exceed twice the highest frequency present, both capture the same band-limited signal. Sample rate sets the ceiling frequency; bit depth sets the noise floor. Keeping those roles separate prevents most purchasing mistakes.
+</Callout>
+
+## Aliasing: when frequencies fold back and lie
+
+The sampling theorem has a strict precondition: no energy above the Nyquist frequency may reach the sampler. If it does, that energy does not disappear. It folds back into the audible band at a false frequency, an artifact called aliasing. A 30 kilohertz tone sampled at 44.1 kilohertz reappears at 14.1 kilohertz, a clearly audible impostor unrelated to any real sound in the room. Aliasing is especially ugly because the false tones are typically inharmonic, moving downward as the true frequency rises, so cymbals, synthesizer harmonics, and distortion products can generate metallic chirps that no later processing can remove. Once folded, alias and genuine signal occupy the same numbers and are inseparable.
+
+This is why the anti-alias filter before the ADC is not optional decoration. It must remove everything above Nyquist while leaving the audible band flat, a demanding specification that early brick-wall analog filters met with phase distortion near the top octave. Modern converters solve the problem elegantly with oversampling: sample internally at many times the target rate, where a gentle analog filter suffices, then apply a precise digital filter and decimate down to 44.1 or 48 kilohertz. The same trick in reverse serves playback. Aliasing also matters inside software. A digital distortion or synthesizer that generates harmonics above Nyquist will fold them back unless it oversamples internally, which is why quality plug-ins advertise oversampling options and why naive digital waveforms sound harsh at high pitches.
+
+## Bit depth, quantization, and dynamic range
+
+If sample rate slices time, bit depth slices amplitude. Each sample is rounded to the nearest of a finite set of levels. A 16-bit sample can take 65,536 possible values; a 24-bit sample can take about 16.8 million. The rounding error is quantization noise, and each additional bit lowers that noise by about 6 decibels. Sixteen bits therefore provide roughly 96 decibels of dynamic range, the distance between the loudest representable signal and the quantization noise floor. Twenty-four bits provide roughly 144 decibels in theory, far beyond the analog noise of any microphone, preamplifier, or room, which is precisely the point during recording: quantization noise becomes irrelevant, and engineers can leave generous headroom without worrying that quiet passages will sink into digital grit.
+
+## Dither: adding noise to remove distortion
+
+Dither is the deliberate addition of a tiny amount of noise, on the order of one least significant bit, before rounding. It sounds paradoxical, yet it transforms signal-correlated distortion into benign, steady, uncorrelated noise and, remarkably, lets the ear hear detail below the nominal quantization step, because the average of dithered samples tracks signals smaller than one level. A fade to silence dithered correctly dissolves smoothly into a whisper of hiss rather than crackling through distortion steps. Noise-shaped dither goes further, filtering the dither noise toward frequencies where hearing is least sensitive, mainly above the presence region, so the perceived noise floor drops further still. Every professional mastering chain dithers once, at the final word-length reduction, and only once; dithering repeatedly, or processing after dithering, defeats the purpose.
+
+| Format or rate | Nyquist frequency | Theoretical dynamic range | Typical use |
+| --- | --- | --- | --- |
+| 8 kHz, 8/16-bit | 4 kHz | about 48 to 96 dB | Legacy telephony, voice codecs |
+| 44.1 kHz, 16-bit | 22.05 kHz | about 96 dB | CD audio, most music delivery |
+| 48 kHz, 24-bit | 24 kHz | about 144 dB | Film, video, studio recording |
+| 96 kHz, 24-bit | 48 kHz | about 144 dB | Production, processing headroom |
+| 192 kHz, 24-bit | 96 kHz | about 144 dB | Archiving, measurement, some mastering |
+| 32-bit float files | Depends on rate | Effectively unbounded headroom | Mixing, sound design, interchange |
+
+## Inside the ADC and DAC: oversampling and sigma-delta conversion
+
+Almost no modern audio converter directly measures 16-bit values 44,100 times per second. Instead, sigma-delta converters sample at millions of hertz with very coarse resolution, often effectively one or a few bits, and use feedback and noise shaping to push quantization noise far above the audible band, where a digital filter removes it before decimation to the target rate. The result is excellent linearity, gentle analog filter requirements, and performance that early multi-bit converters struggled to match. Playback mirrors this: the DAC interpolates the incoming samples to a much higher rate, applies noise-shaped conversion, and a mild analog reconstruction filter removes ultrasonic images, the spectral copies of the signal that sampling creates around multiples of the sample rate.
+
+Those images explain a persistent visual myth. Plotting samples as dots joined by straight lines, or as stair steps, suggests jagged output, but no competent DAC emits stair steps. The reconstruction filter, digital and analog together, produces the smooth band-limited waveform the samples encode. When an oscilloscope shows a clean sine wave from a digital source, that is not cosmetic smoothing; it is the mathematically correct reconstruction. Jitter, variation in the timing of conversion instants, is the remaining analog imperfection: timing errors modulate the output, creating sidebands proportional to signal frequency and jitter magnitude. Modern clocking keeps jitter far below audibility in competently designed gear, and asynchronous USB interfaces let the DAC own the clock rather than inheriting a noisy computer clock, which is why interface choice can matter more than exotic cables.
+
+```text
+Uncompressed file size and dynamic range, quick reference
+CD stereo:      44100 samples/s x 2 channels x 2 bytes = 176,400 bytes/s
+                = about 10.6 MB per minute, 635 MB per hour
+24-bit/96 kHz:  96000 x 2 x 3 bytes = 576,000 bytes/s
+                = about 34.6 MB per minute
+Dynamic range:  about 6.02 dB per bit, plus 1.76 dB for a full-scale sine
+16-bit  -> about 98 dB    24-bit -> about 146 dB (theory)
+Real converters: analog noise usually limits you to 110-130 dB
+```
+
+## PCM, lossless compression, and lossy codecs
+
+The raw sample stream is called pulse-code modulation, PCM, stored in WAV or AIFF files. Lossless codecs such as FLAC and ALAC compress PCM the way a zip file compresses text, exploiting predictability between neighboring samples to shrink files by roughly a third to a half with bit-perfect recovery. Lossy codecs such as MP3, AAC, Opus, and Vorbis take a different bargain: a psychoacoustic model estimates which components the ear cannot hear because louder nearby sounds mask them, and discards or coarsely quantizes those components. At generous bit rates the result is perceptually transparent for most listeners and material; at low rates, artifacts appear as watery cymbals, smeared transients, and stereo image collapse. Crucially, lossy encoding is a delivery decision, not an archival one. Converting an MP3 to FLAC preserves the MP3 exactly and gains nothing, while keeping a lossless master lets you encode to any future format without compounding losses.
+
+<Callout title="Record at 24-bit, deliver at the right size" tone="green">
+For recording, 24-bit at 48 or 96 kilohertz is the practical sweet spot: huge headroom, irrelevant quantization noise, gentle filtering. For delivery, 16-bit/44.1 kilohertz lossless, or a high-bit-rate modern codec, already exceeds what rooms, headphones, and ears can reveal. Spend the savings on microphone placement and acoustics, which change the sound far more.
+</Callout>
+
+## Practical choices for recording, podcasts, and everyday listening
+
+For a podcast or voice recording, 48 kilohertz, 24-bit mono or stereo is more than enough, and consistent microphone distance matters a hundred times more than sample rate. Leave peaks around minus 12 to minus 6 decibels below full scale while recording; with 24 bits, the noise floor penalty for that headroom is negligible, and you avoid the one unfixable error, clipping. For music production, work at 48 or 96 kilohertz if your computer handles the plug-in load, enable oversampling in saturation and synthesizer plug-ins when aliasing is audible, and freeze tracks rather than lowering quality. For listening, a lossless 16-bit/44.1 kilohertz file through a decent DAC and well-fitted headphones is not the weak link; the recording, the room, and the transducers are.
+
+## Frequently asked questions
+
+### What is a sample in digital audio?
+
+A sample is a single numerical measurement of the waveform voltage at one instant. At 44.1 kilohertz, the converter records 44,100 such numbers per second per channel. Together with the rule that the original signal contained no frequencies above half the sample rate, those numbers determine the complete continuous waveform, not just the measured points.
+
+### Why must the sample rate be more than twice the highest frequency?
+
+Because frequencies above half the sample rate fold back as false lower frequencies, an artifact called aliasing. Sampling at more than twice the highest frequency present, the Nyquist criterion, keeps the true spectrum and its copies from overlapping, so the original band-limited signal can be reconstructed exactly.
+
+### Is 24-bit audio better than 16-bit for listening?
+
+For recording, yes, because the extra headroom makes gain setting forgiving and quantization noise irrelevant. For finished listening at matched levels, 16-bit already provides about 96 decibels of dynamic range, more than most rooms and recordings use. The audible differences people report usually come from different masters or levels, not bit depth itself.
+
+### Does a higher sample rate capture more detail in the audible range?
+
+No. If the signal is band-limited below 20 kilohertz, 44.1 kilohertz sampling captures it completely. Higher rates move filtering and artifacts further from audibility and help during production processing, but they do not add resolution between samples in the audible band.
+
+### What is dither and when should I use it?
+
+Dither is tiny added noise applied before reducing bit depth, such as exporting a 24-bit mix to 16-bit. It replaces signal-correlated distortion with faint steady noise and preserves low-level detail and smooth fades. Apply it once, at the final reduction, and do no further processing afterward.
+
+### What is the difference between FLAC and MP3?
+
+FLAC is lossless: decoding returns the exact original samples, at roughly half to two-thirds the uncompressed size. MP3 is lossy: it permanently discards components a psychoacoustic model judges inaudible, achieving far smaller files. Keep lossless masters for archiving and encode lossy copies for delivery when size matters.
+
+## Try these free tools
+
+You can explore waveforms, trim recordings, and convert formats right in your browser with these free MeridianParagon tools:
+
+- [Audio Looper](https://meridianparagon.com/audio-looper) — loop a section of an audio file seamlessly for practice or sampling.
+- [OGG to MP3 Converter](https://meridianparagon.com/ogg-to-mp3) — convert OGG recordings to widely compatible MP3 files.
+- [Audio Trimmer](https://meridianparagon.com/audio-trimmer) — cut unwanted silence or sections from the start and end of a recording.
+- [Waveform Viewer](https://meridianparagon.com/waveform-viewer) — visualize the amplitude waveform of an audio file and inspect its peaks.
+- [Sound Level Meter](https://meridianparagon.com/sound-level-meter) — measure ambient sound levels with your device microphone.
+
+Measure often enough, measure finely enough, filter honestly, and numbers become music again.

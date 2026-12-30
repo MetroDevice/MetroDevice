@@ -1,0 +1,118 @@
+import { Callout } from '@/components/Callout';
+
+Every shuffle of a playlist, every dice roll in a game, every password your browser invents, and every encrypted connection your phone opens depends on a deceptively simple question: how does a computer, a machine built to be perfectly deterministic, produce numbers that nobody can predict? The answer is not one technique but a layered system. At the bottom, hardware harvests physical noise from the real world to create entropy. In the middle, algorithms stretch a small amount of that entropy into long streams of pseudorandom numbers. At the top, applications decide how much unpredictability they actually need, because a card game, a scientific simulation, and a cryptographic key have wildly different requirements. This guide explains how random number generators work from first principles: what randomness means, how seeds and entropy work, how classic algorithms like linear congruential generators and Mersenne Twister operate, why cryptographically secure generators are different, and how true random number generators extract randomness from physics itself.
+
+![Illustration of a random number generator with dice, a spinning wheel, shuffled cards, and glowing bits flowing from a chip into an entropy vortex](/images/how-random-number-generators-work.jpg)
+
+## What randomness actually means
+
+Randomness is often described as the absence of pattern, but for computing it is more useful to think in terms of unpredictability and uniformity. A good random source produces values that are uniformly distributed over their range, meaning every outcome is equally likely, and independent, meaning knowing past values gives no information about future ones. A sequence like 7, 7, 7, 7 looks suspicious, yet a truly random generator will occasionally produce runs like that; the test is statistical, applied over huge samples, not aesthetic, applied to short ones. Humans are notoriously bad at judging randomness because we expect short sequences to look balanced, which is why shuffled playlists once felt broken when the same artist appeared twice in a row, even though genuine shuffling makes such repeats likely.
+
+## Pseudorandom generators and the seed
+
+Most software uses a pseudorandom number generator, or PRNG: a deterministic algorithm that starts from an initial value called a seed and produces a long sequence that passes statistical tests for randomness. Deterministic sounds like the opposite of random, yet it is often exactly what we want. A game can seed its world generator and reproduce the same procedurally generated map on every machine. A simulation can be rerun with the same seed to debug a rare failure. A test suite can use a fixed seed so results are reproducible in continuous integration. The seed is the entire secret and the entire state compressed into one number: same seed, same sequence, forever.
+
+That determinism creates the central design problem. The sequence must look random to statistical tests, have a long period before it repeats, be fast, and, for security uses, be impossible to reverse from observed outputs. Period matters more than intuition suggests. A generator with a 32-bit state can produce at most about 4.3 billion values before repeating, and by the birthday paradox, collisions and correlations become relevant far earlier than the full period. Modern general-purpose generators use 128 or 256 bits of state, giving periods so large that exhaustion is a non-issue, and they are designed so that parallel streams, jumps ahead, and splitting sequences across threads are all practical.
+
+## Classic algorithms: LCG, Mersenne Twister, and xorshift
+
+The oldest widely used family is the linear congruential generator, or LCG, defined by a simple recurrence: multiply the state by a constant, add another constant, and take the result modulo a large number. LCGs are extremely fast and tiny, which is why they appeared in early C libraries, but they have serious flaws. Their low-order bits have short periods, points generated in several dimensions fall on a small number of parallel planes, and observing a few outputs can reveal the state. The infamous RANDU generator of the 1960s produced points lying on just 15 planes in three dimensions, quietly corrupting simulations that trusted it. LCGs remain useful as teaching tools and components, but a bare LCG is not a modern default.
+
+Mersenne Twister, published in 1997, became the default in Python, R, MATLAB, and many other environments because it offered a period of 2 to the power 19937 minus 1, excellent equidistribution, and good speed for its era. Its state is large, about 2.5 kilobytes, and it is emphatically not cryptographically secure: observing 624 consecutive 32-bit outputs is enough to clone its entire state and predict everything that follows. That is fine for Monte Carlo simulation and unacceptable for tokens. The xorshift family, and its successors xoroshiro and xoshiro designed by David Blackman and Sebastiano Vigna, use only xor and shift operations, making them very fast in hardware-friendly ways, with carefully chosen parameters that pass stringent test suites such as TestU01 and PractRand. PCG, by Melissa O'Neill, takes a different route: a simple LCG core with a strong output permutation, giving small state, multiple independent streams, and excellent statistical quality. The modern consensus for non-cryptographic work is a well-tested generator like xoshiro256 or PCG64, seeded properly, rather than anything hand-rolled.
+
+| Generator | Typical use | State size | Cryptographically secure? | Main caveat |
+| --- | --- | --- | --- | --- |
+| LCG | Teaching, legacy code | 32–64 bits | No | Weak low bits, lattice structure |
+| Mersenne Twister | Simulation, statistics | About 2.5 KB | No | Cloneable from 624 outputs |
+| xoshiro256** | Games, general purpose | 256 bits | No | Needs good seeding |
+| PCG64 | Simulation, multiple streams | 128 bits | No | Output function must be correct |
+| ChaCha20-based CSPRNG | Keys, tokens, TLS | 256-bit key | Yes | Must be reseeded with entropy |
+| Hardware TRNG | Seeding, lotteries, research | Physical source | Source-dependent | Needs health monitoring |
+
+<Callout title="Pseudorandom is not a synonym for weak" tone="blue">
+A pseudorandom generator is deterministic, but that does not make it predictable in practice. If the seed contains enough entropy and the algorithm is cryptographically strong, no feasible computation can distinguish its output from true randomness or predict the next value. Determinism is a feature for reproducibility; unpredictability comes from keeping the seed secret and unguessable.
+</Callout>
+
+## Entropy: where the seed comes from
+
+A PRNG cannot create unpredictability from nothing; it can only stretch what it is given. That initial unpredictability is called entropy, measured in bits: a fair coin flip contributes one bit, and a uniformly random 128-bit seed contains 128 bits of entropy. Operating systems therefore maintain an entropy pool, continuously mixing in hard-to-predict events such as interrupt timing, disk and network activity, mouse and keyboard timing, and hardware noise sources. Linux exposes this through the getrandom system call and the /dev/urandom device; Windows provides BCryptGenRandom; browsers expose crypto.getRandomValues. These interfaces are the correct source for seeds, keys, and tokens, and they handle the subtle work of blocking or waiting until the pool is properly initialized early in boot.
+
+Entropy estimation is genuinely hard, and history is littered with failures. Early embedded devices generated identical SSH keys because they booted with identical state and seeded from predictable values like the time or a serial number. A famous Debian OpenSSL bug in 2008 reduced the effective seed space to about 32,768 possibilities, making generated keys trivially enumerable. Virtual machines cloned from a snapshot can resume with identical generator state, which is why hypervisors and kernels added reseeding on resume and per-virtual-machine generation identifiers. The lesson is consistent: the algorithm is rarely the weak point. Seeding is.
+
+## Cryptographically secure generators
+
+A cryptographically secure PRNG, or CSPRNG, adds a hard requirement: even an adversary who sees many outputs, and who may later compromise the current state, should not be able to predict future outputs or reconstruct past ones. Designs achieve this with one-way functions. Hash-based and HMAC-based generators in NIST standards use cryptographic hash functions to expand seed material. Modern operating systems often use stream ciphers: Linux uses ChaCha20 keyed from its entropy pool, and several systems use AES in counter mode, periodically rekeying so that compromising the current key does not expose earlier output, a property called forward secrecy or backtracking resistance. Reseeding with fresh entropy adds prediction resistance, so even a state compromise heals over time.
+
+This is why language-level defaults matter. In Python, the random module is Mersenne Twister and is documented as unsuitable for security; the secrets module exists precisely for passwords and tokens. In JavaScript, Math.random is fast but not secure, while crypto.getRandomValues and crypto.randomUUID are the safe choices. Java separates java.util.Random from java.security.SecureRandom for the same reason. Using a fast generator for a game shuffle is correct engineering. Using it for a session token is a vulnerability, because an attacker who observes enough outputs, or guesses a time-based seed, can compute every token the server will issue next.
+
+```python
+# Seeding and reproducibility, in miniature
+import random
+import secrets
+
+# Deterministic: same seed, same sequence. Good for tests and simulations.
+rng = random.Random(42)
+print([rng.randint(1, 6) for _ in range(5)])   # always the same five dice
+
+# Unpredictable: seeded from operating system entropy. Good for tokens.
+token = secrets.token_hex(16)                 # 128 bits of entropy
+print(token)
+
+# A fair shuffle uses the generator correctly: Fisher-Yates, not sort-by-random.
+deck = list(range(52))
+rng.shuffle(deck)
+```
+
+## True random number generators and hardware sources
+
+A true random number generator, or TRNG, measures a physical process instead of running an algorithm. Sources include thermal noise in resistors, avalanche noise in semiconductor junctions, oscillator jitter from ring oscillators sampled against a slower clock, and quantum optical effects. Modern CPUs embed such sources: Intel and AMD processors provide the RDRAND and RDSEED instructions, backed by on-chip noise circuits that are continuously health-tested, conditioned through cryptographic mixing, and delivered as random bits. ARM provides equivalent instructions in recent architecture versions. These hardware sources primarily feed operating system entropy pools rather than being consumed raw by applications, because conditioning and mixing multiple sources is safer than trusting any single circuit.
+
+<Callout title="The shuffle matters as much as the generator" tone="green">
+Even a perfect generator produces biased results if the algorithm using it is wrong. Sorting items by a random key with a non-transitive comparator, taking random integers modulo a range that does not divide the generator range evenly, or swapping each element with a random position all introduce measurable bias. Use Fisher-Yates shuffling and rejection sampling for bounded integers, which good libraries already provide.
+</Callout>
+
+## Bias, ranges, and getting integers right
+
+Turning random bits into a number in a chosen range is a classic source of subtle bugs. If a generator produces values from 0 to 255 and you take the result modulo 100, values 0 to 55 are slightly more likely than 56 to 99, because 256 is not a multiple of 100. For a game this bias is invisible; for a lottery, a cryptographic protocol, or a large simulation it is a real defect. The correct method is rejection sampling: draw values until one falls in the largest multiple of the range that fits, discarding the remainder, or use multiplication-based techniques that libraries implement for you. Floating-point generation has its own traps, including generators that can return exactly 1.0 when callers assume the interval excludes it, and low-resolution floats that make some outcomes impossible.
+
+## Testing randomness and famous failures
+
+Because a good generator is indistinguishable from randomness, testing is statistical and adversarial. Suites such as Dieharder, TestU01, and PractRand run batteries of tests looking for correlations, biases, and structure across billions of outputs. Passing tests does not prove a generator is good, since tests can only find certain kinds of flaws, but failing is decisive. Security failures usually come from elsewhere: seeds derived from the current time in seconds, giving an attacker only a few million candidates to try; generators reset to the same seed at every program start, making every run identical; online poker software in the late 1990s whose shuffle could be predicted because its seed space was only about 2 to the power 32 and the algorithm was known. Each failure follows the same pattern: the mathematics was fine and the system around it was not.
+
+## Frequently asked questions
+
+### What is the difference between a PRNG and a TRNG?
+
+A pseudorandom number generator is a deterministic algorithm that expands a seed into a long sequence that looks random; the same seed always gives the same sequence. A true random number generator measures a physical process such as thermal noise or quantum effects. In practice, systems combine them: physical entropy seeds a cryptographically secure PRNG that serves applications at speed.
+
+### Why does the seed matter so much?
+
+The seed determines the entire sequence, so its unpredictability caps the security of everything derived from it. A seed taken from the current time or a process ID can be guessed by trying a manageable number of candidates. Seeds for anything sensitive must come from operating system entropy through interfaces such as getrandom or crypto.getRandomValues, with at least 128 bits of entropy.
+
+### Is Math.random or Python random safe for passwords?
+
+No. Both are designed for speed and statistical quality, not security, and their state can be reconstructed or their seeds guessed. Use the platform secure interface instead: crypto.getRandomValues in JavaScript, the secrets module in Python, and SecureRandom in Java. Those draw from the operating system CSPRNG, which is built to resist prediction.
+
+### Can a computer generate truly random numbers?
+
+It can measure physical processes that are unpredictable in practice, and quantum sources that are unpredictable in principle, then condition those measurements into bits. Whether that counts as truly random depends on the physics and the engineering proving the source behaves as claimed. For almost every application, a well-seeded CSPRNG is indistinguishable from true randomness.
+
+### Why do shuffled playlists repeat artists?
+
+Genuine shuffling makes repeats and clusters likely, because each position is independent and short sequences rarely look evenly spread. Listeners perceived true shuffle as broken, so many players now use balanced shuffling that deliberately spaces out artists, trading mathematical randomness for something that feels random to human pattern detection.
+
+### How many random bits do I need?
+
+For simulations and games, a 64-bit seed is usually plenty, though 128 bits costs nothing. For cryptographic keys, tokens, and identifiers that must resist guessing, use at least 128 bits from a secure generator. Remember that a human-chosen password or a timestamp contributes far less entropy than its length suggests, so count unpredictability, not characters.
+
+## Try these free tools
+
+Random selection is easiest to appreciate hands-on, from picking names fairly to settling a friendly decision. These free MeridianParagon tools run in your browser:
+
+- [Random Name Generator](https://meridianparagon.com/random-name-generator) — generate random names instantly for characters, projects, and brainstorming.
+- [Random Name Picker](https://meridianparagon.com/random-name-picker) — paste a list and pick a winner at random for draws and giveaways.
+- [Wheel Spinner](https://meridianparagon.com/wheel-spinner) — spin a customizable wheel to choose among options fairly and visibly.
+- [Rock Paper Scissors](https://meridianparagon.com/rock-paper-scissors) — play the classic game against a random opponent in your browser.
+- [Slogan Generator](https://meridianparagon.com/slogan-generator) — creative random generation of slogan ideas to spark names and taglines.
+
+Harvest entropy from physics, stretch it with mathematics, and a deterministic machine learns to surprise even its makers.

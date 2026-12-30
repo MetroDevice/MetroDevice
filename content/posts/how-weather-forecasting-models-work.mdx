@@ -1,0 +1,113 @@
+import { Callout } from '@/components/Callout';
+
+Every weather forecast on your phone, from the hourly rain probability to a hurricane track five days out, is the output of one of the largest computations humanity runs every day. Numerical weather prediction takes billions of observations from satellites, aircraft, ships, balloons, radar, and surface stations, blends them into a three-dimensional snapshot of the atmosphere, and then integrates the equations of fluid dynamics forward on supercomputers, grid cell by grid cell, minute by simulated minute. Because the atmosphere is chaotic, forecasters run not one simulation but ensembles of dozens, turning small uncertainties in the starting state into probabilities. This guide explains how weather forecasting models work from first principles: the governing equations, observations and data assimilation, grid resolution and parameterizations, ensemble forecasting, chaos and predictability limits, model verification, and why a forecast can be simultaneously a triumph of physics and wrong about rain on your street.
+
+![Illustration of Earth with swirling weather systems, a storm spiral, satellites, and ground stations feeding a forecasting model](/images/how-weather-forecasting-models-work.jpg)
+
+## The atmosphere as a physics problem
+
+Weather is the motion of a thin, rotating, heated fluid wrapped around a sphere. Its behavior follows conservation laws that have been known for more than a century: conservation of momentum, expressed by the Navier-Stokes equations adapted for a rotating planet, conservation of mass, conservation of energy through the first law of thermodynamics, and the ideal gas law linking pressure, temperature, and density, plus conservation equations for water vapor, cloud water, and ice. Add gravity, the Coriolis effect from Earth's rotation, friction near the surface, and heating from solar radiation and latent heat released when vapor condenses, and you have, in principle, a closed system. Given the exact state of the atmosphere everywhere at one instant, the equations determine its future.
+
+In principle is doing heavy lifting. The equations are nonlinear, they couple scales from planetary waves thousands of kilometers long to turbulent eddies meters across, and they have no analytic solution for realistic conditions. Numerical weather prediction therefore approximates: divide the atmosphere into a three-dimensional grid, represent temperature, wind, pressure, and humidity as numbers in each cell, and step those numbers forward with small time increments using finite difference or spectral methods. The forecast is an approximate solution of exact physics, and every design choice, grid spacing, time step, and treatment of unresolved processes, trades accuracy against the hard deadline that a forecast delivered after the weather happens is worthless.
+
+## Observations: measuring a planet-sized fluid
+
+A model needs a starting state, and the atmosphere must be measured before it can be simulated. Surface stations report temperature, pressure, humidity, and wind. Weather balloons launched twice daily worldwide carry radiosondes through the troposphere and into the stratosphere, measuring profiles that remain a gold standard. Commercial aircraft automatically report wind and temperature along flight routes, ships and ocean buoys cover the seas, and ground radar maps precipitation and, with Doppler techniques, motion within storms. The dominant source by volume is satellites: geostationary imagers watch clouds evolve every few minutes, polar-orbiting sounders measure infrared and microwave radiation from which temperature and humidity profiles are retrieved, scatterometers infer ocean surface winds, and radio occultation instruments time GPS signals bending through the atmosphere to derive precise temperature profiles.
+
+Coverage is profoundly uneven. Land areas in wealthy countries are dense with stations, while oceans, polar regions, and much of the tropics and southern hemisphere are sparse, which is why satellite data, despite being indirect, transformed forecast skill, especially in the southern hemisphere. Observations also arrive with errors, biases, and representativeness problems: a thermometer in a city heat island, a balloon drifting downwind as it rises, a satellite radiance that mixes cloud and surface signals. The forecasting system must weigh each observation by its expected error, reject gross outliers, and correct systematic biases, because feeding raw data naively into the model would inject noise that the chaotic dynamics would amplify.
+
+## Data assimilation: blending observations with a previous forecast
+
+No observation network measures every grid cell, so the initial state is constructed by data assimilation, a statistical blending of new observations with a short-range forecast from the previous cycle, called the background. Modern systems use variational methods, which search for the atmospheric state that best fits both the observations and the background while respecting physical balance, or ensemble Kalman filter methods, which estimate how errors in one variable correlate with errors in others. A temperature observation at one location thus adjusts nearby grid points and related variables, such as wind and pressure, in physically consistent ways. Most global centers run this cycle every six hours or more often, each time producing an analysis, the best estimate of the current atmosphere, from which the next forecast launches.
+
+Data assimilation is where much forecast skill is won or lost. Satellite radiances are assimilated directly by simulating what the satellite should see from a candidate atmospheric state and adjusting the state until simulated and observed radiances match, a technique that avoids error-prone retrievals. Flow-dependent error estimates tell the system to trust observations more in regions where the background is uncertain, such as near developing storms. The analysis is never the truth; it is a carefully weighted compromise, and its residual errors, often smaller than the differences between nearby weather stations, are the seeds from which forecast error grows.
+
+<Callout title="A forecast starts from an estimate, not the truth" tone="blue">
+Data assimilation blends billions of imperfect observations with a previous forecast to estimate the atmosphere's current state. Small errors in that estimate are unavoidable, and chaotic dynamics amplify them. Ensemble forecasting exists precisely to measure how fast that amplification happens on a given day.
+</Callout>
+
+## Grids, resolution, and parameterizations
+
+A global model divides Earth into horizontal grid cells, currently around nine to thirteen kilometers across for leading global systems, stacked in roughly ninety to one hundred forty vertical levels extending into the stratosphere. Regional models nest inside global ones with finer grids, one to three kilometers, over a limited area. Finer resolution resolves smaller features: coastlines, mountains, narrow rain bands, and, below about three kilometers, individual thunderstorm updrafts begin to be represented explicitly rather than approximated. Resolution is brutally expensive. Halving grid spacing multiplies cells by eight in three dimensions and usually requires halving the time step as well, roughly a sixteen-fold cost increase, so centers balance resolution against ensemble size and update frequency under fixed supercomputer budgets.
+
+Processes smaller than a grid cell cannot be simulated directly and are parameterized, represented by statistical formulas relating their average effect to resolved variables. Convection, the rising of warm moist air in thunderstorms, is parameterized in global models, as are cloud microphysics, turbulent mixing in the boundary layer, surface exchanges of heat and moisture, and the radiative effects of gases and aerosols. Parameterizations are the least certain part of the model, because they compress complex, partly random behavior into deterministic formulas tuned against observations. Different centers make different parameterization choices, which is one reason models disagree, and why multi-model ensembles and careful tuning against decades of observations matter so much.
+
+| Component | What it does | Typical scale | Main limitation |
+| --- | --- | --- | --- |
+| Observations | Measure current atmosphere | Global, uneven | Oceans and tropics sparse |
+| Data assimilation | Blend observations with background | Every 1-6 hours | Residual analysis errors |
+| Global model | Integrate physics forward | 9-13 km grid | Convection parameterized |
+| Regional model | Finer detail over limited area | 1-3 km grid | Boundary conditions from global |
+| Ensemble | Many perturbed forecasts | 30-100 members | Cost limits size and resolution |
+| Post-processing | Calibrate probabilities, local detail | Station and grid level | Depends on past performance |
+
+## Ensembles, chaos, and the meaning of probability
+
+Edward Lorenz discovered in the 1960s that atmospheric equations exhibit sensitive dependence on initial conditions: tiny differences grow exponentially, roughly doubling every few days at synoptic scales, until forecasts diverge completely. This chaos sets a predictability limit, often estimated near two weeks for detailed day-to-day weather, though useful signals about averages can persist longer and some patterns are far more predictable than others. A single deterministic forecast hides this uncertainty, presenting one future as fact. Ensemble forecasting confronts it directly by running the model many times, typically thirty to one hundred members, with slightly perturbed initial conditions and sometimes perturbed physics, sampling the range of futures consistent with what we know.
+
+The ensemble spread, how much members disagree, is itself forecast information. When members cluster tightly, confidence is high; when they split into distinct scenarios, such as a storm tracking east or west of a city, the honest forecast is a probability distribution, and forecasters communicate scenarios rather than a single line. Rain probability, temperature ranges, and hurricane track cones are all distilled from ensembles, then calibrated by post-processing that compares past ensemble behavior with outcomes to correct systematic overconfidence or bias. A forty percent chance of rain means that in similar situations, rain occurred about four times in ten; it is a statement about uncertainty, not a vague hedge, and judging it requires many forecasts, not one wet afternoon.
+
+```text
+A simplified forecast cycle at a weather center
+1. Collect observations: satellites, balloons, aircraft, radar, surface stations.
+2. Quality-control and bias-correct each observation stream.
+3. Data assimilation blends observations with the previous short forecast into an analysis.
+4. Perturb the analysis to create ensemble initial conditions.
+5. Integrate each member forward with the model equations on a supercomputer.
+6. Post-process members into calibrated probabilities and local guidance.
+7. Verify against later observations; feed errors back into tuning and assimilation.
+```
+
+## Specialized models: hurricanes, storms, and machine learning
+
+Different hazards demand tailored systems. Hurricane models use moving nested grids that follow the storm at kilometer resolution, couple the atmosphere to an ocean model so the storm's own mixing of cold water weakens it realistically, and assimilate radar and aircraft reconnaissance data flown into the cyclone. Storm-scale ensembles run hourly over regions to warn of tornadoes and flash floods, assimilating radar reflectivity and lightning. Air quality, wave, storm surge, and river flood models take weather model output as forcing. Each specialized system inherits errors from the global model that supplies its boundaries, so improvements cascade through the whole chain.
+
+Machine learning weather models, trained on decades of reanalysis data, a consistent reconstruction of past weather produced by running modern assimilation over historical observations, now rival or exceed traditional models on many medium-range scores at a fraction of the computational cost. They learn statistical patterns of atmospheric evolution rather than integrating equations, which makes them fast enough for very large ensembles. Their weaknesses mirror their training: rare extremes, physical consistency of variables like precipitation, and behavior outside historical climate conditions require care, and they still depend on traditional data assimilation for initial conditions. The likely future is hybrid, with learned components inside physics-based systems and physics constraints inside learned ones, rather than a simple replacement.
+
+<Callout title="Skill has improved by about a day per decade" tone="green">
+A five-day forecast today is roughly as accurate as a four-day forecast a decade ago and a three-day forecast in the 1990s, thanks to satellites, assimilation, resolution, and computing. That steady gain, verified against observations every day, is one of the quiet triumphs of modern science.
+</Callout>
+
+## Verification and why your street can still get soaked
+
+Forecasts are verified relentlessly. Centers compute errors for temperature, pressure, wind, and precipitation against observations and analyses, track skill scores such as anomaly correlation for upper-air patterns, and publish results that drive development. Verification explains an everyday frustration: a model can nail the position of a front and still miss whether a shower forms over your neighborhood, because convective rain is triggered by kilometer-scale details, a sea breeze boundary, a hill, a leftover outflow, that even fine grids represent imperfectly. Timing errors of an hour, displacement errors of twenty kilometers, and intensity errors in the heaviest rain dominate public perception, while the large-scale pattern that determines the day's character was correct. Reading forecasts probabilistically aligns expectations with what the science delivers.
+
+Climate change adds a final layer. Warmer air holds more moisture, roughly seven percent more per degree Celsius, intensifying heavy rainfall when it occurs, shifting storm tracks, and producing heat extremes outside the historical record that both physics parameterizations and machine learning models were tuned on. Forecast systems must be retuned as the atmosphere they simulate changes, and verification must separate genuine skill changes from a moving baseline. The equations do not change, but the regime they operate in does, which is why weather prediction, a mature science, remains an active research frontier.
+
+## Frequently asked questions
+
+### How far ahead can weather be forecast accurately?
+
+Detailed forecasts are skillful for several days, useful probabilities extend to about ten days, and beyond roughly two weeks chaos erases day-specific detail, though monthly and seasonal outlooks can still shift odds for average temperature and rainfall. Predictability varies by pattern; blocking highs are more predictable than scattered thunderstorms.
+
+### What does a 40 percent chance of rain actually mean?
+
+It means that, given ensemble members and historical calibration, measurable rain is expected at a given point in about forty percent of similar situations. It does not mean rain for forty percent of the day or over forty percent of the area, though those interpretations sometimes coincide.
+
+### Why do different weather apps disagree?
+
+Apps draw on different models, ensemble blends, update times, and post-processing, and some display a single deterministic run while others show calibrated probabilities. Disagreement is real information about uncertainty; when models diverge, trust ranges and probabilities more than any one icon.
+
+### What is the difference between a weather model and a climate model?
+
+Weather models start from today's observed atmosphere and simulate days to weeks, so initial conditions dominate. Climate models simulate decades to centuries under assumed greenhouse gas and aerosol pathways, so boundary conditions and long-term energy balance dominate, and they predict statistics rather than specific days.
+
+### How do satellites measure temperature without touching the air?
+
+Sounders measure infrared and microwave radiation emitted by atmospheric gases at wavelengths absorbed at different heights. From the spectrum of outgoing radiation, assimilation systems infer temperature and humidity profiles, comparing observed radiances with radiances simulated from a candidate atmospheric state.
+
+### Are machine learning forecasts replacing physics models?
+
+Not yet, and probably not entirely. Learned models are fast and skillful at medium range but depend on physics-based assimilation for initial conditions and can struggle with extremes and precipitation detail. Hybrid systems combining learned and physical components are the active direction.
+
+## Try these free tools
+
+Weather numbers become clearer when you can convert the units forecasts use around the world. These free MeridianParagon tools run in your browser:
+
+- [Pressure Converter](https://meridianparagon.com/pressure-converter) — convert between hectopascals, millibars, inches of mercury, and other pressure units.
+- [Temperature Converter](https://meridianparagon.com/temperature-converter) — convert between Celsius, Fahrenheit, and Kelvin instantly.
+- [Speed Converter](https://meridianparagon.com/speed-converter) — convert wind speeds between kilometers per hour, miles per hour, knots, and meters per second.
+- [Length Converter](https://meridianparagon.com/length-converter) — convert rainfall and distance measurements between metric and imperial units.
+- [Time Zone Converter](https://meridianparagon.com/time-zone-converter) — align forecast valid times and model run times across time zones.
+
+Measure the sky, blend the measurements into physics, run the future dozens of times, and probability turns chaos into a forecast you can plan a day around.
