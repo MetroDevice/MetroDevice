@@ -127,6 +127,14 @@ import HowMachineTranslationWorks from './posts/how-machine-translation-works.md
 import HowElectricVehiclesWork from './posts/how-electric-vehicles-work-motors-and-regenerative-braking.mdx';
 import HowNatWorks from './posts/how-nat-works-network-address-translation.mdx';
 import HowMriScannersWork from './posts/how-mri-scanners-work.mdx';
+import HowDigitalAudioSamplingWorks from './posts/how-digital-audio-sampling-works.mdx';
+import HowImageFormatsWork from './posts/how-image-file-formats-work-jpeg-png-webp-avif.mdx';
+import HowRandomNumberGeneratorsWork from './posts/how-random-number-generators-work.mdx';
+import HowCalendarsTimekeepingWork from './posts/how-calendars-and-timekeeping-work.mdx';
+import HowSleepTrackingWearablesWork from './posts/how-sleep-tracking-wearables-work.mdx';
+import HowWeatherForecastingModelsWork from './posts/how-weather-forecasting-models-work.mdx';
+import HowSocialMediaFeedsRank from './posts/how-social-media-feeds-rank-posts.mdx';
+import HowPdfFilesWork from './posts/how-pdf-files-work-internals.mdx';
 
 export type Category =
   | 'Artificial Intelligence'
@@ -1180,6 +1188,70 @@ export const posts: Post[] = [
     description: 'Superconducting magnets, proton alignment, radio-frequency pulses, gradient coils and Fourier reconstruction: how MRI sees inside the body without radiation.',
     category: 'Systems & Hardware', date: '2026-12-30', readTime: 14, author: AUTHOR,
     authorInitials: INITIALS, image: '/images/how-mri-scanners-work.jpg', popular: 93, Content: HowMriScannersWork,
+  },
+  {
+    slug: 'how-digital-audio-sampling-works',
+    tags: ['digital audio','sample rate','bit depth','Nyquist','DAC'],
+    title: 'How Digital Audio Sampling Works: Sample Rates, Bit Depth, Nyquist and DACs Explained',
+    description: 'Sampling, quantization, Nyquist, aliasing, dither and digital-to-analog conversion: how continuous sound becomes numbers and back again.',
+    category: 'Systems & Hardware', date: '2026-12-30', readTime: 13, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-digital-audio-sampling-works.jpg', popular: 92, Content: HowDigitalAudioSamplingWorks,
+  },
+  {
+    slug: 'how-image-file-formats-work-jpeg-png-webp-avif',
+    tags: ['JPEG','PNG','WebP','AVIF','image formats'],
+    title: 'How Image File Formats Work: JPEG, PNG, WebP and AVIF Explained',
+    description: 'DCT blocks, lossless filtering, alpha channels and modern codecs: what JPEG, PNG, WebP and AVIF each store and when to use them.',
+    category: 'Web Development', date: '2026-12-30', readTime: 13, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-image-file-formats-work-jpeg-png-webp-avif.jpg', popular: 94, Content: HowImageFormatsWork,
+  },
+  {
+    slug: 'how-random-number-generators-work',
+    tags: ['random numbers','PRNG','entropy','seeds','cryptography'],
+    title: 'How Random Number Generators Work: Seeds, Entropy, PRNGs and True Randomness Explained',
+    description: 'Pseudorandom algorithms, entropy pools, seeds and CSPRNGs: why computers struggle to be random and how they fake it safely.',
+    category: 'Programming', date: '2026-12-30', readTime: 13, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-random-number-generators-work.jpg', popular: 91, Content: HowRandomNumberGeneratorsWork,
+  },
+  {
+    slug: 'how-calendars-and-timekeeping-work',
+    tags: ['calendars','leap years','atomic clocks','time zones','UTC'],
+    title: 'How Calendars and Timekeeping Work: Leap Years, Atomic Clocks and Time Zones Explained',
+    description: 'Solar and lunar calendars, leap years and leap seconds, atomic time and time zone databases: how civilization agrees on the date.',
+    category: 'Systems & Hardware', date: '2026-12-30', readTime: 13, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-calendars-and-timekeeping-work.jpg', popular: 90, Content: HowCalendarsTimekeepingWork,
+  },
+  {
+    slug: 'how-sleep-tracking-wearables-work',
+    tags: ['sleep tracking','wearables','HRV','heart rate','sleep stages'],
+    title: 'How Sleep Tracking Wearables Work: Accelerometers, Heart Rate, HRV and Sleep Stages Explained',
+    description: 'Motion, optical heart rate, HRV, temperature and machine learning: how watches estimate sleep stages and where the estimates go wrong.',
+    category: 'Systems & Hardware', date: '2026-12-30', readTime: 13, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-sleep-tracking-wearables-work.jpg', popular: 93, Content: HowSleepTrackingWearablesWork,
+  },
+  {
+    slug: 'how-weather-forecasting-models-work',
+    tags: ['weather forecasting','numerical models','ensembles','supercomputers'],
+    title: 'How Weather Forecasting Models Work: Observations, Supercomputers, Ensembles and Forecast Uncertainty Explained',
+    description: 'Satellites, data assimilation, grid models, ensembles and chaos: how forecasts are computed and why uncertainty grows with time.',
+    category: 'Systems & Hardware', date: '2026-12-30', readTime: 13, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-weather-forecasting-models-work.jpg', popular: 92, Content: HowWeatherForecastingModelsWork,
+  },
+  {
+    slug: 'how-social-media-feeds-rank-posts',
+    tags: ['social media','feed ranking','engagement prediction','filter bubbles'],
+    title: 'How Social Media Feeds Rank Posts: Signals, Engagement Prediction and Filter Bubbles Explained',
+    description: 'Candidate generation, ranking signals, engagement prediction, integrity demotions and filter bubbles: why your feed shows what it shows.',
+    category: 'Artificial Intelligence', date: '2026-12-30', readTime: 13, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-social-media-feeds-rank-posts.jpg', popular: 95, Content: HowSocialMediaFeedsRank,
+  },
+  {
+    slug: 'how-pdf-files-work-internals',
+    tags: ['PDF','file formats','fonts','rendering','documents'],
+    title: 'How PDF Files Work: Objects, Cross-References, Fonts and Rendering Explained',
+    description: 'Objects, dictionaries, cross-reference tables, content streams, embedded fonts and incremental updates: inside the PDF file format.',
+    category: 'Web Development', date: '2026-12-30', readTime: 13, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-pdf-files-work-internals.jpg', popular: 91, Content: HowPdfFilesWork,
   },
 ];
 
