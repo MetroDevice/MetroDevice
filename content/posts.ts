@@ -135,6 +135,14 @@ import HowSleepTrackingWearablesWork from './posts/how-sleep-tracking-wearables-
 import HowWeatherForecastingModelsWork from './posts/how-weather-forecasting-models-work.mdx';
 import HowSocialMediaFeedsRank from './posts/how-social-media-feeds-rank-posts.mdx';
 import HowPdfFilesWork from './posts/how-pdf-files-work-internals.mdx';
+import HowBloomFiltersWork from './posts/how-bloom-filters-work.mdx';
+import HowDhcpWorks from './posts/how-dhcp-works-ip-address-assignment.mdx';
+import HowGitInternalsWork from './posts/how-git-internals-work-objects.mdx';
+import HowTextToSpeechWorks from './posts/how-text-to-speech-works.mdx';
+import HowPrintersWork from './posts/how-laser-and-inkjet-printers-work.mdx';
+import HowRfidWorks from './posts/how-rfid-works.mdx';
+import HowSandboxingWorks from './posts/how-sandboxing-works.mdx';
+import HowFineTuningLlmsWork from './posts/how-fine-tuning-large-language-models-works.mdx';
 
 export type Category =
   | 'Artificial Intelligence'
@@ -1252,6 +1260,70 @@ export const posts: Post[] = [
     description: 'Objects, dictionaries, cross-reference tables, content streams, embedded fonts and incremental updates: inside the PDF file format.',
     category: 'Web Development', date: '2026-12-30', readTime: 13, author: AUTHOR,
     authorInitials: INITIALS, image: '/images/how-pdf-files-work-internals.jpg', popular: 91, Content: HowPdfFilesWork,
+  },
+  {
+    slug: 'how-bloom-filters-work',
+    tags: ['bloom filters','probabilistic data structures','hashing','false positives'],
+    title: 'How Bloom Filters Work: Probabilistic Membership, False Positives and Space Savings Explained',
+    description: 'Bit arrays, hash functions, false positive math and counting, scalable and cuckoo variants: how a few bits per item answer membership questions at scale.',
+    category: 'Data & Databases', date: '2026-12-31', readTime: 16, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-bloom-filters-work.jpg', popular: 93, Content: HowBloomFiltersWork,
+  },
+  {
+    slug: 'how-dhcp-works-ip-address-assignment',
+    tags: ['DHCP','IP address','DORA','leases','networking'],
+    title: 'How DHCP Works: DORA, Leases, Reservations and How Devices Get IP Addresses Explained',
+    description: 'Discover, offer, request, acknowledge: leases, options, reservations, relay agents and DHCPv6, plus rogue-server security and troubleshooting.',
+    category: 'Web Development', date: '2026-12-31', readTime: 16, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-dhcp-works-ip-address-assignment.jpg', popular: 92, Content: HowDhcpWorks,
+  },
+  {
+    slug: 'how-git-internals-work-objects',
+    tags: ['Git internals','object database','packfiles','version control'],
+    title: 'How Git Internals Work: Blobs, Trees, Commits, Packfiles and the Object Database Explained',
+    description: 'Content-addressable blobs, trees and commits, the index, refs, packfile delta compression and reflogs: what actually lives inside the .git folder.',
+    category: 'Programming', date: '2026-12-31', readTime: 16, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-git-internals-work-objects.jpg', popular: 94, Content: HowGitInternalsWork,
+  },
+  {
+    slug: 'how-text-to-speech-works',
+    tags: ['text-to-speech','neural voices','vocoders','voice cloning'],
+    title: 'How Text-to-Speech Works: Neural Voices, Prosody, Vocoders and Voice Cloning Explained',
+    description: 'Text normalization, phonemes, acoustic models, HiFi-GAN vocoders, SSML prosody and voice cloning ethics: how written words become natural speech.',
+    category: 'Artificial Intelligence', date: '2026-12-31', readTime: 16, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-text-to-speech-works.jpg', popular: 93, Content: HowTextToSpeechWorks,
+  },
+  {
+    slug: 'how-laser-and-inkjet-printers-work',
+    tags: ['laser printers','inkjet','toner','printheads','cost per page'],
+    title: 'How Laser and Inkjet Printers Work: Toner, Fusers, Printheads and Cost per Page Explained',
+    description: 'Xerography, thermal and piezo printheads, CMYK halftoning, DPI myths and honest cost-per-page math: choosing between laser and inkjet.',
+    category: 'Systems & Hardware', date: '2026-12-31', readTime: 16, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-laser-and-inkjet-printers-work.jpg', popular: 91, Content: HowPrintersWork,
+  },
+  {
+    slug: 'how-rfid-works',
+    tags: ['RFID','tags','UHF','inventory tracking','EPC'],
+    title: 'How RFID Works: Tags, Readers, Frequencies, Backscatter and Inventory Tracking Explained',
+    description: 'Passive tags, LF, HF and UHF bands, backscatter, anti-collision and read-range physics: how RFID tracks inventory without line of sight.',
+    category: 'Systems & Hardware', date: '2026-12-31', readTime: 16, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-rfid-works.jpg', popular: 92, Content: HowRfidWorks,
+  },
+  {
+    slug: 'how-sandboxing-works',
+    tags: ['sandboxing','seccomp','browser isolation','containers','security'],
+    title: 'How Sandboxing Works: Browser Isolation, Seccomp, Containers and Running Untrusted Code Safely Explained',
+    description: 'Site isolation, seccomp filters, namespaces, WebAssembly and microVMs: the layered walls that let untrusted code run without taking over.',
+    category: 'Cybersecurity', date: '2026-12-31', readTime: 16, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-sandboxing-works.jpg', popular: 93, Content: HowSandboxingWorks,
+  },
+  {
+    slug: 'how-fine-tuning-large-language-models-works',
+    tags: ['fine-tuning','LoRA','RLHF','SFT','large language models'],
+    title: 'How Fine-Tuning Large Language Models Works: SFT, LoRA, RLHF and Catastrophic Forgetting Explained',
+    description: 'Instruction tuning, LoRA and QLoRA adapters, preference tuning with RLHF and DPO, forgetting, evaluation and when fine-tuning beats RAG.',
+    category: 'Artificial Intelligence', date: '2026-12-31', readTime: 16, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-fine-tuning-large-language-models-works.jpg', popular: 95, Content: HowFineTuningLlmsWork,
   },
 ];
 
