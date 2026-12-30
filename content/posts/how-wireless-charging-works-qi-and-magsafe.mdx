@@ -1,0 +1,111 @@
+import { Callout } from '@/components/Callout';
+
+Set a phone down on a small disc, hear a soft chime, and walk away while the battery fills. No cable to fumble for in the dark, no worn port, no connector to align by feel. Wireless charging feels like a small magic trick, yet the physics behind it is more than a century old: a changing magnetic field in one coil of wire induces an electric current in another. What modern standards such as Qi and MagSafe added was not new physics but engineering discipline — negotiation between charger and phone, careful alignment, foreign-object detection, thermal management, and power levels that rose from a trickle to speeds that rival a modest wired charger. This guide explains how inductive charging actually moves energy across an air gap, why alignment matters so much, where the lost energy goes as heat, how Qi and MagSafe differ, and what to expect from the newer Qi2 standard and the magnetic accessories built around it.
+
+![Illustration of a smartphone resting on a magnetic wireless charging puck, with glowing concentric rings showing the magnetic field coupling between the charger coil and the phone coil and a battery indicator rising](/images/how-wireless-charging-works-qi-and-magsafe.jpg)
+
+## The physics: electromagnetic induction across an air gap
+
+Every wireless charger contains a transmitter coil, usually a flat spiral of copper wire or printed traces hidden under the charging surface. The phone contains a receiver coil, a similar flat spiral bonded to the inside of its back panel, connected through rectifying electronics to the battery charging circuit. When alternating current flows through the transmitter coil, it produces an oscillating magnetic field. Part of that field passes through the receiver coil, and a changing magnetic field through a coil induces a voltage in it — Faraday's law of induction, the same principle that runs transformers, electric motors, and generators. The phone rectifies that induced alternating current into direct current, regulates it to the voltage the battery needs, and charges.
+
+The crucial word is part. In a transformer, an iron core guides nearly all the magnetic flux from one coil to the other, so coupling is tight and efficiency is high. A phone charger has no core spanning the gap; the field must cross plastic, glass, and a few millimeters of air, spreading out as it goes. Only a fraction of the flux links the receiver coil, and that fraction depends sharply on distance and alignment. Engineers describe this with a coupling coefficient: near one for a transformer, often well under half for a phone sitting slightly off center on a pad. Weak coupling does not make charging impossible, but it forces the transmitter to drive a stronger field to deliver the same power, and a stronger field means more losses everywhere — in the coils, in nearby metal, and in the electronics at both ends.
+
+Resonance helps. Both coils pair with capacitors tuned to a similar frequency, typically in the low hundreds of kilohertz for Qi, letting energy cross a somewhat larger gap than plain induction would allow — like pushing a swing at its natural rhythm. That is why a phone charges through a typical case, yet slows or refuses through a thick wallet case or metal plate.
+
+## How Qi negotiates power
+
+Qi, pronounced "chee," is the dominant wireless charging standard, maintained by the Wireless Power Consortium. Its great achievement was interoperability: a Qi phone works on a Qi pad regardless of brand. That requires more than coils; the two devices must talk. When a phone is placed on a pad, the transmitter first pings with a low-power signal and listens for a response. The receiver answers by modulating the load it presents to the field, a technique called backscatter communication: by switching a small load on and off in a coded pattern, the phone sends data packets back through the magnetic link itself, with no radio involved. Through this channel the receiver identifies itself, reports how much power it wants, and continuously sends control-error packets asking the transmitter to increase or decrease power so the received voltage stays in range.
+
+Baseline Qi delivered 5 watts, enough for an overnight top-up but slow by modern expectations. Extensions raised the ceiling: Qi Extended Power Profile devices negotiate up to 15 watts, which most flagship phones support in some form, while proprietary systems from several manufacturers push far higher with their own chargers and handshakes. Higher power is not simply a matter of turning up the field. The receiver must dissipate more heat in a sealed glass body, the transmitter must monitor for foreign objects absorbing energy, and the negotiation must confirm that both sides truly support the higher level before ramping up. If anything looks wrong — a coin on the pad, a misaligned phone heating up, a case with metal in it — the system is designed to fall back to lower power or stop entirely.
+
+```text
+A Qi charging session, step by step
+1. Transmitter pings the pad with a brief low-power field.
+2. Receiver responds by load modulation: "I am here, I support 15 W."
+3. Transmitter ramps power; receiver rectifies and regulates it.
+4. Receiver sends control-error packets: "a little more / a little less."
+5. Foreign-object checks run continuously in the background.
+6. Battery full or phone removed: receiver signals end of transfer.
+```
+
+<Callout title="Wireless is not truly wire-free" tone="blue">
+The pad still plugs into the wall, and the energy still crosses a gap of only a few millimeters. What wireless charging removes is the fiddly connector, not the cable to the wall. Its real wins are convenience, less port wear, and chargers built into desks, cars, and furniture.
+</Callout>
+
+## MagSafe and the alignment problem
+
+Anyone who used early charging pads knows the ritual: place the phone, check the icon, nudge it, check again. Because coupling falls off quickly with lateral offset, a phone a centimeter off center might charge slowly, heat up, or not charge at all — and it might drift into that state after you walk away, leaving you with a warm phone and a flat battery in the morning. Apple's MagSafe, introduced with the iPhone 12, attacked this problem mechanically. A ring of magnets around the phone's receiver coil snaps onto a matching ring in the charger, centering the coils precisely every time. Alignment stops being a skill and becomes a click.
+
+That change unlocked reliable 15-watt charging with less heat, plus an accessory ecosystem of magnetic wallets, mounts, battery packs, and stands. The magnets carry no power; they guarantee the geometry induction needs. The hard part was never the physics — it was human placement.
+
+The industry noticed. The Wireless Power Consortium folded magnetic alignment into the Qi2 standard, based largely on Apple's MagSafe contribution, so Qi2 chargers and phones from many brands now snap together the same way. A Qi2 phone on a Qi2 charger gets magnetic alignment and up to 15 watts; older Qi devices still charge on Qi2 pads without the snap, because the underlying inductive system remains compatible. For buyers, the practical advice is simple: magnetic alignment is the feature that makes wireless charging feel effortless rather than temperamental, and it is worth prioritizing over headline wattage.
+
+## Efficiency, heat, and where the energy goes
+
+Wired charging wastes some energy as heat in the cable and conversion electronics, but typically delivers the large majority of wall power to the battery. Wireless charging adds the loosely coupled magnetic link, and every stage takes its cut: the wall adapter converts AC to DC, the transmitter converts DC to high-frequency AC, the field crosses the gap, the receiver rectifies AC back to DC, and the battery circuit regulates it again. A well-aligned magnetic charger might deliver around three quarters of the wall energy to the battery; a misaligned phone on a flat pad can do considerably worse. The missing energy does not vanish — it becomes heat in the coils, the phone body, and anything metallic nearby.
+
+Heat matters because lithium-ion batteries age faster when hot, so charging systems slow down to protect them: wireless charging starts briskly, the phone warms, and the rate tapers. Case thickness, room temperature, phone use, and fan cooling all change real-world times at the same wattage rating. For a quick top-up, a cable remains faster and cooler.
+
+The cost is worth calculating: daily wireless losses add up to roughly a kilowatt-hour or two per phone per year, and pads draw standby power around the clock. Convenience is bought with energy; aligned chargers and efficient adapters reduce the price.
+
+| Charging method | Typical power | Alignment | Relative efficiency | Best for |
+| --- | --- | --- | --- | --- |
+| Wired USB-C | 20 to 100+ W | Connector locks in | Highest | Fast top-ups, travel |
+| Baseline Qi pad | 5 W | Manual, fiddly | Lowest | Overnight, older phones |
+| Qi Extended Power | Up to 15 W | Manual | Moderate | Desks, bedside |
+| MagSafe / Qi2 magnetic | Up to 15 W | Magnetic snap | Better, consistent | Everyday convenience, accessories |
+| Proprietary high-power | 30 to 100 W | Varies, often cooled | Moderate, fan-assisted | Fast wireless where supported |
+
+## Safety: foreign objects and metal
+
+A strong oscillating magnetic field does not distinguish between a receiver coil and a stray piece of metal. A coin, key, or foil wrapper left on a pad can absorb energy through eddy currents and heat up — in the worst case, enough to damage a card or scorch a surface. Qi therefore includes foreign object detection: the transmitter measures how much power it sends versus how much the receiver reports receiving, and if the difference is larger than expected, something else is absorbing energy and charging stops or reduces. Metal in or on the phone itself is a related problem. A metal-backed phone cannot charge wirelessly at all, which is why glass backs became standard, and magnetic or metal plates inside cases can block or distort the field.
+
+Magnets bring their own cautions: keep magnetic chargers away from pacemakers and implanted medical devices, and note that magnetic stripes on cards can be damaged by prolonged close contact, which is why magnetic wallets are shielded.
+
+<Callout title="Alignment beats wattage" tone="green">
+A perfectly aligned 15-watt magnetic charger will usually beat a misaligned higher-rated pad in real charging time, because coupling determines how much power actually reaches the battery and how much becomes heat. When choosing a charger, prioritize the magnetic snap and a quality adapter over the biggest number on the box.
+</Callout>
+
+## Beyond phones: watches, earbuds, cars, and furniture
+
+Phones get the attention, but the same inductive system now appears everywhere. Wireless earbud cases charge on Qi pads; smartwatches use their own magnetic pucks with smaller coils and lower power; cars offer charging trays that must cope with vibration and heat in a sun-baked cabin; hotels, cafes, and airports embed pads in tables; and some desks and lamps ship with chargers built in. Each setting replays the same trade-offs at a different scale: coupling versus gap, power versus heat, convenience versus efficiency. Reverse wireless charging turns the phone itself into a transmitter, letting it top up earbuds or another phone at a few watts — slow, but genuinely useful when no outlet is near.
+
+Longer-range charging remains mostly a laboratory demonstration, limited by efficiency, exposure safety, and cost. The near future is Qi2 alignment everywhere, better thermal design, and pads built into the places phones already rest. The cable keeps its job for speed; the pad wins on convenience.
+
+## Frequently asked questions
+
+### How does wireless charging actually transfer power?
+
+A transmitter coil in the charger creates an oscillating magnetic field, and a receiver coil in the phone picks up part of that field. The changing field induces a current in the receiver coil, which the phone rectifies and regulates to charge the battery. No electrical contact is needed, but the coils must be close and well aligned.
+
+### What is the difference between Qi, MagSafe, and Qi2?
+
+Qi is the original industry standard for inductive charging, up to 15 watts with manual alignment. MagSafe is Apple's magnetic system that snaps the coils into perfect alignment and also delivers up to 15 watts. Qi2 is the newer industry standard that adopts magnetic alignment, so Qi2 phones and chargers from many brands snap together like MagSafe.
+
+### Why does my phone get warm on a wireless charger?
+
+Because the magnetic link is imperfect, part of the energy becomes heat in the coils and phone body instead of battery charge. Misalignment, thick cases, and high power levels all increase heating, and the phone then slows charging to protect the battery. Better alignment and removing the case usually help.
+
+### Is wireless charging bad for battery health?
+
+Heat is the main enemy of lithium-ion batteries, and wireless charging produces more of it than a cable. Occasional use is fine, but charging overnight every night on a hot, misaligned pad can age a battery faster than cool wired charging. Magnetic alignment, lower overnight power, and charge limits reduce the impact.
+
+### Can I charge through a case?
+
+Usually yes, if the case is a few millimeters thick and contains no metal. Thick wallet cases, metal plates, and stacks of cards weaken the field too much. Magnetic cases preserve the snap alignment and are the best choice for MagSafe and Qi2 chargers.
+
+### Why did my charger stop or refuse to start?
+
+Common causes are a foreign metal object on the pad, severe misalignment, a case that blocks the field, overheating, or an underpowered wall adapter. Remove anything metallic, re-center the phone, let it cool, and use an adapter rated for the charger's full power.
+
+## Try these free tools
+
+Charging is applied arithmetic: watts, watt-hours, percentages, and electricity costs. These free MeridianParagon tools run in your browser:
+
+- [Power Converter](https://meridianparagon.com/power-converter) — convert between watts, kilowatts, horsepower, and other power units instantly.
+- [Energy Converter](https://meridianparagon.com/energy-converter) — translate watt-hours, joules, calories, and kilowatt-hours for battery math.
+- [Electricity Bill Calculator](https://meridianparagon.com/electricity-bill-calculator) — estimate what your chargers and appliances cost to run each month.
+- [Percentage Calculator](https://meridianparagon.com/percentage-calculator) — work out efficiency percentages and battery gains without mental arithmetic.
+- [Scientific Calculator](https://meridianparagon.com/scientific-calculator) — handle the exponents and logarithms behind charging curves and decay.
+
+Snap the phone down and let the field do the work.

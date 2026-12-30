@@ -1,0 +1,118 @@
+import { Callout } from '@/components/Callout';
+
+A scanned page is, to a computer, just a photograph: millions of pixels with no notion of letters, words, or meaning. You cannot search it, copy a sentence from it, feed it to a screen reader, or ask a database what it says. Optical character recognition, universally shortened to OCR, is the technology that crosses that gap. It examines the pixels, finds the shapes that look like characters, decides which characters they are, reconstructs words, lines, and layout, and produces text that software can actually use. Every searchable PDF, every photographed receipt turned into expense data, every license plate read by a camera, and every historical newspaper archive you can full-text search depends on some version of this pipeline.
+
+OCR has existed for decades, but modern AI has transformed it. Classical systems matched character shapes against templates and broke down on unusual fonts, skewed scans, and handwriting. Today's systems use deep neural networks that read whole lines at once, learn the statistical patterns of language, and handle documents photographed at angles on phone cameras. This guide explains the full journey from raw pixels to structured, searchable text: image preprocessing, layout analysis, recognition models, language correction, confidence scoring, and the practical steps that determine whether OCR output is trustworthy or quietly wrong.
+
+![Illustration of a scanned document page transforming into clean searchable digital text, with highlighted characters and bounding boxes detected by an OCR system](/images/how-ocr-works-optical-character-recognition.jpg)
+
+## The problem: pixels are not text
+
+A digital document born on a computer stores text as character codes, so searching and copying are trivial. A scan or photograph stores only appearance. The same letter can look wildly different depending on font, size, boldness, scan quality, lighting, and paper condition, while different letters can look confusingly similar, such as the digit one, the lowercase L, and the capital I in many fonts. OCR must resolve that ambiguity using shape, position, and context, much as a human reader does without thinking.
+
+The task is harder than it first appears because documents are not just strings of characters. They have columns, headings, tables, footnotes, captions, stamps, signatures, and images, and the reading order is a visual convention rather than a simple left-to-right scan. A good OCR system therefore does two jobs at once: it recognizes characters, and it understands document structure well enough to output text in the order a human would read it, ideally preserving headings, paragraphs, and table cells as separate, labeled elements.
+
+## Step one: preparing the image
+
+Recognition quality is largely decided before any character is read, during preprocessing. The input image may be a flatbed scan, a phone photo with perspective distortion and shadows, or a fax with heavy noise. Preprocessing pipelines typically convert the image to grayscale, increase contrast, and binarize it, deciding for each pixel whether it belongs to ink or background. Adaptive thresholding handles uneven lighting by making that decision locally rather than with one global cutoff, which rescues pages photographed under a shadow or scanned from aged, yellowing paper.
+
+Geometric correction comes next. Deskewing estimates the rotation angle of the text lines and rotates the page straight, because even a few degrees of tilt degrades line detection and character segmentation. Perspective correction, familiar from phone scanning apps, finds the page corners and warps the quadrilateral into a rectangle. Noise removal cleans speckles and scanner artifacts, while morphological operations can thicken broken strokes or separate characters that bleed together. Upscaling low-resolution images, sometimes with AI-based super-resolution, can help when the original scan is too coarse for the recognizer to distinguish fine details such as the difference between a comma and a period.
+
+```text
+The OCR pipeline at a glance
+1. Capture or scan the page as an image.
+2. Preprocess: grayscale, contrast, deskew, denoise, binarize.
+3. Layout analysis: find text blocks, lines, tables, images.
+4. Recognition: a neural network reads each line of text.
+5. Language modeling: correct implausible character sequences.
+6. Output: searchable text with positions and confidence scores.
+```
+
+<Callout title="Garbage pixels in, garbage text out" tone="blue">
+OCR models are powerful, but they cannot invent detail that was never captured. A straight, well-lit, adequately resolved image of a clean page will outperform a crooked, shadowed photograph every time, no matter how advanced the recognizer. Fix the image first; the text will follow.
+</Callout>
+
+## Step two: layout analysis and finding the text
+
+Before reading, the system must decide where the text is and in what order to read it. Layout analysis segments the page into regions: text blocks, headings, tables, figures, headers, footers, and page numbers. Classical approaches use connected-component analysis, grouping touching ink pixels into character-like blobs and then clustering blobs into words and lines by proximity and alignment. Modern approaches use object-detection neural networks trained on annotated documents, which can label regions by type and handle complex magazine and form layouts that defeat simple geometric rules.
+
+Reading order is determined at this stage, and getting it wrong produces text that is character-perfect but nonsensical, such as a two-column article interleaved line by line across columns. Table detection is its own sub-discipline: the system must find rows, columns, and cell boundaries, including cells without visible ruling lines, and assign each recognized text fragment to the correct cell so the result can be exported as a spreadsheet rather than a jumbled paragraph.
+
+## Step three: recognizing characters with neural networks
+
+Classical OCR segmented a line into individual characters and classified each one against templates or statistical models. That approach struggled whenever characters touched, as in cursive handwriting or low-quality print, because segmentation errors cascaded into recognition errors. Modern OCR instead reads a whole line image at once. A convolutional neural network scans the line and produces a sequence of visual features, and a recurrent network or transformer then decodes those features into a character sequence, attending to the relevant parts of the image as it emits each character.
+
+Training such models requires large datasets of line images paired with their transcriptions, increasingly generated synthetically by rendering text in thousands of fonts with simulated noise, blur, and distortion, then fine-tuned on real documents. The model learns far more than letter shapes: it learns that certain character combinations are common in the language, that a word's shape constrains its letters, and that context disambiguates look-alikes. Attention-based encoder-decoder models, adapted from machine translation and speech recognition, currently lead the field, while connectionist temporal classification remains a workhorse for fast, streaming recognition.
+
+Handwriting, once considered nearly impossible, is now handled by the same machinery trained on handwritten corpora, though it remains harder than print because of writer variability, ligatures, and inconsistent spacing. Specialized recognizers also exist for constrained alphabets: license plates, seven-segment displays, CAPTCHAs, mathematical notation, and music scores each bend the general pipeline toward their own symbol sets and layout rules.
+
+| Stage | What it does | Typical failure if skipped or weak |
+| --- | --- | --- |
+| Preprocessing | Deskew, denoise, binarize, upscale | Tilted or noisy lines misread wholesale |
+| Layout analysis | Find blocks, columns, tables, order | Columns interleaved, tables scrambled |
+| Recognition | Neural network reads each line | Character substitutions, merged words |
+| Language modeling | Correct implausible sequences | Valid shapes forming impossible words |
+| Confidence scoring | Flag uncertain characters | Silent errors in critical fields |
+| Structured output | Text plus positions and types | Searchable but unusable for data entry |
+
+## Step four: language models, dictionaries, and correction
+
+Shape alone often leaves ambiguity: a smudged character might be an e or a c, a 5 or an S, a 0 or an O. Language knowledge resolves most of these cases. Dictionaries check whether a recognized word exists in the language; character-level language models score how plausible a sequence is; and modern systems fold this knowledge directly into the neural decoder, so visual and linguistic evidence are weighed together rather than in separate passes. This is why OCR performs noticeably better on ordinary prose than on random codes, part numbers, or names, where the language prior has nothing to say and can even hurt by correcting a genuine unusual string into a common word.
+
+Post-correction goes further, applying rules specific to the document type. Dates must parse as dates, amounts must be numeric, and identifiers often carry check digits that verify the whole string. In high-stakes workflows, low-confidence fields are routed to human reviewers who see the cropped image beside the recognized text and confirm or fix it in seconds. The combination of machine speed and targeted human attention is what makes large-scale digitization economically feasible: the machine reads everything, and people look only where the machine is unsure.
+
+## Output formats: from plain text to searchable PDF
+
+What OCR produces depends on the goal. Plain text is simplest but discards layout. Structured formats such as hOCR, ALTO, and PAGE XML preserve every word's bounding box, confidence, and position in the reading order, enabling downstream tools to reconstruct the page. The most familiar product is the searchable PDF, in which the original page image remains visible while an invisible text layer, aligned word by word over the image, makes the document searchable, selectable, and accessible to screen readers. When you search a scanned contract and the viewer highlights the matching words on the page image, you are seeing that hidden layer at work.
+
+<Callout title="Searchable is not the same as correct" tone="green">
+Adding a text layer makes a scan findable, but the layer can contain errors that search will faithfully reproduce. For archives and legal records, spot-check recognized text against the page image, and treat confidence scores as a map of where mistakes are most likely hiding.
+</Callout>
+
+## Where OCR is used, and its limits
+
+The applications span nearly every industry. Banks and insurers extract data from forms and identity documents. Logistics companies read labels and license plates. Libraries and archives digitize centuries of print, making historical newspapers and books searchable for the first time. Accessibility tools read signs, menus, and documents aloud for blind users, often in real time through a phone camera. Translation apps point at foreign text and overlay a translation, chaining OCR with machine translation and augmented reality. In each case the value is the same: converting the world's enormous stock of visual text into data that software can search, sort, verify, and act on.
+
+Limits remain real. Decorative fonts, text over busy backgrounds, severe damage, and mixed scripts all degrade accuracy. Mathematical formulas, chemical structures, and musical notation need specialized recognizers beyond plain OCR. Privacy deserves attention too: documents fed to cloud OCR services leave your device, so sensitive material may call for local processing or careful provider selection. And accuracy claims need context: 99 percent character accuracy sounds excellent, yet on a dense page it still means dozens of wrong characters, which is why word-level and field-level accuracy, plus human review of critical values, are the metrics that matter in practice.
+
+## Preparing documents for better OCR
+
+A few habits dramatically improve results. Scan or photograph pages straight, flat, and evenly lit, filling the frame with the page. Use adequate resolution, around 300 dots per inch for print, and avoid aggressive compression that blurs character edges. Keep file sizes manageable without crushing quality, since many OCR tools impose upload limits and oversized scans slow every step. Remove clutter that confuses layout analysis when you can, such as stray page numbers in exported text, and choose tools matched to the job: image-to-text for a single photo, PDF OCR for multi-page scans, and plain PDF-to-text extraction when the document already contains a real text layer.
+
+## Frequently asked questions
+
+### What does OCR stand for, and what does it do?
+
+OCR stands for optical character recognition. It analyzes an image of text, such as a scan or photograph, identifies the characters and layout, and produces machine-readable text that can be searched, copied, edited, and processed by other software.
+
+### Why does my PDF have no text when I convert it?
+
+Because it is probably a scanned PDF containing only page images, with no embedded text layer. A converter can only extract text that exists. Running OCR first adds a recognized text layer, after which extraction and search will work.
+
+### What scan resolution is best for OCR?
+
+Around 300 dots per inch is the standard recommendation for printed documents. Much lower resolution merges character strokes and loses small text, while much higher resolution adds file size and processing time with little accuracy benefit.
+
+### How accurate is modern OCR?
+
+On clean printed documents, modern AI-based OCR routinely exceeds 99 percent character accuracy, and word accuracy is high on ordinary prose. Accuracy drops with handwriting, poor image quality, unusual fonts, and random codes or names that language models cannot help disambiguate.
+
+### Can OCR read handwriting?
+
+Yes, modern neural models trained on handwriting can read much printed-style and cursive handwriting, though results vary more than with print because writers differ so much. Neat, separated handwriting works best; rushed notes remain challenging and benefit from human review.
+
+### What is a searchable PDF?
+
+A searchable PDF pairs the original scanned page image with an invisible, aligned text layer produced by OCR. You see the faithful page, while search, selection, copying, and screen readers operate on the hidden text underneath.
+
+## Try these free tools
+
+Turn scans and photos into usable text with these free MeridianParagon tools, which run in your browser:
+
+- [Image to Text](https://meridianparagon.com/image-to-text) — extract text from a photo or screenshot using OCR in seconds.
+- [OCR PDF](https://meridianparagon.com/ocr-pdf) — add a searchable text layer to scanned PDF documents.
+- [PDF to Text](https://meridianparagon.com/pdf-to-text) — extract the existing text layer from digital PDFs as plain text.
+- [Compress PDF to 500KB](https://meridianparagon.com/compress-pdf-to-500kb) — shrink large scans to a manageable size before uploading or sharing.
+- [Remove PDF Page Numbers](https://meridianparagon.com/remove-pdf-page-numbers) — strip page numbers that clutter extracted text and layout.
+
+Pixels preserve appearance, but text unlocks meaning — OCR is the bridge between the two.

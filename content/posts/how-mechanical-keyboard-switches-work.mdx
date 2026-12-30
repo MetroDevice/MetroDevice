@@ -1,0 +1,116 @@
+import { Callout } from '@/components/Callout';
+
+Press a key on a laptop and the deck flexes under a soft, shallow dome. Press a key on a mechanical keyboard and something different happens: a discrete switch travels several millimeters, a spring compresses with a deliberate resistance curve, and at a precise point in that travel an electrical contact closes and the computer registers the keystroke — often well before the key reaches the bottom.
+
+This guide takes the switch apart piece by piece: the shared anatomy, how the three classic contact types create their distinct feels, the specifications that actually matter, and the two newer sensing technologies — optical and Hall effect — that remove the metal contact altogether.
+
+![Exploded view illustration of a mechanical keyboard switch showing the keycap, colored stem, spring, housing, and metal contact leaves, with linear, tactile, and clicky variants beside it](/images/how-mechanical-keyboard-switches-work.jpg)
+
+## Anatomy of a mechanical switch
+
+A conventional mechanical switch, of the family popularized by Cherry MX and now made by dozens of manufacturers, contains five essential parts. The housing is a two-piece plastic shell that clips together and holds everything in alignment. The stem is the moving plastic piece in the middle, topped with the cross-shaped mount the keycap pushes onto. The spring, usually stainless steel, sits under the stem and pushes it back up after each press, defining much of the resistance you feel. Finally, two thin metal contact leaves stand inside the housing, ready to close the circuit when the stem descends.
+
+Surprisingly, the stem does not press the contacts together. At rest it holds the leaves apart; pressing the key moves the obstruction away so the springy leaves can meet with consistent force, however hard you type. The switch solders or plugs into a circuit board whose controller scans a matrix of rows and columns thousands of times per second.
+
+Key travel is measured in millimeters. A typical full-travel switch moves about 4.0 mm from rest to bottom, and actuates — registers the press — at around 2.0 mm, halfway down. That gap is the mechanical keyboard's defining luxury: you can learn to actuate and release without bottoming out, typing with less impact, less noise, and less fatigue.
+
+## Linear, tactile, and clicky: three feels from one mechanism
+
+All three classic types use the same housing, spring, and contacts. The difference is the shape of the stem's side leg and, for clicky switches, an extra moving part. That tiny geometry change produces three unmistakably different typing experiences.
+
+Linear switches have a smooth stem leg with no bump. Resistance rises steadily as the spring compresses, from perhaps 35 grams at the top to 60 grams at the bottom for a light linear, and nothing tells your finger where actuation happened. The result is a clean, predictable glide that gamers love for rapid repeated presses and many typists enjoy for its quiet smoothness, especially in factory-lubricated versions. The risk is accidental presses: with no tactile warning, resting fingers can actuate light linears, so heavier springs suit a heavy touch.
+
+Tactile switches add a bump to the stem leg. As the key descends, the bump pushes against the contact leaf, resistance climbs, then the bump slips past and resistance drops suddenly — that drop is the tactile event, aligned with the actuation point so your finger feels the exact moment the key registers. A gentle tactile, like the famous brown switch, gives subtle confirmation for shared offices. A pronounced tactile with a long bump starting high in the travel gives strong feedback many writers swear by, because they feel each letter land without bottoming out.
+
+Clicky switches add sound to the tactile event. In the classic click-jacket design, a loose plastic jacket around the stem snaps downward as the bump passes, striking the housing with a sharp click; in click-bar designs, a small metal bar flips and strikes instead, producing a crisper sound. Clicky switches give the most unambiguous confirmation ever put under a fingertip, and devotees describe the rhythm as typewriter-like. The costs are noise — a clicky board will be heard through walls — and hysteresis: the reset point sits above the actuation point, which can slow very rapid repeated presses of the same key.
+
+| Switch type | Feel during travel | Sound | Typical actuation force | Best suited for |
+| --- | --- | --- | --- | --- |
+| Linear | Smooth, no bump | Quiet, mostly bottom-out | 35 to 60 g | Gaming, fast repeated presses, quiet typing |
+| Gentle tactile | Small bump at actuation | Quiet to moderate | 45 to 55 g | Office typing, mixed work and play |
+| Strong tactile | Large, early bump | Moderate, deep thock possible | 55 to 70 g | Writers, programmers, touch typists |
+| Clicky | Bump plus audible click | Loud, sharp | 50 to 65 g | Solo typing, typewriter feel |
+| Optical linear | Smooth, contactless | Quiet | 35 to 60 g | Gaming, durability, fast response |
+| Hall effect | Smooth, analog sensing | Quiet | 30 to 60 g | Adjustable actuation, rapid trigger gaming |
+
+## Force curves, debounce, polling, and other numbers that matter
+
+Spec sheets quote a handful of numbers, and knowing which predict real feel saves money. Actuation force is the force at the registration point; bottom-out force is the force at full travel. Both matter, because a switch with light actuation but a steep spring can feel gentle at first and harsh at the bottom. The force curve — force plotted against travel — captures the whole story: where the tactile bump rises and falls, how steeply the spring loads, and how much energy each keystroke costs your finger.
+
+On the electrical side, metal contacts bounce: when the leaves meet, they rebound for a few milliseconds, producing a burst of on-off signals. Firmware applies debounce, a short waiting period commonly around 5 milliseconds, before accepting a state change, preventing double letters at the cost of a small fixed delay. Polling rate describes how often the keyboard reports to the computer: 125 Hz means every 8 milliseconds, 1000 Hz every 1 millisecond, and newer gaming boards offer 4000 or 8000 Hz.
+
+```text
+Anatomy of one keystroke (typical full-travel switch)
+0.0 mm Key at rest; stem holds contact leaves apart.
+1.0 mm Finger force builds; tactile bump begins to engage.
+2.0 mm Actuation: contacts close, controller registers the key.
+2.0-4.0 Overtravel: room to absorb impact without bottoming out.
+4.0 mm Bottom-out: stem hits housing; loudest part of the stroke.
+Release Spring returns stem; contacts open at the reset point.
+```
+
+<Callout title="Actuation is not bottom-out" tone="blue">
+The single biggest adjustment for new mechanical keyboard users is learning that the key registers halfway down. Typing lightly enough to actuate without slamming the bottom reduces noise, finger fatigue, and keycap shine — and it is exactly what tactile feedback helps you learn.
+</Callout>
+
+## Optical switches: breaking a beam of light
+
+Optical switches replace the metal leaves with an infrared emitter and sensor facing each other inside the housing. The stem carries a small shutter or aperture: at rest it blocks the beam, and when the key descends past the actuation point, the beam passes (or, in some designs, becomes blocked) and the controller registers the press.
+
+The feel of an optical switch still comes from its stem geometry and spring, so optical linears feel like ordinary linears, and optical tactiles exist too. The trade-offs are practical: optical switches are usually proprietary to a keyboard brand, limiting replacement options, and the sensor draws a small amount of power per key, which matters for wireless battery life. For gaming keyboards where response time and longevity headline the marketing, optical sensing has become a mainstream choice.
+
+## Hall effect switches: analog sensing with magnets
+
+Hall effect switches go one step further. A small magnet rides on the stem, and a Hall sensor on the circuit board measures the strength of the magnetic field as the magnet approaches. Instead of a simple on-off contact, the keyboard knows the key's position continuously, with resolution finer than a tenth of a millimeter. That analog knowledge unlocks features no contact switch can offer. Actuation point becomes a software setting: set it shallow at 0.2 mm for gaming speed or deep at 3.0 mm to avoid accidental presses while typing. Rapid trigger resets the key the instant it starts moving upward, rather than at a fixed reset point, so a player can release and re-press with minimal finger movement — a genuine advantage in movement-heavy games.
+
+The costs mirror optical designs: Hall effect switches are typically tied to specific boards, they draw power for continuous sensing, and the feel is almost always linear, because the magnet and sensor need unobstructed travel — so tactile and clicky lovers are out of luck. Even so, Hall effect boards have moved from exotic to enthusiast-mainstream in a few years, driven by competitive gaming. The technology itself is old and proven: Hall sensors have served in industrial controls and joysticks for decades, immune to dust, moisture, and contact wear.
+
+## Sound, materials, and the rest of the keyboard
+
+A switch does not type alone. Plate material (steel, aluminum, brass, polycarbonate, or flexible FR4), case construction, foam dampening, and keycaps all shape the final sound and feel. ABS keycaps are smooth and can shine where fingers rub; PBT keycaps are harder, more textured, and resist shine for years. Lubricating switches and stabilizers — the wire mechanisms under wide keys like the spacebar — removes rattle and scratch, which is why enthusiasts spend evenings with a brush and a tub of lubricant. Hot-swappable sockets, now common, let you pull switches out and press new ones in without soldering, turning switch choice from a permanent commitment into an experiment you can repeat whenever curiosity strikes.
+
+<Callout title="Try before you commit" tone="green">
+Switch preference is personal and hard to predict from spec sheets. A switch tester with a dozen samples, or a hot-swappable board and one spare switch set, teaches your fingers more in an afternoon than a week of reading force curves. Start with a middle-weight tactile or linear, then adjust.
+</Callout>
+
+## Choosing the switch that fits your fingers
+
+Match the switch to the dominant task. If you write or code for hours, a tactile switch in the 55 to 65 gram range confirms each keystroke and protects your fingers from bottom-out impact, provided the noise suits your room. If you game competitively, a light linear — contact, optical, or Hall effect with rapid trigger — minimizes the effort and delay of repeated presses. If you share space, prioritize quiet: lubricated linears or gentle tactiles, PBT keycaps, and a dampened case.
+
+## Frequently asked questions
+
+### What is the difference between linear, tactile, and clicky switches?
+
+The stem shape. Linear stems glide smoothly with no bump, tactile stems have a bump that creates a felt drop in resistance at actuation, and clicky switches add a jacket or bar that snaps to make an audible click along with the tactile bump. Springs and housings are otherwise similar.
+
+### How long do mechanical keyboard switches last?
+
+Most contact switches are rated for 50 to 80 million presses, optical and Hall effect designs often higher, since they have no wearing metal contact. In practice a switch gets scratchy or inconsistent before it fails outright, and on a hot-swappable board a single bad switch takes seconds to replace.
+
+### Are Hall effect keyboards really faster for gaming?
+
+They can be. Adjustable actuation lets a key register after a fraction of a millimeter, and rapid trigger resets the key as soon as it moves upward, shortening the release and re-press cycle. The advantage is real in movement-heavy competitive games, though skill and network latency still dominate overall performance.
+
+### Why do mechanical keyboards sound so different from each other?
+
+Sound comes from the whole assembly: switch type, plate material, case construction, foam dampening, keycap plastic and profile, and whether switches and stabilizers are lubricated. Two boards with identical switches can sound entirely different, which is why enthusiasts tune each layer.
+
+### Do I need to bottom out every keystroke?
+
+No. A typical switch actuates around 2.0 mm into a 4.0 mm travel, so the remaining overtravel exists to absorb impact. Learning to actuate without bottoming out — easier with tactile feedback — makes typing quieter and less fatiguing.
+
+### What does hot-swappable mean?
+
+The circuit board has sockets that grip the switch pins, so switches can be pulled and replaced by hand with a simple tool, no soldering required. It lets you try different switch types, replace a failed switch, or mix types across the board, such as linears for gaming keys and tactiles for letters.
+
+## Try these free tools
+
+New switches deserve a workout, and these free MeridianParagon tools run right in your browser to test your keyboard, your mouse, and your typing speed:
+
+- [Keyboard Tester](https://meridianparagon.com/keyboard-tester) — press every key and confirm each switch registers cleanly, with no dead or double-firing keys.
+- [Mouse Click Tester](https://meridianparagon.com/mouse-click-tester) — measure your click speed and check that every mouse button responds reliably.
+- [Bangla Typing Speed Test](https://meridianparagon.com/bangla-typing-speed-test) — practice and measure Bengali typing speed on your new switches.
+- [Stopwatch](https://meridianparagon.com/stopwatch) — time typing drills, switch swaps, and practice sessions with precision.
+- [Countdown Timer](https://meridianparagon.com/countdown-timer) — set focused practice intervals and take structured breaks between sessions.
+
+Choose the mechanism your fingers trust, then type like the keyboard has disappeared.

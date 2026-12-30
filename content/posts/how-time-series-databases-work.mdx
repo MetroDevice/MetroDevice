@@ -1,0 +1,118 @@
+import { Callout } from '@/components/Callout';
+
+Every second, the modern world writes an enormous diary. Servers report CPU load, memory pressure, and request latency. Smart meters record power draw, factory sensors stream temperature and vibration, satellites sample weather, and financial markets tick prices up and down thousands of times a day. Each of those observations is a time series point: a value attached to a timestamp, meaningful mainly in sequence with its neighbors. Time series databases exist because time-stamped measurements have a distinctive shape: they arrive in order, they are almost never updated, queries almost always ask about ranges of time, and old data matters less than new data. Designing storage around those facts yields systems that ingest millions of points per second, compress them to a fraction of their original size, and answer questions like "show me the average temperature for every hour last month" in milliseconds.
+
+This guide explains how time series databases achieve that: the data model of measurements, tags, and fields; columnar, time-partitioned storage; compression schemes that exploit the predictability of timestamps and sensor values; and the lifecycle machinery of downsampling and retention.
+
+![Illustration of a time series database dashboard with flowing timestamped data streams entering a compressed storage cylinder and emerging as line charts of metrics over time](/images/how-time-series-databases-work.jpg)
+
+## The data model: measurements, tags, and fields
+
+A time series database organizes data around three concepts. A measurement (or metric) names what is being observed, such as cpu_usage or room_temperature. Tags are indexed labels that identify the source and dimensions of the observation — host equals web-17, region equals us-east, sensor equals kitchen — and they define which series a point belongs to. Fields are the actual values recorded, such as usage_percent or degrees, and they are stored but typically not indexed. Every point also carries a timestamp, usually with nanosecond or microsecond precision.
+
+This model reflects how the data is queried. Nobody asks for all points where usage equals exactly 73.2; they ask for average usage for hosts in a region over the last six hours, grouped by host. Tags answer the filtering and grouping part, timestamps the range part, and fields supply the numbers to aggregate. The tag-versus-field distinction is therefore a performance decision disguised as a modeling one: tags are indexed for fast lookup, but each distinct combination creates a new series, so high-cardinality values like user IDs or session tokens in tags can explode the series count into the millions — the famous cardinality problem.
+
+Ingestion matches the model. Agents push points in batches using a compact line protocol of measurement, tags, fields, and timestamp, or systems scrape endpoints at intervals, as Prometheus does. Writes are append-only and overwhelmingly in timestamp order, with occasional late points from buffered devices. There are no transactions spanning rows and updates are so rare that many engines simply keep the last value for a rewritten timestamp. Removing those guarantees is what buys the speed.
+
+## Storage layout: partitions, columns, and indexes
+
+Internally, time series databases partition data by time. Incoming points land in an in-memory buffer organized by series, and periodically the buffer flushes to disk as an immutable block covering a fixed window — two hours in Prometheus, a shard spanning days or weeks in InfluxDB. Queries touching last Tuesday read only the blocks covering last Tuesday. Old blocks can be compacted, tiered to cheaper storage, or deleted wholesale when they expire, which makes retention a matter of dropping files rather than deleting rows one by one. This time-partitioned structure is the single most important design decision in the category.
+
+Within a block, data is stored column by column rather than row by row. All timestamps of a series sit together, all values sit together, and each column compresses independently with algorithms tuned to its content. Columnar storage also means a query averaging one field never reads the bytes of other fields. An inverted index maps tag values to the series that carry them, so finding every series with region equals us-east is a lookup, not a scan.
+
+| Feature | Time series database | Relational database | Log store |
+| --- | --- | --- | --- |
+| Primary key idea | Measurement, tags, timestamp | Arbitrary primary keys | Timestamp plus free text |
+| Write pattern | Append-only, in order | Inserts, updates, deletes | Append-only |
+| Typical query | Aggregate over time ranges | Joins, transactions, point lookups | Search and filter events |
+| Compression | Specialized, often 10x or more | General purpose, modest | Text compression |
+| Data lifecycle | Built-in retention and downsampling | Manual partitioning and cleanup | Time-based index rotation |
+| Cardinality risk | High if tags are misused | Low | Low to moderate |
+
+## Compression: why timestamps and values shrink so well
+
+Compression is where time series databases feel almost unfair. A raw point might occupy 16 bytes for timestamp and value, yet mature engines average one to two bytes per point on real workloads. Three ideas do the heavy lifting, all exploiting predictability.
+
+First, delta-of-delta encoding for timestamps. Points usually arrive at regular intervals — every 10 or 15 seconds — so the gap between successive timestamps is nearly constant. Store the first timestamp in full, then store only the change in the gap: if the interval is perfectly regular, that change is zero, encodable in a single bit. The Gorilla compression scheme from Facebook's monitoring system, widely copied since, encodes these deltas with variable-length codes so small deviations cost few bits.
+
+Second, XOR-based value compression. Consecutive readings from a sensor are usually close: 21.4 degrees followed by 21.5. XOR the bits of the new value with the previous value and the result has long runs of zeros at both ends, because similar numbers share sign, exponent, and high mantissa bits. Gorilla-style encoding stores only the meaningful middle bits plus a compact description of where they sit. When a value repeats exactly — common for slow-changing gauges — the XOR is zero and costs one bit. Third, dictionary and run-length tricks handle tag values and repeated patterns at the block level.
+
+```text
+Delta-of-delta timestamp encoding, 15-second scrape interval
+Timestamps: 0, 15, 30, 45, 61, 76, 90 (seconds)
+Deltas: 15, 15, 15, 16, 15, 14
+Delta deltas: 0, 0, 1, -1, -1 -> tiny numbers, few bits each
+
+XOR value encoding
+Previous: 21.4, next: 21.5 -> XOR has long zero runs, store middle bits.
+Repeated value: XOR = 0 -> a single bit says "same as before".
+Result: often 1-2 bytes per point instead of 16.
+```
+
+<Callout title="Regular intervals are a compression superpower" tone="blue">
+Scraping or reporting at a steady cadence is not just tidy operations; it is what makes delta-of-delta encoding nearly free. Highly irregular timestamps still store correctly, but they cost more bits per point and make downsampling windows less predictable.
+</Callout>
+
+## Querying: ranges, aggregation, and the shape of questions
+
+Queries in this world have a characteristic grammar: select a measurement, filter by tags, restrict to a time range, then aggregate into buckets. Aggregation is essential because nobody wants ten million raw points in a chart; they want one point per minute or hour, as a mean, minimum, maximum, percentile, or sum. Query languages reflect this: PromQL offers rate and aggregation over ranges, InfluxQL and Flux provide grouping by time windows, and SQL-based engines add time-bucket functions. Rate calculations deserve mention: counters that only increase, like total requests served, are queried as per-second rates, and the engine must handle counter resets when a process restarts and the value drops to zero.
+
+Performance comes from the storage layout. The inverted index resolves tag filters to a set of series, time partitioning limits which blocks are opened, columnar layout limits which bytes are read, and decompression streams values into the aggregator. A query over a month of one-minute data finishes quickly; a query over raw second-level data for a year across ten thousand series is expensive in any system — which is exactly why downsampling exists.
+
+## Downsampling and retention: the lifecycle of measurements
+
+Raw high-resolution data has a short useful life. During an incident you want second-level detail from the last hour; three months later you want hourly averages to spot seasonal patterns, and the raw points are mostly dead weight. Time series databases therefore build data lifecycle management into the engine. Retention policies delete data older than a configured age — drop raw points after 30 days, for example — and because storage is partitioned by time, expiry is a file deletion, fast and complete. Downsampling (also called rollups or continuous aggregation) computes coarser summaries before the raw data expires: every hour, average the raw points into one-minute means, then average those into hourly means kept for a year, and daily means kept for five years.
+
+Designing these tiers is a judgment call about which questions the future will ask. Means alone can hide spikes, so rollups often store minimum, maximum, and count alongside the mean, letting later queries reconstruct approximate behavior. Percentiles are harder: averaging percentiles from sub-windows does not yield a true percentile, so systems store mergeable histograms or accept approximations such as t-digest sketches. The principle stands regardless: decide resolution by age deliberately, or storage growth will decide for you, expensively, during an outage.
+
+<Callout title="Plan retention before the disk fills" tone="green">
+Set retention and downsampling tiers when the system is young and the data is small. Retrofitting lifecycle policies after a year of raw data has accumulated means a painful migration under time pressure, usually discovered at the worst possible moment.
+</Callout>
+
+## Cardinality, scaling, and operational realities
+
+The failure mode every operator learns, sometimes the hard way, is cardinality explosion. Each unique tag combination is a series with index entries and in-memory state, so tagging metrics with container IDs that churn hourly, or with user IDs, can create millions of short-lived series. Memory swells, queries slow, and the database falls over under data that looked harmless. Discipline helps: tags should be low-cardinality dimensions you genuinely filter or group by — host, region, service, status code — while identifiers belong in fields, logs, or traces.
+
+Scaling follows the partition structure. A single node handles a surprising amount — hundreds of thousands of points per second on modest hardware — because appends and compression are cheap. Beyond that, systems shard by series across nodes, replicate blocks for durability, or separate ingestion, storage, and query into tiers, as in the Thanos, Cortex, and Mimir family built around Prometheus. Object storage has become the cheap, durable home for older blocks, with local disks caching recent data.
+
+## When a time series database is the right tool
+
+Choose a dedicated engine when the workload is measurements over time at meaningful volume: infrastructure and application monitoring, IoT telemetry, energy and industrial sensing, financial tick data, and product analytics aggregated by time. There, the compression, ingestion rate, range aggregation, and lifecycle automation are transformative. Choose something else when data is primarily transactional, relational, or textual: orders and accounts belong in a relational database, searchable event text in a log system, and ad hoc analysis over mixed history in a warehouse. The diary of measurements keeps growing every second; a time series database is simply the bookshelf designed for exactly that diary.
+
+## Frequently asked questions
+
+### What makes data "time series" data?
+
+Each observation pairs a value with a timestamp and belongs to an identifiable series, such as temperature from a specific sensor. The data arrives mostly in time order, is rarely updated, and is queried by time range with aggregation — the pattern time series databases are optimized for.
+
+### How much compression do time series databases achieve?
+
+On regular metrics, commonly ten times or more versus raw storage, often averaging one to two bytes per point. Delta-of-delta timestamp encoding and XOR value compression exploit predictable intervals and slowly changing values, with general-purpose compression layered on top.
+
+### What is downsampling and why does it matter?
+
+Downsampling computes coarser summaries, such as hourly means from second-level points, before raw data expires. It preserves long-term trends at a tiny fraction of the storage cost, so you can keep years of history while deleting bulky raw detail after days or weeks.
+
+### What is the cardinality problem?
+
+Every unique combination of tag values creates a new series that the database must index and track. Tagging with high-cardinality values like user IDs or session tokens creates millions of series, exhausting memory and slowing queries. Keep tags to low-cardinality dimensions you filter or group by.
+
+### Can I just use PostgreSQL or MySQL for time series data?
+
+For modest volumes, yes, especially with time partitioning and indexes, and extensions add time series features to PostgreSQL. At high ingestion rates or long retention, a dedicated engine's compression, append-optimized storage, and built-in downsampling usually win on cost and query speed.
+
+### How is a time series database different from a log system?
+
+Log systems store text events for search and investigation, while time series databases store numeric measurements for aggregation over time. Metrics answer "how much and how fast," logs answer "what exactly happened," and tracing connects the two; production systems commonly run all three.
+
+## Try these free tools
+
+Working with measurements means crunching numbers and converting data files, and these free MeridianParagon tools run right in your browser:
+
+- [Average Mean Median Mode Calculator](https://meridianparagon.com/average-mean-median-mode-calculator) — compute central tendency statistics for a set of measurement values instantly.
+- [Standard Deviation Calculator](https://meridianparagon.com/standard-deviation-calculator) — measure the spread and variability of your data points.
+- [CSV to JSON](https://meridianparagon.com/csv-to-json) — convert exported metric data from CSV into JSON for APIs and scripts.
+- [JSON to CSV](https://meridianparagon.com/json-to-csv) — turn JSON measurement records into spreadsheet-friendly CSV rows.
+- [Excel to CSV](https://meridianparagon.com/excel-to-csv) — convert Excel workbooks of readings into clean CSV for analysis.
+
+Timestamp everything, compress ruthlessly, and let old data age gracefully into summaries.

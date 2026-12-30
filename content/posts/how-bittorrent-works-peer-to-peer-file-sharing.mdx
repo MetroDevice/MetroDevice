@@ -1,0 +1,117 @@
+import { Callout } from '@/components/Callout';
+
+Imagine a popular new Linux release, a game update, or a large open dataset suddenly wanted by a million people at once. In the traditional client-server model, every one of those people downloads from the same origin, so success creates its own bottleneck: the more popular the file, the slower and more expensive it becomes to serve. BitTorrent, designed by Bram Cohen in 2001, turns that problem inside out. Instead of treating downloaders as a burden, it treats them as the distribution network itself. Each person who receives part of a file can immediately pass that part on to others, so total capacity grows with demand rather than collapsing under it.
+
+That single inversion explains why BitTorrent became one of the most influential protocols in internet history, and why its ideas still appear in software updates, content delivery, and distributed systems research. This guide explains how peers, pieces, trackers, the distributed hash table, and magnet links fit together, how the protocol rewards cooperation and resists free-riding, and why a design from the dial-up era remains a masterclass in building systems that scale by sharing work instead of centralizing it.
+
+![Illustration of many computers connected in a peer-to-peer swarm, exchanging colored file pieces with each other instead of downloading from one central server](/images/how-bittorrent-works-peer-to-peer-file-sharing.jpg)
+
+## The big idea: download from everyone, upload to everyone
+
+In a conventional download, a server holds the complete file and each client opens a connection to that server. The server's outgoing bandwidth is divided among everyone, and if the server goes offline, the file disappears with it. BitTorrent removes the privileged center. The group of computers sharing one file is called a swarm. Every participant, called a peer, is both a downloader and an uploader at the same time. A peer that already has the complete file and keeps sharing it is called a seeder, while a peer still downloading is often called a leecher, a word that in this context is descriptive rather than insulting, because leechers normally upload the pieces they already hold even before they finish.
+
+The crucial insight is that nobody needs to wait for the whole file before becoming useful. As soon as a peer receives and verifies one chunk, it can serve that chunk to others. Early arrivals therefore help later arrivals, and the swarm's combined upload capacity can exceed what any single server could affordably provide. Popularity, normally the enemy of distribution, becomes an asset: a larger swarm means more sources for every piece, more parallel connections, and usually faster downloads for everyone involved.
+
+## Pieces, blocks, and hashes: trusting strangers safely
+
+BitTorrent does not treat a file as one indivisible stream. The torrent metadata divides the content into pieces, typically ranging from a few hundred kilobytes to a few megabytes depending on total size, and each piece is further requested in smaller blocks during transfer. Pieces are the unit of verification and sharing; blocks are the unit of request. This granularity matters because it lets a peer fetch different parts of the file from different people in parallel, assembling the whole from many simultaneous sources.
+
+Verification is what makes downloading from strangers safe. The torrent metadata contains a cryptographic hash of every piece, originally SHA-1 in the classic protocol and SHA-256 in BitTorrent v2. When a peer finishes downloading a piece, it hashes the received bytes and compares the result with the expected value. If they match, the piece is known to be correct, no matter who sent it. If they do not match, the piece is discarded and fetched again from someone else. A malicious or buggy peer can waste your time, but it cannot silently corrupt your file, because corrupted data fails the hash check.
+
+This hash-based trust is a profound idea that echoes through modern systems, from package managers and software updates to content-addressed storage. You do not need to trust the sender; you need only trust the hash, which is small enough to obtain through a channel you do trust. BitTorrent v2 refined the scheme with per-file Merkle trees, so individual files inside a multi-file torrent can be verified efficiently and identical files across different torrents can be recognized and reused. The principle, however, has never changed: split the data, hash every part, and let anyone serve any part.
+
+```text
+How a download proceeds, step by step
+1. You open a magnet link or torrent file: this gives piece hashes.
+2. Your client finds peers through a tracker, DHT, or peer exchange.
+3. Peers exchange bitfields showing which pieces each one holds.
+4. Your client requests blocks of missing pieces from several peers.
+5. Each completed piece is hash-checked before it is accepted.
+6. Verified pieces are immediately offered to other peers.
+7. When all pieces verify, you become a seeder for the swarm.
+```
+
+<Callout title="Hashes replace trust in people" tone="blue">
+In a swarm you download from machines you have never met, running software you cannot inspect. Piece hashes make that safe: data is accepted only when it matches the fingerprint in the torrent metadata. The sender can be anonymous and untrusted, because the mathematics, not the messenger, guarantees integrity.
+</Callout>
+
+## Finding peers: trackers, DHT, and peer exchange
+
+Before pieces can move, peers must discover one another. The original mechanism is the tracker, a lightweight server that keeps a list of peers currently in a swarm. A client announces itself to the tracker, receives a sample of other peers' addresses, and connects to them directly; the tracker never touches the file data itself, which keeps it cheap to run. Trackers are simple and effective, but they are a central point of failure and control for that torrent, which motivated a decentralized alternative.
+
+That alternative is the distributed hash table, or DHT, based on the Kademlia design. In a DHT, every participating client also acts as a small piece of the directory. Peers have identifiers in a large numeric space, and responsibility for storing peer lists for a given torrent is assigned to the nodes whose identifiers are closest to that torrent's identifier. To find a swarm, your client asks nodes progressively closer to the target, in a lookup that typically takes only a handful of hops even across millions of participants. No single server holds the list, so there is no single server to fail, overload, or shut down.
+
+## Magnet links and torrent metadata
+
+Classic torrents begin with a small metadata file, conventionally ending in .torrent, which lists the file names, sizes, piece length, piece hashes, and tracker addresses. Magnet links compress the essential part of that into a single URI that can be pasted into a browser, a chat message, or a web page. A magnet link contains the infohash, a hash of the torrent metadata itself, which uniquely identifies the content. Given only that fingerprint, a client uses the DHT to find peers, then downloads the full metadata from those peers, verifying it against the infohash before trusting it.
+
+## The economics of cooperation: choking and tit-for-tat
+
+A swarm only works if peers upload, so BitTorrent builds reciprocity directly into the protocol through a mechanism called choking. Each peer periodically evaluates which other peers have been sending it data fastest, and it unchokes, meaning it agrees to upload to, only a small number of the best contributors, typically four or five at a time. Everyone else is choked: their requests are temporarily refused. In addition, one slot is regularly given to a randomly chosen peer through optimistic unchoking, which gives newcomers a chance to prove themselves and lets peers discover better partners than the ones they already have.
+
+This is a practical implementation of tit-for-tat, the strategy famous from game theory: cooperate with those who cooperate with you, and withdraw cooperation from those who do not. A peer that uploads generously tends to be unchoked by many others and downloads quickly. A peer that tries to take without giving finds its requests choked across the swarm and crawls. No central authority enforces fairness; the incentive emerges from thousands of local decisions, each peer simply preferring partners who help it most.
+
+Piece selection follows a similarly clever rule called rarest first. Rather than downloading pieces in order, a client preferentially requests the pieces that are least available in the swarm, as estimated from the bitfields peers announce. This keeps rare pieces from disappearing when their few holders leave, balances availability across the swarm, and ensures that every peer quickly holds pieces that others want, making it a valuable trading partner. Near the very end of a download, clients switch to endgame mode, requesting the final blocks from multiple peers at once and canceling duplicates, so one slow peer cannot hold the whole download hostage.
+
+| Aspect | Client-server download | BitTorrent swarm |
+| --- | --- | --- |
+| Source of data | One origin server | Every peer in the swarm |
+| Effect of popularity | Server slows, costs rise | More upload capacity, often faster |
+| Single point of failure | Yes, the origin | No, copies are distributed |
+| Integrity check | Transport checks, server trust | Per-piece cryptographic hashes |
+| Cost to publisher | Bandwidth for every download | Seed once, swarm sustains itself |
+| Best for | Small files, strict control | Large files, flash crowds, archives |
+
+## Seeding, ratios, and the health of a swarm
+
+A swarm's long-term health depends on seeders, peers who keep sharing after their own download completes. If every peer leaves the moment it finishes, the swarm can lose rare pieces and eventually die, leaving later arrivals unable to complete the file even though most pieces are everywhere. Communities therefore encourage seeding through social norms and, on private trackers, ratio rules that compare uploaded to downloaded amounts. The protocol itself cannot force anyone to stay, so longevity is a social and economic achievement as much as a technical one.
+
+<Callout title="Popularity becomes capacity" tone="green">
+Most distribution systems fear a flash crowd. BitTorrent welcomes one, because every new arrival brings upload bandwidth as well as demand. Designing a system where load creates capacity, instead of consuming it, is the protocol's deepest lesson for engineers.
+</Callout>
+
+## Privacy, encryption, and legitimate uses
+
+BitTorrent was designed for efficiency, not anonymity. Peers connect directly to one another, so participants in a swarm can see each other's IP addresses, and observers can join a swarm to see who is sharing a given torrent. Protocol encryption, supported by most clients, obscures the traffic pattern from casual inspection by network intermediaries and can prevent throttling based on traffic type, but it does not hide your address from other peers. Anyone who needs anonymity must layer additional tools on top, with significant speed trade-offs, and should understand that the protocol itself makes no privacy promises.
+
+## Limitations and where the ideas live on
+
+BitTorrent is not ideal for everything. It excels at large, popular, static files and struggles with small files, where discovery overhead dominates; with streaming, where pieces are needed in order and on a deadline, although sequential downloading modes partially help; and with unpopular content, where a swarm with no seeders is simply dead. NAT traversal, the difficulty of connecting to peers behind home routers, remains a practical nuisance that techniques such as UPnP, NAT-PMP, and hole punching only partly solve, which is why a peer that cannot accept incoming connections often downloads more slowly.
+
+## Frequently asked questions
+
+### What is the difference between a seeder and a leecher?
+
+A seeder has the complete file and is only uploading, while a leecher is still downloading, though it normally uploads the pieces it already has. A healthy swarm needs enough seeders, or at least a complete set of pieces spread across leechers, for new arrivals to finish.
+
+### How do magnet links work without a torrent file?
+
+A magnet link contains the infohash, a fingerprint of the torrent metadata. Your client uses that fingerprint to find peers through the DHT, downloads the metadata itself from those peers, verifies it against the fingerprint, and then proceeds with piece exchange as usual.
+
+### What is a tracker, and is it still needed?
+
+A tracker is a server that introduces peers in a swarm to each other; it never carries file data. Modern clients can work without trackers by using the distributed hash table and peer exchange, but trackers remain a fast and simple discovery method and are often used alongside the DHT.
+
+### Why does rarest-first piece selection matter?
+
+Downloading the least available pieces first keeps rare pieces from vanishing when their holders leave, balances piece availability across the swarm, and gives every peer pieces that others want to trade for. It is a small local rule that produces a resilient global outcome.
+
+### Can a malicious peer corrupt my download?
+
+Not silently. Every piece is checked against its cryptographic hash in the torrent metadata, and data that fails the check is discarded and re-fetched. A bad peer can waste bandwidth, but it cannot make your client accept altered content as genuine.
+
+### Is BitTorrent private or anonymous?
+
+No. Peers connect directly, so swarm participants can see each other's IP addresses. Protocol encryption hides traffic contents from intermediaries but not your address from peers. BitTorrent provides integrity and efficiency, not anonymity, and should be used with that understanding.
+
+## Try these free tools
+
+Estimating swarm speeds means converting sizes, rates, and times, and checking whether the sites and domains you rely on are healthy. These free MeridianParagon tools run in your browser:
+
+- [Data Size Converter](https://meridianparagon.com/data-size-converter) — convert between bytes, kilobytes, megabytes, gigabytes, and larger units instantly.
+- [Speed Converter](https://meridianparagon.com/speed-converter) — translate between megabits per second, megabytes per second, and other rate units.
+- [Time Calculator](https://meridianparagon.com/time-calculator) — add, subtract, and convert durations to estimate how long a transfer will take.
+- [Website Status Checker](https://meridianparagon.com/website-status-checker) — verify whether a website or tracker page is reachable right now.
+- [Domain Age Checker](https://meridianparagon.com/domain-age-checker) — look up how long a domain has been registered before you trust it.
+
+Share the load, verify the pieces, and let popularity work for you instead of against you.

@@ -1,0 +1,103 @@
+import { Callout } from '@/components/Callout';
+
+Look at a polished chrome kettle on a kitchen counter. In its curved surface you see the window bent around the metal, the ceiling lights stretched into bright ribbons, and your own distorted reflection reaching for the handle. A glass of water beside it flips the background upside down, and soft shadows pool beneath both objects. Your eyes solve this scene effortlessly because light itself does the work, bouncing, bending, and scattering through the room. A computer has no such luxury. For decades, games and interactive graphics faked these effects with clever shortcuts, painting reflections from pre-rendered images and shadows from simplified maps. Ray tracing takes the opposite approach: it simulates the path of light itself, tracing rays through a virtual scene and computing what they hit, how surfaces respond, and where they go next. Once confined to film studios rendering frames overnight, ray tracing now runs in real time on consumer graphics cards, in games, product configurators, architectural walkthroughs, and film production. This guide explains how ray tracing works, from the physics of reflection and refraction to the acceleration structures and denoising algorithms that make it fast enough to play.
+
+![Illustration of light rays reflecting and refracting through a glass sphere and chrome object in a 3D scene, with a bounding volume hierarchy tree shown beside the rendered image](/images/how-ray-tracing-works.jpg)
+
+## From rasterization to rays
+
+Traditional real-time graphics use rasterization. The GPU projects triangles onto the screen, figures out which pixels each triangle covers, and shades those pixels using textures, lights, and approximations. Rasterization is extremely fast because it only processes what the camera sees, in a predictable order. Its weakness is global effects: anything that depends on light bouncing between objects, a reflection of something off-screen, a shadow cast by an object outside the camera view, color bleeding from a red wall onto a white floor, must be faked with extra passes and stored data. The fakes are good, but they break down exactly where the eye is most sensitive, in mirrors, glass, water, and glossy surfaces.
+
+Ray tracing inverts the process. For each pixel, the renderer casts a ray from the camera through that pixel into the scene and asks a geometric question: what does this ray hit first, and where? At the hit point, it evaluates the material, then spawns new rays: a reflection ray toward whatever the surface mirrors, a refraction ray bending through transparent material, shadow rays toward each light to test whether anything blocks the path, and scattered rays that gather indirect light from the surroundings. Each of those rays can hit something and spawn more rays, building a tree of light paths whose combined energy determines the pixel color. The algorithm is conceptually simple, almost elegant, and brutally expensive, which is why its history is a story of acceleration.
+
+## Reflection, refraction, and materials
+
+Reflection follows a clean rule: the angle at which a ray arrives at a surface equals the angle at which it leaves, mirrored around the surface normal, the direction perpendicular to the surface. Perfect mirrors reflect a single sharp ray. Real glossy surfaces, brushed metal, wet asphalt, polished wood, scatter reflections across a cone of directions, with roughness controlling the spread. A ray tracer samples multiple directions within that cone and averages the results, which is why rough reflections look soft and need more samples to converge without noise.
+
+Refraction is light bending as it crosses between materials with different refractive indices, governed by Snell's law. Water bends light more than air, glass more than water, diamond most of all, which is why a straw looks broken in a drink and a gemstone sparkles. At each boundary, some light also reflects, and the split between reflected and transmitted light depends on the viewing angle through the Fresnel equations: look straight down into a lake and you see the bottom, look across it at a grazing angle and it becomes a mirror. Physically based materials encode these behaviors with parameters such as base color, metalness, roughness, and index of refraction, so artists describe what a surface is, and the renderer derives how it should look under any lighting.
+
+Shadows and indirect light complete the picture. A shadow ray from a surface point toward a light source either reaches the light, meaning the point is lit, or hits an occluder, meaning it is in shadow; sampling across the area of a large light produces soft shadow edges naturally. Indirect illumination, light that has bounced at least once before reaching the camera, is what makes interiors feel real: sunlight striking a floor and lifting the whole room, a green lawn tinting the underside of a white porch. Path tracing, the modern form of ray tracing used in film, follows random light paths with many bounces and averages thousands of samples per pixel, converging to a physically accurate image given enough time.
+
+```text
+A simplified ray tracing loop for one pixel
+1. Cast a primary ray from the camera through the pixel.
+2. Find the closest surface the ray intersects.
+3. If nothing is hit, return the background or sky color.
+4. At the hit point, test shadow rays toward each light.
+5. Spawn reflection and refraction rays based on the material.
+6. Recurse for each new ray, up to a maximum bounce depth.
+7. Combine direct and indirect light, weighted by the material.
+8. Average many such samples per pixel to reduce noise.
+```
+
+<Callout title="Ray tracing answers a geometric question" tone="blue">
+Every ray asks the same thing: what is the nearest surface along this direction, and what is it made of? Reflections, shadows, refraction, and indirect light are all variations on that one query, repeated billions of times. Hardware that answers the query faster speeds up every effect at once.
+</Callout>
+
+## BVH: making intersection tests affordable
+
+The naive approach, testing every ray against every triangle in a scene with millions of triangles, is hopeless. The solution is an acceleration structure, most commonly a bounding volume hierarchy, or BVH. The scene geometry is organized into a tree of nested boxes: the root box contains everything, its children contain halves of the scene, and so on down to leaf boxes holding a few triangles each. Testing a ray then becomes walking the tree, checking boxes before triangles. If a ray misses a box, it misses everything inside, so entire branches are pruned with one cheap test. A well-built BVH reduces intersection cost from millions of tests per ray to a few dozen.
+
+Building a good BVH is its own craft. Splits are chosen to minimize expected traversal cost, often using the surface area heuristic, which estimates how likely a ray is to enter each child box. Animated scenes complicate matters, because moving objects invalidate the tree; renderers either refit boxes around moved geometry, rebuild parts of the hierarchy each frame, or use two levels, a top-level structure of object instances pointing to per-object bottom-level structures that stay fixed while the object moves. Modern GPUs dedicate fixed-function hardware to BVH traversal and ray-triangle intersection, the RT cores in NVIDIA cards and ray accelerators in AMD and Intel designs, freeing shader cores for shading. This hardware is the main reason real-time ray tracing became practical: the most repetitive part of the algorithm moved into silicon.
+
+| Technique | What it computes | Typical use | Cost driver |
+| --- | --- | --- | --- |
+| Rasterization | Projected triangles per pixel | Base geometry in most games | Pixel count and overdraw |
+| Ray-traced reflections | Mirror and glossy bounce rays | Water, chrome, polished floors | Rays per pixel and scene complexity |
+| Ray-traced shadows | Occlusion toward lights | Soft, accurate contact shadows | Lights sampled and shadow ray count |
+| Path tracing | Full multi-bounce light paths | Film, offline rendering, showcase modes | Samples per pixel, often thousands |
+| Hybrid rendering | Raster base plus selected rays | Real-time games today | Balancing ray budget against frame time |
+
+## Denoising: fewer rays, cleaner images
+
+Even with hardware acceleration, a game cannot afford thousands of samples per pixel at sixty frames per second. It can afford perhaps one or a few rays per pixel for a given effect, which produces an image full of noise, because each pixel's random sample disagrees with its neighbors. Denoising is the algorithmic rescue. A denoiser uses extra information the renderer already knows, surface normals, depth, material properties, and motion vectors showing where each pixel was last frame, to filter the noisy signal intelligently: averaging pixels that belong to the same surface, preserving edges where geometry or material changes, and reusing history from previous frames reprojected into the current view. Temporal accumulation means a static scene effectively gathers samples over time, converging while the player stands still.
+
+Machine learning pushed denoising further. Neural denoisers and upscalers, trained on pairs of noisy and clean renders, reconstruct a high-quality image from a low-resolution, low-sample input, inferring detail that classical filters would blur. Systems in the family of DLSS, FSR, and XeSS combine upscaling with ray reconstruction, letting a game trace rays at a fraction of the output resolution and still present a sharp result. The trade-offs are familiar to anyone who has seen the artifacts: ghosting behind fast-moving objects when history is reused too aggressively, shimmering on fine detail, and reflections that lag a frame behind reality. Denoising quality, as much as raw ray throughput, now decides whether ray tracing looks like a revelation or a compromise.
+
+## Where ray tracing is used, and what it costs
+
+Film and animation adopted path tracing first, because correctness mattered more than speed and render farms could spend hours per frame; the glass, water, and soft global illumination in modern animated features are largely path-traced. Games followed with hybrid approaches: rasterize the base scene, then spend a limited ray budget where fakes fail worst, reflections on water and vehicles, shadows in sunlit streets, ambient occlusion in corners. Fully path-traced game modes exist as technology showcases, rendering every effect with rays and leaning heavily on denoising and upscaling. Beyond entertainment, ray tracing serves architecture, where clients walk through unbuilt spaces with accurate daylight; automotive design, where paint and glass must be judged before a prototype exists; and scientific visualization, where light transport itself is the subject.
+
+The costs are real and worth stating plainly. Ray tracing demands more GPU power, more memory for acceleration structures, and more engineering than rasterization alone, and on modest hardware the frame rate penalty can outweigh the visual gain. Artists must also build scenes differently: materials need physical parameters, geometry that was hidden by rasterization tricks becomes visible in reflections, and levels need ray-tracing proxies so distant objects still appear in mirrors. None of this diminishes the direction of travel. Each hardware generation traces more rays per watt, denoisers extract more image from fewer samples, and techniques once reserved for film keep arriving in interactive form. The chrome kettle test, a scene full of mirrors, glass, and soft shadow, is exactly the test rasterization was never designed to pass, and ray tracing passes it by construction.
+
+<Callout title="Hybrid is the present, path tracing is the horizon" tone="green">
+Most real-time ray tracing today is hybrid: rasterization draws the scene, rays fix the effects fakes handle badly, and denoising hides the sample shortage. As hardware and reconstruction improve, the ray budget grows and the fakes retire one by one. Understanding the full path-traced ideal explains where each hybrid shortcut is heading.
+</Callout>
+
+## Frequently asked questions
+
+### What is the difference between ray tracing and rasterization?
+
+Rasterization projects triangles onto the screen and shades covered pixels, faking global effects like reflections and indirect light. Ray tracing casts rays from the camera into the scene, follows bounces for reflection, refraction, and shadows, and computes those effects from actual geometry. Rasterization is faster; ray tracing is more physically accurate.
+
+### What is a BVH and why does ray tracing need it?
+
+A bounding volume hierarchy organizes scene geometry into nested boxes. A ray tests boxes first and skips whole branches it misses, so it checks a few dozen triangles instead of millions. Without an acceleration structure like a BVH, ray tracing complex scenes would be far too slow for any use.
+
+### Why are ray-traced images noisy, and how is noise removed?
+
+Real-time renderers can only afford a few random light samples per pixel, so neighboring pixels disagree and the image sparkles with noise. Denoisers filter that noise using depth, normals, material data, motion vectors, and previous frames, while neural reconstruction and upscaling infer clean detail from sparse input.
+
+### What is path tracing?
+
+Path tracing is ray tracing extended to full light transport: rays bounce many times, sampling reflection, refraction, and diffuse scattering at each hit, and thousands of paths per pixel are averaged. It produces physically accurate global illumination and is standard in film, and increasingly available in games with denoising help.
+
+### Does ray tracing make games look better?
+
+Where reflections, glass, water, shadows, and indirect light matter, yes, often dramatically, because those effects come from the real scene instead of approximations. The benefit depends on implementation and hardware; a limited ray budget with poor denoising can look worse than well-crafted rasterized effects, so settings should match the GPU.
+
+### What hardware do I need for ray tracing?
+
+A GPU with dedicated ray-tracing acceleration, such as recent NVIDIA RTX, AMD Radeon RX, or Intel Arc cards, plus enough memory for acceleration structures. Software ray tracing exists but is much slower. For smooth frame rates, pair the GPU with denoising and upscaling features and choose ray-traced effects selectively.
+
+## Try these free tools
+
+Rendered images still need preparing for the web: modern formats, correct color, clean cutouts, and decoding embedded assets. These free MeridianParagon tools run in your browser:
+
+- [AVIF Converter](https://meridianparagon.com/avif-converter) — convert renders to AVIF for smaller files at high visual quality.
+- [WebP Converter](https://meridianparagon.com/webp-converter) — produce WebP versions that load fast while keeping reflections crisp.
+- [Color CMYK Pantone Converter](https://meridianparagon.com/color-cmyk-pantone-converter) — translate screen colors for print and brand matching.
+- [Transparent Background Maker](https://meridianparagon.com/transparent-background-maker) — cut rendered objects out cleanly for compositing and product shots.
+- [Base64 Image Decoder](https://meridianparagon.com/base64-image-decoder) — turn embedded Base64 image data back into a viewable file.
+
+Trace the light honestly, denoise wisely, and the chrome kettle finally reflects the room it sits in.
