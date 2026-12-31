@@ -167,6 +167,14 @@ import HowInvertedIndexesWork from './posts/how-inverted-indexes-work-search.mdx
 import HowHdmiDisplayPortWork from './posts/how-hdmi-and-displayport-work.mdx';
 import HowSmartphoneSensorsWork from './posts/how-smartphone-sensors-work-imu.mdx';
 import HowEbpfWorks from './posts/how-ebpf-works-linux-kernel.mdx';
+import HowBgpWorks from './posts/how-bgp-works-border-gateway-protocol.mdx';
+import HowLlmInferenceWorks from './posts/how-llm-inference-works-kv-cache-and-batching.mdx';
+import HowCpuCachesWork from './posts/how-cpu-caches-work-l1-l2-l3.mdx';
+import HowDistributedTransactionsWork from './posts/how-distributed-transactions-work-two-phase-commit.mdx';
+import HowMqttWorks from './posts/how-mqtt-works-iot-messaging.mdx';
+import HowHdrDisplaysWork from './posts/how-hdr-displays-and-tone-mapping-work.mdx';
+import HowDnsOverHttpsWorks from './posts/how-dns-over-https-and-dns-over-tls-work.mdx';
+import HowErrorCorrectionWorks from './posts/how-error-correction-works-reed-solomon.mdx';
 
 export type Category =
   | 'Artificial Intelligence'
@@ -1540,6 +1548,70 @@ export const posts: Post[] = [
     description: 'Verifier proofs, JIT compilation, maps, kprobes, tracepoints and XDP: running safe sandboxed programs inside the Linux kernel.',
     category: 'Programming', date: '2026-12-31', readTime: 14, author: AUTHOR,
     authorInitials: INITIALS, image: '/images/how-ebpf-works-linux-kernel.jpg', popular: 94, Content: HowEbpfWorks,
+  },
+  {
+    slug: 'how-bgp-works-border-gateway-protocol',
+    tags: ['BGP','autonomous systems','routing','AS path'],
+    title: 'How BGP Works: Autonomous Systems, AS Paths, Route Selection and Hijacks Explained',
+    description: 'eBGP and iBGP sessions, path attributes, best-path selection, RPKI and route hijacks: the protocol that stitches the internet together.',
+    category: 'Web Development', date: '2027-01-01', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-bgp-works-border-gateway-protocol.jpg', popular: 94, Content: HowBgpWorks,
+  },
+  {
+    slug: 'how-llm-inference-works-kv-cache-and-batching',
+    tags: ['LLM inference','KV cache','continuous batching','quantization'],
+    title: 'How LLM Inference Works: KV Cache, Continuous Batching, Quantization and Speculative Decoding Explained',
+    description: 'Prefill vs decode, KV cache memory, PagedAttention, continuous batching and speculative decoding: how chatbots serve tokens fast.',
+    category: 'Artificial Intelligence', date: '2027-01-01', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-llm-inference-works-kv-cache-and-batching.jpg', popular: 96, Content: HowLlmInferenceWorks,
+  },
+  {
+    slug: 'how-cpu-caches-work-l1-l2-l3',
+    tags: ['CPU cache','L1 L2 L3','cache line','coherence'],
+    title: 'How CPU Caches Work: L1, L2 and L3, Cache Lines, Associativity and Coherence Explained',
+    description: 'Cache lines, sets and associativity, hit rates, MESI coherence and false sharing: why memory layout decides program speed.',
+    category: 'Systems & Hardware', date: '2027-01-01', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-cpu-caches-work-l1-l2-l3.jpg', popular: 93, Content: HowCpuCachesWork,
+  },
+  {
+    slug: 'how-distributed-transactions-work-two-phase-commit',
+    tags: ['distributed transactions','two-phase commit','saga','outbox'],
+    title: 'How Distributed Transactions Work: Two-Phase Commit, Sagas, Outbox Pattern and Exactly-Once Explained',
+    description: 'Prepare and commit votes, coordinator failure, sagas with compensation, the transactional outbox and idempotency keys explained.',
+    category: 'Data & Databases', date: '2027-01-01', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-distributed-transactions-work-two-phase-commit.jpg', popular: 92, Content: HowDistributedTransactionsWork,
+  },
+  {
+    slug: 'how-mqtt-works-iot-messaging',
+    tags: ['MQTT','IoT','publish subscribe','QoS'],
+    title: 'How MQTT Works: Publish-Subscribe, QoS Levels, Retained Messages and IoT Messaging Explained',
+    description: 'Topics and wildcards, QoS 0 1 2, retained messages, last will and session state: lightweight messaging for constrained devices.',
+    category: 'Web Development', date: '2027-01-01', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-mqtt-works-iot-messaging.jpg', popular: 91, Content: HowMqttWorks,
+  },
+  {
+    slug: 'how-hdr-displays-and-tone-mapping-work',
+    tags: ['HDR','tone mapping','PQ curve','peak brightness'],
+    title: 'How HDR Displays and Tone Mapping Work: Peak Brightness, PQ Curve, Dynamic Metadata and Gamut Explained',
+    description: 'PQ and HLG curves, static vs dynamic metadata, local dimming and tone mapping: fitting 10000-nit masters onto real screens.',
+    category: 'Systems & Hardware', date: '2027-01-01', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-hdr-displays-and-tone-mapping-work.jpg', popular: 92, Content: HowHdrDisplaysWork,
+  },
+  {
+    slug: 'how-dns-over-https-and-dns-over-tls-work',
+    tags: ['DNS over HTTPS','DNS over TLS','encrypted DNS','privacy'],
+    title: 'How DNS over HTTPS and DNS over TLS Work: Encrypted DNS, Privacy, SNI and Resolver Trust Explained',
+    description: 'DoH vs DoT vs plain DNS, on-path observers, ECH and SNI, and the resolver trust trade-off behind encrypted DNS.',
+    category: 'Cybersecurity', date: '2027-01-01', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-dns-over-https-and-dns-over-tls-work.jpg', popular: 93, Content: HowDnsOverHttpsWorks,
+  },
+  {
+    slug: 'how-error-correction-works-reed-solomon',
+    tags: ['Reed-Solomon','error correction','parity','QR codes'],
+    title: 'How Error Correction Works: Reed-Solomon Codes, Parity, Erasures and Why QR Codes Survive Damage Explained',
+    description: 'Polynomials over finite fields, parity symbols, erasure decoding and interleaving: rebuilding data from damaged pieces.',
+    category: 'Programming', date: '2027-01-01', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-error-correction-works-reed-solomon.jpg', popular: 92, Content: HowErrorCorrectionWorks,
   },
 ];
 
