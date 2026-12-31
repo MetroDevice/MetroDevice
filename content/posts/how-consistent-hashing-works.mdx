@@ -1,0 +1,142 @@
+import { Callout } from '@/components/Callout';
+
+Imagine you run a cache spread across ten servers, and you need every request for a given key to land on the same server so the cached value is actually there. The obvious approach — hash the key, take the remainder modulo the number of servers — works beautifully until the day you add an eleventh server or one machine dies. Suddenly the modulus changes, nearly every key maps to a different server, your cache is effectively empty, and a thundering herd of requests slams your database at the worst possible moment. Consistent hashing, invented in 1997 by David Karger and colleagues at MIT, is the elegant fix for exactly this problem. It is the idea underneath Amazon Dynamo, Apache Cassandra, content delivery networks, and countless distributed caches and databases. This guide explains how the hash ring works, why virtual nodes matter, how replication and bounded loads build on the basic idea, and how consistent hashing compares with its modern rivals.
+
+![Illustration of a hash ring with server nodes and data keys placed around a circle, arrows showing keys mapping clockwise to the next server](/images/how-consistent-hashing-works.jpg)
+
+## The modulo hashing problem
+
+Start with the naive scheme, because its failure is instructive. With N servers numbered 0 to N-1, you place a key on server hash(key) mod N. Lookups are fast, distribution is even, and no coordination is needed: any client can compute the destination alone. The scheme's weakness appears only when N changes. Going from 10 servers to 11 does not move one eleventh of the keys, as intuition suggests; because the modulus itself changed, the remainder of almost every hash changes too. In expectation, only about 1/11 of keys stay where they were, and the other ten elevenths must move. For a cache, that means a near-total loss of cached data. For a sharded database, it means an enormous, risky data migration triggered by the routine act of adding capacity.
+
+What we actually want is a placement scheme with a gentler property: when a server joins or leaves, only roughly the fraction of keys that must move — about 1/N of them — actually moves, and every other key stays exactly where it was. That property is the entire point of consistent hashing, and achieving it requires abandoning the idea that servers are numbered slots and thinking geometrically instead.
+
+<Callout title="The one-sentence summary" tone="blue">
+Consistent hashing places both servers and keys on the same circular hash space, so each key belongs to the next server clockwise; adding or removing a server only remaps the keys in the arc that server takes over or gives up.
+</Callout>
+
+## The hash ring: servers and keys on one circle
+
+Consistent hashing begins by choosing a hash function whose output can be treated as points on a circle — say, the integers from 0 to 2^32-1, with the top wrapping back around to zero. This circle is the hash ring. Each server is placed on the ring by hashing its name or address, giving it a position. Each key is placed on the ring by hashing the key. A key then belongs to the first server encountered walking clockwise from the key's position. If the walk passes the end of the range, it wraps to the beginning, which is what makes the space a ring rather than a line.
+
+Lookup is therefore a simple procedure: hash the key, find the next server position at or after that hash, and contact that server. Implementations keep server positions in a sorted structure so the search is a binary search, logarithmic in the number of positions. No central coordinator is needed, provided every client agrees on the set of servers and the hash function — an assumption whose practical difficulties we will return to later.
+
+The magic is in what happens when membership changes. When a new server joins at some position on the ring, it takes over only the keys in the arc between its predecessor and itself: keys that previously belonged to the next server clockwise, and now belong to the newcomer. Every other key's clockwise walk still ends at the same server as before. Removing a server is symmetric: its keys fall to the next server clockwise, and nothing else moves. In expectation, a joining or leaving server affects about 1/N of the keyspace — the minimum possible, since the new server must end up holding roughly its fair share. Compare that with modulo hashing, where the same event remapped nearly everything.
+
+## Virtual nodes: fixing balance and heterogeneity
+
+The basic ring has a statistical flaw. With one position per server, the arcs between neighbouring servers vary randomly in size, so some servers own far more of the ring than others. With a handful of servers, the imbalance can be severe: one machine might hold twice the data of another purely by luck of where its hash landed. Worse, when a server leaves, all of its keys fall onto a single successor, spiking that one machine's load.
+
+Virtual nodes — usually shortened to vnodes — fix both problems. Instead of one ring position per physical server, each server claims many positions, typically by hashing variations of its name such as server-a-0, server-a-1, and so on up to a hundred or more. The ring now holds hundreds or thousands of positions, and the law of large numbers smooths the arcs: each physical server's total share concentrates tightly around its fair fraction. When a server leaves, its many small arcs scatter across many different successors, so the extra load is spread across the whole cluster instead of crushing one neighbour. When a server joins, it likewise takes small slices from many existing servers, spreading the data-transfer work.
+
+Vnodes also provide a natural dial for heterogeneous hardware. A server with twice the memory or disk of the others simply claims twice as many virtual nodes and receives roughly twice the share of keys. This weighted placement is far harder to express in modulo schemes, and it is one reason production systems such as Cassandra expose the number of tokens per node as a primary tuning knob. The cost is modest: more positions to store and search, and more, smaller data movements during rebalancing — a trade almost every real system gladly makes.
+
+| Property | Modulo hashing | Consistent hashing with vnodes |
+| --- | --- | --- |
+| Keys moved when a server joins | Nearly all of them | About 1/N, the minimum possible |
+| Load balance with few servers | Even, by construction | Even in expectation, tightened by many vnodes |
+| Effect of a server leaving | Almost every key remaps | Its arcs scatter to many successors |
+| Weighted servers | Awkward | Natural: more vnodes, larger share |
+| Lookup cost | One hash and a modulo | One hash and a binary search |
+| Client state needed | Server count | Full ring membership |
+
+## Replication on the ring: Dynamo and Cassandra
+
+Placement alone does not give durability; if the one server holding a key dies, the key is gone. Distributed databases therefore replicate each key to several servers, and the ring makes this natural: store the key on the first server clockwise, and also on the next distinct physical servers after it, until the replication factor is met. This is the design Amazon described in the Dynamo paper, which powered the shopping cart service and influenced a generation of systems, and it is how Apache Cassandra places data using its token ring.
+
+Replication on a ring interacts beautifully with membership change. When a server joins, it takes over arcs from its successors and receives copies of the relevant keys, while the previous holders can drop theirs once the new replica is established. Reads and writes can also use quorum rules — requiring, for example, a majority of replicas to acknowledge a write and a majority to answer a read — so the system keeps working through failures and network partitions. The ring itself does not provide those consistency guarantees, but it provides the stable, minimally-disruptive placement that makes them practical. Preference lists, hinted handoff, and read repair, all described in the Dynamo literature, are refinements layered on top of the same circular geometry.
+
+## Bounded loads: when fair shares are not fair enough
+
+Even with vnodes, consistent hashing balances the keyspace, not the actual load. Real workloads are skewed: a celebrity's profile, a viral product, or a single hot partition key can attract orders of magnitude more requests than average, and whichever server owns that key suffers regardless of how fairly the ring was divided. A 2017 paper from Google, by Vahab Mirrokni and colleagues, addressed this with consistent hashing with bounded loads. Each server declares a capacity slightly above its fair share — say, 25 percent headroom — and when a key's primary server is already at capacity, the key spills clockwise to the next server with room. Lookups then need to check a small number of candidates, but the result is a hard guarantee that no server exceeds its bound while the system as a whole has spare capacity.
+
+<Callout title="Balance of keys is not balance of load" tone="amber">
+Consistent hashing equalises how much of the hash space each server owns. It cannot know that one key will be requested a million times more often than another. Always pair ring placement with monitoring for hot keys and hot partitions, especially in caches and databases where a single viral key can saturate one machine.
+</Callout>
+
+## Consistent hashing versus rendezvous and jump hashing
+
+Consistent hashing is the best-known answer to the placement problem, but not the only one, and the alternatives clarify its trade-offs. Rendezvous hashing, also called highest random weight or HRW hashing, scores every server for a given key by hashing the key together with the server name, and picks the server with the highest score. Adding or removing a server only affects keys for which that server was, or becomes, the winner — the same minimal-remapping property — and weighted servers are easy to support. The cost is lookup time linear in the number of servers, since every candidate must be scored, although optimisations exist for large clusters. HRW is popular in storage systems and load balancers where server counts are modest and simplicity wins.
+
+Jump consistent hash, published by Google in 2014, takes a different approach: an algorithm that, given a key and a number of buckets, computes the bucket directly with a handful of arithmetic operations and no stored ring at all. It is extremely fast, perfectly balanced, and moves the minimum number of keys when the bucket count grows. Its limitation is that buckets are numbered and can only be added or removed at the end of the sequence; removing an arbitrary middle server, or weighting servers differently, is not naturally supported. Where the fleet is homogeneous and grows by appending — some storage and sharding systems fit this exactly — jump hash is hard to beat. Where servers are heterogeneous, come and go arbitrarily, and need replication lists, the ring's flexibility still earns its keep.
+
+## Where consistent hashing is used
+
+Once you know the pattern, you see it everywhere. Distributed caches such as memcached clusters use consistent hashing on the client so that adding a cache node does not flush the entire cache. Content delivery networks use variants of it to map content to edge servers, balancing locality against load. Databases including Cassandra, ScyllaDB, DynamoDB's intellectual ancestors, and Riak place partitions on a token ring. Load balancers use it for session persistence, pinning a client's requests to one backend while surviving backend changes gracefully. Even peer-to-peer systems such as BitTorrent's distributed hash table and the Chord protocol are, at heart, hash rings with routing layered on top, mapping keys to the next node clockwise in a shared identifier space.
+
+## Implementation sketch and failure modes
+
+A minimal implementation needs a sorted list of vnode positions, a mapping from position to server, and a binary search. Here is the essence in Python:
+
+```python
+import bisect
+import hashlib
+
+class ConsistentHash:
+    def __init__(self, nodes, vnodes=150):
+        self.vnodes = vnodes
+        self.ring = []          # sorted list of positions
+        self.owner = {}         # position -> node name
+        for node in nodes:
+            self.add(node)
+
+    def _hash(self, text):
+        digest = hashlib.md5(text.encode()).hexdigest()
+        return int(digest[:8], 16)
+
+    def add(self, node):
+        for i in range(self.vnodes):
+            pos = self._hash(f"{node}#{i}")
+            bisect.insort(self.ring, pos)
+            self.owner[pos] = node
+
+    def remove(self, node):
+        for i in range(self.vnodes):
+            pos = self._hash(f"{node}#{i}")
+            self.ring.remove(pos)
+            del self.owner[pos]
+
+    def get(self, key):
+        pos = self._hash(key)
+        idx = bisect.bisect(self.ring, pos) % len(self.ring)
+        return self.owner[self.ring[idx]]
+```
+
+Real systems add the hard parts around this core. Membership must be disseminated consistently, or two clients with different views of the ring will send the same key to different servers — gossip protocols and consensus-backed configuration services exist largely to solve this. The hash function must be uniform and identical everywhere; a weak hash that clusters positions will unbalance the ring no matter how many vnodes you add. Failure detection matters too: removing a server too eagerly during a network blip triggers needless data movement, while removing it too slowly leaves requests flowing to a dead machine, so systems layer health checks, hinted handoff, and repair processes over the ring. And as noted, hot keys remain a workload problem that placement alone cannot solve.
+
+## Frequently asked questions
+
+### Why not just use hash(key) mod N?
+
+Because changing N changes almost every key's destination, even though only a small fraction of keys needed to move. For a cache that means losing nearly all cached data whenever you scale; for a database it means a massive migration. Consistent hashing moves only about 1/N of keys when a server joins or leaves, which is the theoretical minimum.
+
+### How many virtual nodes should each server have?
+
+Enough that balance is tight but management overhead stays small. Values between 100 and 256 vnodes per physical server are common in production systems. More vnodes smooth the distribution and spread rebalancing work more widely, at the cost of larger routing tables and more, smaller data movements when membership changes.
+
+### Does consistent hashing guarantee even load?
+
+No. It guarantees that each server owns a roughly equal share of the hash space, assuming a good hash function and enough vnodes. Actual load also depends on key popularity, and a single hot key can overload its owner. Bounded-load variants, hot-key caching, and key splitting address that separate problem.
+
+### How does replication work with a hash ring?
+
+A key is stored on the first server clockwise from its position and on the next distinct physical servers after it, up to the replication factor. This is the approach used by Dynamo-style systems and Cassandra. When membership changes, replicas shift gradually as arcs change hands, rather than all at once.
+
+### What is the difference between consistent hashing and rendezvous hashing?
+
+Both move the minimum number of keys when servers change. Consistent hashing places servers on a ring and finds the next one clockwise with a binary search, which scales to many servers and supports replication lists naturally. Rendezvous (HRW) hashing scores every server for each key and picks the highest score, which is simpler and handles weights easily but costs time proportional to the number of servers per lookup.
+
+### Where is consistent hashing used in practice?
+
+In distributed caches, CDN request routing, load balancer session persistence, peer-to-peer hash tables, and Dynamo-style databases such as Cassandra and Riak. Anywhere many participants must agree on where a key belongs without a central coordinator, and where servers join and leave without reshuffling all the data, the hash ring is a leading candidate.
+
+## Try these free tools
+
+Working with distributed data means generating test keys, sizing payloads, and converting configuration between formats — these free MeridianParagon tools help with exactly that:
+
+- [Fake Data Generator](https://meridianparagon.com/fake-data-generator) — generate realistic test records to check how evenly your keys spread across the ring.
+- [Data Size Converter](https://meridianparagon.com/data-size-converter) — convert between bytes, megabytes, and gigabytes when estimating per-node storage shares.
+- [ULID and NanoID Generator](https://meridianparagon.com/ulid-nanoid-generator) — create unique identifiers whose distribution you can hash and place on a ring.
+- [Subnet Calculator](https://meridianparagon.com/subnet-calculator) — plan the network ranges your cluster nodes will live in before they join the ring.
+- [JSON to YAML](https://meridianparagon.com/json-to-yaml) — convert cluster configuration between JSON and YAML when tooling expects the other format.
+
+Consistent hashing endures because it turns a disruptive global reshuffle into a small, local adjustment. Put servers and keys on the same circle, let each key belong to the next server clockwise, add virtual nodes for balance, and replicate along the ring for durability — and your system can grow, shrink, and survive failures while disturbing as little data as physics allows.

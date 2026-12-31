@@ -1,0 +1,130 @@
+import { Callout } from '@/components/Callout';
+
+Every product team eventually faces the same argument: one person is sure the new checkout page will lift conversions, another is sure it will confuse customers, and both can find data to support themselves. A/B testing exists to settle that argument honestly. By randomly splitting users between the current experience (the control) and a changed experience (the treatment), then comparing outcomes, a well-run experiment turns opinion into evidence about cause and effect. The mechanics look simple — flip a coin per user, count conversions, check significance — but almost everything that makes A/B testing trustworthy lives in the details: how randomization is assigned, how large the test must be before it starts, why checking results early quietly destroys your error rates, and how to tell a real effect from novelty, sample-ratio problems, and plain noise. This guide explains how A/B testing actually works, from hypothesis and metrics through randomization, sample size, p-values, sequential testing, variance reduction, and the situations where experiments fail and other methods serve better.
+
+![Illustration of website visitors split into two groups viewing different page designs, with conversion charts and a statistical significance gauge](/images/how-ab-testing-works.jpg)
+
+## Start with a hypothesis and a metric that matters
+
+An experiment is a question made precise. Before any traffic is split, write down the hypothesis in a falsifiable form: changing the primary call to action from "Buy now" to "Add to cart" will increase completed purchases per visitor, because the softer wording reduces commitment anxiety. Then choose the Overall Evaluation Criterion, OEC — the single primary metric that decides ship or no-ship, ideally tied to real value such as revenue per user, completed orders per visitor, or retained subscribers. Choosing one primary metric in advance matters because a test that measures fifty things will always find a few that moved by chance, and picking the flattering one afterward is self-deception dressed as analysis.
+
+Also define guardrail metrics — latency, errors, unsubscribes, refunds — that must not degrade, and pre-register the hypothesis, primary metric, sample size, and decision rule before launch.
+
+## Randomization: the coin flip that creates causality
+
+Random assignment is the engine of the whole method. Because each user is assigned to control or treatment by chance, the two groups are comparable in expectation on everything: age, intent, device, traffic source, and the confounders you did not think of. Any systematic difference in outcomes can then be attributed to the treatment rather than to who happened to show up. This is what observational comparisons, such as before-versus-after launches, can never guarantee, because traffic mix, seasonality, and marketing campaigns change at the same time as the release.
+
+In practice, assignment is usually deterministic hashing rather than a fresh coin flip on every page view. A stable user identifier — an account ID, a cookie ID, or a device ID — is combined with an experiment-specific salt and hashed; the hash, mapped into a range, decides the bucket. Deterministic assignment keeps a user in the same variant across visits, which is essential for a coherent experience and correct analysis, and the salt ensures assignments across different experiments are independent rather than the same users always landing in treatment. The randomization unit must match the analysis unit: if you randomize by user but analyze by session, sessions from the same user are correlated and your standard errors will be too small. Choose the unit to fit the question — user for most product changes, session for some interface tests, and cluster-level units such as geographic regions when users interact with each other.
+
+## Sample size, power, and minimum detectable effect
+
+The most common reason A/B tests disappoint is that they were never capable of detecting the effect they were looking for. Three quantities govern this. Statistical power is the probability of detecting an effect of a given size if it is real; 80 percent is the conventional target. The significance level, alpha, is the false-positive rate you accept, conventionally 5 percent. The minimum detectable effect, MDE, is the smallest improvement that would change your decision. Given a baseline conversion rate, these determine the required sample size per variant.
+
+A worked example makes the scale concrete. Suppose your checkout converts at 10 percent of visitors, and a relative lift of 5 percent — from 10.0 to 10.5 percent, half a percentage point — would justify shipping. Detecting so small an absolute difference with 80 percent power at a 5 percent significance level requires roughly 58,000 visitors per variant. If you instead only care about a 20 percent relative lift, to 12 percent, the requirement falls to about 3,800 per variant. The relationship is brutal and quadratic: halving the MDE roughly quadruples the sample. This is why mature experimentation programs obsess over traffic allocation and test duration, and why a site with 500 visitors a day cannot meaningfully test small conversion tweaks — it would need months per test, during which the world changes underneath it.
+
+<Callout title="Power before launch, not excuses after" tone="blue">
+Compute the required sample size before starting, from your baseline rate and the smallest effect you would act on. If the traffic cannot deliver that sample in a reasonable time, change the question: test a bolder variant, use a more sensitive metric, or accept that this decision will be made on judgment rather than experiment.
+</Callout>
+
+## P-values and confidence intervals, correctly understood
+
+The p-value is the most quoted and most misunderstood number in experimentation. It is the probability of seeing a difference at least as large as the one observed if the treatment truly had no effect. It is not the probability that the treatment works, nor the probability that the result is due to chance, and a p-value of 0.03 does not mean there is a 97 percent chance the lift is real. Small p-values say the data would be surprising under the no-effect assumption; how much you should believe the effect also depends on how plausible it was beforehand and how the test was run.
+
+Confidence intervals are usually more useful for decisions. A 95 percent confidence interval for the lift, say +0.2 to +1.1 percentage points, tells you the range of effects compatible with the data and whether even the pessimistic end justifies shipping. It also exposes the difference between "no significant effect" and "no effect": an interval from -2 to +3 points is inconclusive, while an interval from -0.05 to +0.05 is strong evidence the change does nothing. Report effect sizes with intervals, not just significance stars, and decisions get better immediately.
+
+## The peeking problem and sequential testing
+
+Checking results daily and stopping as soon as p drops below 0.05 feels diligent and quietly invalidates the test. Each look is another chance for random noise to cross the threshold, so the true false-positive rate climbs far above the nominal 5 percent — with continuous peeking it can exceed 20 or 30 percent. The fix is either discipline, deciding the sample size in advance and analyzing once at the end, or statistics designed for repeated looks.
+
+Sequential testing methods adjust the significance threshold over time so that early stopping remains valid. Alpha-spending approaches, such as O'Brien-Fleming boundaries, demand extremely strong evidence early and relax toward the usual threshold at the planned end. Always-valid inference and sequential probability ratio tests provide p-values and intervals that remain correct whenever you look, at some cost in power. Modern experimentation platforms increasingly bake these in, showing "always valid" results that teams can monitor safely for guardrail breaches while still trusting the final call.
+
+## Reducing variance: CUPED and friends
+
+Sample size is expensive, so good programs squeeze more signal from the same traffic. The best-known technique is CUPED, Controlled-experiment Using Pre-Experiment Data. If each user's behavior before the experiment correlates with their behavior during it — and for metrics like revenue or engagement it strongly does — you can subtract a multiple of the pre-experiment value from the outcome, removing a chunk of variance that has nothing to do with the treatment. The treatment effect estimate stays unbiased because assignment is random, but its standard error shrinks, which is equivalent to running a larger test for free. Variance reductions of 20 to 50 percent are common for revenue metrics, translating directly into shorter tests or smaller detectable effects. Stratification and regression adjustment serve the same goal.
+
+## Novelty, primacy, and other ways users fool you
+
+Users react to change itself, not only to the change's quality. Novelty effects inflate early engagement with anything new and different, then fade; primacy effects do the opposite, as users habituated to the old design stumble at first and improve as they learn. A two-day test can crown a novelty spike that evaporates, or kill a genuinely better design during its awkward first week. Running long enough for behavior to settle, examining results by user tenure and by days since first exposure, and being skeptical of effects that decay steadily all help. Segment analysis needs the same skepticism: slicing results by browser, country, device, and new-versus-returning users will always produce a segment that "loved it" by chance. Pre-specify the segments you will examine, or treat post-hoc segments as hypotheses for the next test rather than conclusions from this one.
+
+## Sample ratio mismatch and data quality checks
+
+Before believing any result, check that the split actually happened as intended. If you allocated 50/50 but observe 48.2/51.8 with a hundred thousand users, something is wrong: a redirect dropping users, a bot filter applied unevenly, a logging bug, or assignment code that behaves differently across browsers. This is sample ratio mismatch, SRM, and it invalidates the experiment because the groups are no longer comparable. A chi-square test on the observed counts is the standard check, and serious platforms run it automatically and flag tests that fail. Other quality checks include verifying that pre-experiment metrics match between groups, that instrumentation fires identically in both variants, and that no other launch contaminated one arm. More experiments are ruined by implementation bugs than by statistics, so these checks deserve their reputation as the first thing experienced analysts look at.
+
+<Callout title="If the split is wrong, nothing else matters" tone="amber">
+A significant result from a test with sample ratio mismatch is not a result at all. Fix the assignment or logging bug and rerun. Shipping on SRM-contaminated data is how teams confidently launch changes that never worked.
+</Callout>
+
+## Multiple comparisons and false discoveries
+
+Every additional metric, variant, and segment you test multiplies the chance of a false positive somewhere. With twenty independent metrics at a 5 percent level, the probability that at least one looks significant by chance is about 64 percent. Corrections such as Bonferroni and Holm control the family-wise error rate conservatively; false discovery rate procedures, such as Benjamini-Hochberg, are gentler and often more appropriate when scanning many metrics. The structural defenses matter more: one pre-registered primary metric and treating the rest as exploratory. Picking the best of many variants also inflates its estimated effect — the winner's curse — so confirm surprising winners with a follow-up test.
+
+## Bayesian and frequentist approaches
+
+Most A/B testing is frequentist: p-values, confidence intervals, fixed error rates over repeated experiments. Bayesian methods instead compute a posterior distribution for the lift given the data and a prior, answering questions like "what is the probability treatment beats control, and by how much might we lose if we ship?" Decision-makers often find that framing more natural, and Bayesian setups handle sequential monitoring and multi-armed bandits gracefully. Neither framework rescues a broken randomization or an underpowered test, and with weak priors and large samples they usually agree. The practical differences are in interpretation, stopping behavior, and how prior knowledge is incorporated.
+
+| Aspect | Frequentist | Bayesian |
+| --- | --- | --- |
+| Core output | P-value, confidence interval | Posterior distribution, probability treatment is better |
+| Interpretation | Error rates over repeated experiments | Direct probability statements about this effect |
+| Prior knowledge | Not formally used | Explicit prior, updated by data |
+| Early stopping | Invalid without sequential corrections | Natural with posterior monitoring, with care |
+| Typical decision rule | Ship if p below alpha and effect is meaningful | Ship if expected loss of shipping is acceptably small |
+| Weakness | P-values widely misread; peeking breaks guarantees | Results depend on prior choice; computation heavier |
+
+A small code sketch shows the deterministic assignment and a two-proportion test at the heart of many implementations:
+
+```python
+import hashlib
+import math
+
+def assign(user_id, experiment_salt, treatment_share=0.5):
+    key = (experiment_salt + ":" + str(user_id)).encode()
+    bucket = int(hashlib.md5(key).hexdigest()[:8], 16) / 0xFFFFFFFF
+    return "treatment" if bucket < treatment_share else "control"
+
+def two_proportion_z(x1, n1, x2, n2):
+    p1, p2 = x1 / n1, x2 / n2
+    pooled = (x1 + x2) / (n1 + n2)
+    se = math.sqrt(pooled * (1 - pooled) * (1 / n1 + 1 / n2))
+    return (p2 - p1) / se  # compare against ~1.96 for alpha = 0.05
+```
+
+A successful test is not a launch; it is evidence. Prudent teams ramp exposure gradually — 1 percent, 5 percent, 25 percent, 50 percent, then full — watching guardrails, infrastructure load, and error budgets at each step, because effects at small scale can differ at full scale when caches, recommendation systems, or support queues feel the change. Keep a holdout where feasible: a small group kept on the old experience for weeks or months measures the cumulative, long-term effect that short tests miss, including slow-moving outcomes like retention and churn. Record decisions in an experiment registry so the team stops re-testing the same ideas.
+
+## When A/B testing fails
+
+Experiments have limits. Network effects break independence: in social or marketplace products, treating one user changes control users' experience, so cluster or geo randomization is needed. Low traffic makes small effects undetectable, rare or long-term outcomes may never accumulate enough events, and some changes — pricing with fairness constraints, a rebrand — cannot be randomized at all. Then quasi-experimental methods such as difference-in-differences and synthetic controls give weaker but useful evidence.
+
+## Frequently asked questions
+
+### How long should an A/B test run?
+
+Long enough to reach the precomputed sample size and to cover at least one, preferably two, full weekly cycles. Ending early because results look significant inflates false positives unless you use sequential methods, and running far beyond the plan wastes traffic that other tests could use. Decide duration from power calculations before launch.
+
+### What does statistical significance actually mean?
+
+It means the observed difference would be unusual if the treatment had no effect, at the threshold you chose, conventionally a p-value below 0.05. It does not measure the size or importance of the effect, and it does not give the probability that the treatment works. Pair significance with the effect estimate and confidence interval before deciding.
+
+### Why did my test show a lift that disappeared after launch?
+
+Common causes include novelty effects fading, peeking and early stopping on a lucky fluctuation, sample ratio mismatch, a winner's-curse overestimate from picking the best of many variants, and the full-launch population differing from the test population. Holdouts and post-launch monitoring catch these discrepancies and calibrate future expectations.
+
+### Can I test on a low-traffic website?
+
+Yes, but only for large effects or sensitive metrics. With a few hundred visitors a day, detecting a 5 percent relative conversion lift is unrealistic; test bolder changes, use engagement metrics with more events per user, run longer, or rely on qualitative research and usability testing for smaller decisions.
+
+### Should I use Bayesian or frequentist analysis?
+
+Either can be sound; choose based on your platform and team's fluency. Bayesian outputs, such as the probability treatment beats control and expected loss, often communicate better to decision-makers. Frequentist methods with proper sequential corrections are equally rigorous. Broken randomization and underpowered designs ruin both.
+
+## Try these free tools
+
+Planning and analyzing an experiment involves quick calculations and clean campaign links; these free MeridianParagon utilities help with the supporting work.
+
+- [Standard Deviation Calculator](https://meridianparagon.com/standard-deviation-calculator) — Compute variability for your metric data when estimating variance and planning sample sizes.
+- [Random Number Generator](https://meridianparagon.com/random-number-generator) — Generate random values for simulations, sampling checks, and quick randomization sanity tests.
+- [UTM Link Builder](https://meridianparagon.com/utm-link-builder) — Build tagged campaign URLs so experiment traffic sources stay cleanly separated in analytics.
+- [Keyword Density Checker](https://meridianparagon.com/keyword-density-checker) — Check how often key terms appear when testing alternative landing page copy.
+- [SERP Preview](https://meridianparagon.com/serp-preview) — Preview how title and description variants will appear in search results before you test them.
+
+A/B testing earns its authority not from dashboards but from discipline: a sharp hypothesis, honest randomization, a sample size chosen before the data arrives, restraint about peeking, and skepticism toward your own favorite result. Run tests that way and the method quietly transforms product development, replacing the loudest opinion in the room with measured cause and effect.

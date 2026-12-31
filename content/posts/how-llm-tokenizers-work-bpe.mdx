@@ -1,0 +1,135 @@
+import { Callout } from '@/components/Callout';
+
+Ask a large language model how many times the letter "r" appears in "strawberry" and, famously, it may answer two instead of three. Ask it to reverse a word or count characters and similar stumbles appear — not because the model is unintelligent, but because it never sees letters at all. Before text reaches a language model, a tokenizer chops it into tokens: chunks that might be whole common words, word fragments, punctuation, or pieces of code, each mapped to an integer ID from a fixed vocabulary. The model reads, reasons over, and generates those IDs. Almost everything puzzling about LLMs — why context windows fill faster in some languages, why bills depend on invisible units, why rare strings make models behave strangely — traces back to this unglamorous preprocessing step. This guide explains why subwords won, how byte-pair encoding learns its merges, how WordPiece, Unigram, and SentencePiece differ, what byte-level encoding changed, and how vocabulary size, special tokens, and training data shape what a model can and cannot do well.
+
+![Illustration of a sentence being split into colored subword tokens, each mapped to a numeric ID before entering a neural network](/images/how-llm-tokenizers-work-bpe.jpg)
+
+## Why models do not read characters or words
+
+A neural network consumes numbers, so text must become integers from a vocabulary. The obvious granularities both fail. Character-level tokenization gives a tiny vocabulary and no unknowns, but sequences become very long, attention cost grows with length, and the model must learn spelling, morphology, and meaning from single letters. Word-level tokenization gives short, meaningful units, but the vocabulary explodes — English alone has hundreds of thousands of forms — and anything unseen collapses into a useless unknown token. A model that never saw your surname could not read or write it.
+
+Subword tokenization is the compromise that won. Common words stay whole, rare words split into familiar fragments, and any string can be assembled from pieces, so there are no true unknowns. The word "tokenization" might become "token", "ization"; an invented name splits into syllable-like chunks the model can still process and reproduce. Sequences stay reasonably short, vocabularies stay in the tens or hundreds of thousands, and frequent patterns get their own dedicated embeddings. Nearly every modern LLM — GPT, Claude, Llama, Gemini — uses some flavor of subword tokenizer, and the differences between them explain a surprising amount of their behavior.
+
+| Granularity | Vocabulary size | Sequence length | Unknown words | Main weakness |
+| --- | --- | --- | --- | --- |
+| Characters | Hundreds | Very long | None | Slow, must learn spelling from scratch |
+| Words | Hundreds of thousands+ | Short | Constant problem | Huge embedding table, brittle |
+| Subwords (BPE etc.) | 30k–250k | Moderate | None with byte fallback | Arbitrary splits, letter blindness |
+| Raw bytes | 256 | Longest | None | Long sequences, research-stage for LLMs |
+
+## Byte-pair encoding: learning merges from data
+
+Byte-pair encoding, or BPE, began as a data-compression algorithm in 1994 and was adapted for neural machine translation by Sennrich and colleagues in 2016. Training is disarmingly simple. Start with a base alphabet of symbols — originally characters — and split a large text corpus into words represented as symbol sequences, often with an end-of-word marker. Then repeat one operation thousands of times: find the most frequent adjacent pair of symbols in the corpus, merge it into a new symbol, add that symbol to the vocabulary, and record the merge rule in order. Early merges capture things like "t" + "h" becoming "th"; later merges build "the", "ing", "tion", and eventually whole frequent words. Training stops when the vocabulary reaches its target size, and the ordered merge list is the tokenizer.
+
+Encoding new text replays the merges in learned order: start from base symbols, repeatedly apply the highest-priority (earliest learned) merge present, until no rule applies. A miniature example shows the flavor:
+
+```text
+Corpus words (with frequencies):
+  low x5, lower x2, newest x6, widest x3
+
+Initial symbols: l o w </w>, l o w e r </w>, n e w e s t </w>, w i d e s t </w>
+
+Most frequent pair: "e" + "s" (9 times)  -> merge to "es"
+Next: "es" + "t" (9)                    -> merge to "est"
+Next: "l" + "o" (7)                     -> merge to "lo"
+Next: "lo" + "w" (7)                    -> merge to "low"
+... continuing until the vocabulary budget runs out
+```
+
+Two properties follow. Token boundaries reflect frequency in the training corpus, not linguistic truth: splits can look arbitrary, and the same word may tokenize differently with capitalization, a preceding space, or punctuation, because " the", "the", and "The" are different symbol sequences competing for merges. And the tokenizer is frozen before model training begins, so if it was trained mostly on English web text, its merges serve English beautifully and other languages awkwardly — a decision baked in before the model sees a single example.
+
+<Callout title="Tokens are frequency artifacts" tone="blue">
+A token boundary does not mark a syllable, a morpheme, or a unit of meaning. It marks a string that occurred often enough in the tokenizer's training data to earn a merge. Remembering this explains most tokenizer weirdness, from odd splits to language inequality.
+</Callout>
+
+## The tokenizer family: WordPiece, Unigram, SentencePiece
+
+BPE has close relatives. WordPiece, used by BERT, also merges greedily but picks each merge by likelihood gain rather than raw pair frequency, marking continuation pieces with a `##` prefix, so "tokenization" might become "token", "##ization". The Unigram algorithm runs in reverse: start with a huge candidate vocabulary, then prune tokens whose removal least increases corpus loss under a probabilistic model, leaving encoding to choose the most probable segmentation. SentencePiece is a framework that treats text as a raw stream — spaces become a visible symbol, often ▁ — so it needs no language-specific pre-tokenization and suits Chinese and Japanese; it can train BPE or Unigram models, and Llama uses it, while GPT models use byte-level BPE. For users the differences are modest; for builders they interact with multilingual coverage and efficiency.
+
+## Byte-level BPE: the GPT-2 trick that removed unknowns
+
+Classic BPE over characters still stumbles on characters absent from training — an emoji, a rare script, a stray control character. GPT-2's byte-level BPE solved this elegantly: the base alphabet is the 256 possible bytes, mapped to printable Unicode characters so the merge machinery can handle them, and every text is first encoded as UTF-8 bytes. Any string whatsoever — any language, emoji sequence, source code, even invalid-looking gibberish — decomposes into bytes, so unknown tokens are impossible by construction. Merges then learn frequent byte sequences, which correspond to common words and fragments in whatever scripts dominate the corpus.
+
+The cost is that a single visible character can span multiple bytes and therefore multiple tokens: many emoji are four UTF-8 bytes, and characters in scripts like Bengali, Arabic, or Chinese typically take three bytes each. If merges never learned to combine those bytes — because the script was rare in tokenizer training — each character costs two or three tokens instead of one. Byte-level BPE guarantees coverage, not fairness. Modern tokenizers mitigate this by training on deliberately multilingual corpora and using larger vocabularies, but the underlying asymmetry remains a live design issue.
+
+## Vocabulary size: the central trade-off
+
+Vocabulary size is a budget decision with consequences everywhere. A larger vocabulary means longer average tokens, shorter sequences, and cheaper attention per document — but a bigger embedding matrix (vocabulary size multiplied by model width, often billions of parameters at the extremes), more output-layer computation per generated token, and many rare tokens whose embeddings are poorly trained because they appear seldom. A smaller vocabulary shrinks embeddings and forces compositional learning from common pieces, at the price of longer sequences that consume context window and compute.
+
+The field has drifted upward: GPT-2 used about 50k tokens, GPT-4 roughly 100k, Llama 3 about 128k, and some multilingual models exceed 200k. The growth is driven less by English, which saturates early, than by code and other languages, where extra merges sharply cut token counts. When frequent concepts get single tokens, the model also learns cleaner representations for them, so tokenizer design is partly a modeling decision, not merely compression.
+
+## Special tokens and the encoding-decoding round trip
+
+Beyond ordinary text pieces, vocabularies reserve special tokens that never arise from normal text: beginning- and end-of-sequence markers, padding, and the chat scaffolding tokens that delimit system, user, and assistant turns, plus tool-call and image placeholders in multimodal models. These are inserted by the serving software, not typed by users, and the distinction matters for security: if user text could smuggle in a genuine turn-delimiter token, it could impersonate the system, so tokenizers are configured to encode special-token spellings in user input as ordinary text unless explicitly allowed. Many prompt-injection defenses ultimately rest on this boundary.
+
+Encoding and decoding are exact inverses for byte-level tokenizers: text becomes UTF-8 bytes, merges produce IDs, generated IDs map back to byte pieces, and concatenation restores text. Streaming complicates the last step, since a token may end mid-character, so servers buffer bytes until a valid character completes — why streamed output sometimes pauses before an emoji appears whole. Pre-tokenization also matters: GPT-style tokenizers first split text with a regex, which is why numbers chunk into one-to-three digits and leading spaces attach to the following word, making "hello" and " hello" different tokens.
+
+## Tokens, cost, and context windows
+
+Tokens are the unit of account for the LLM economy: API pricing, context windows, and rate limits are all measured in tokens. A rough English rule is one token per four characters or three-quarters of a word, so 1,000 tokens is about 750 words — but the ratio swings with content. Code tokenizes less efficiently than prose, and numbers, URLs, hashes, and base64 fragment heavily. Repetitive whitespace, verbose JSON keys, and markdown tables spend tokens carrying little information, which is why prompt advice so often amounts to token hygiene: trim boilerplate and summarize long histories instead of resending them.
+
+Context windows deserve the same lens. A 128k-token window holds far less Bengali, Hindi, or Arabic text than English if those scripts tokenize at two or three times the rate, and far less code than prose. When a model "forgets" the start of a long conversation, the cause is usually mundane: the serving system truncated or summarized earlier tokens to fit the window. Understanding your tokenizer's fertility — tokens per word — for your actual language and content type is the difference between predictable costs and surprise bills.
+
+## Multilingual and code inefficiency
+
+Tokenizer inequality is measurable: the same sentence can cost several times more tokens in some languages than in English, hardest on lower-resource languages in non-Latin scripts. Those users pay more, fit less into context, and often get worse quality, because the model spends capacity assembling characters instead of reasoning. The cause is merge allocation — a fixed vocabulary spent mostly on English leaves few merges for other scripts, whose characters fall back to bytes. Balanced multilingual training and larger vocabularies have narrowed, not closed, the gap.
+
+Code has its own profile: indentation is a token sink, so some tokenizers merge runs of spaces and tabs, and identifiers split at case and underscore boundaries in tokenizer-specific ways that affect how exactly models copy names. Two prompts that look equally long can differ twofold in tokens; only a tokenizer-aware counter tells the truth.
+
+<Callout title="Check fertility before you budget" tone="amber">
+Before estimating API costs or context needs, run representative text — your language, your code style, your documents — through the model's actual tokenizer. English rules of thumb can underestimate token counts by two or three times for other scripts and structured data.
+</Callout>
+
+## Glitch tokens and other pathologies
+
+Tokenizers and models train on different data, so vocabularies can contain tokens the model barely saw. In GPT-2 and GPT-3 tokenizers, strings harvested from Reddit usernames, such as " SolidGoldMagikarp", existed as single tokens but appeared so rarely in model training that their embeddings were essentially untrained; feeding them in produced bizarre or evasive completions. These glitch tokens prove that existence in the vocabulary guarantees nothing about understanding.
+
+Milder pathologies are everyday. Trailing spaces, double newlines, and unusual capitalization shift boundaries and can measurably change output quality, because the model saw the common form far more often. Repeated tokens can trigger degenerate loops. Normalize whitespace and casing where meaning allows, and test prompts in the exact formatting production will use.
+
+## Why models cannot count letters
+
+Return to "strawberry". It arrives as perhaps three tokens — "straw", "berry", say — and none exposes its internal letters as separate symbols. The model may recall spellings from training, but counting a letter requires inspecting inside tokens, a representation it was never given; it answers from memory and pattern, not by scanning characters. The same blindness explains weak string reversal, rhyme detection, and digit-by-digit arithmetic when numbers are chunked into multi-digit tokens — why some builders force single-digit tokenization to improve math.
+
+Workarounds exploit the tokenizer rather than fight it. Asking the model to spell a word letter by letter with separators forces character-level tokens into the open, after which counting becomes feasible; tools and code execution remove the problem entirely. Research into byte-level architectures aims to dissolve the limitation, but every deployed LLM still reads through subword glasses — knowing the prescription helps predict where it will squint.
+
+## Choosing and living with a tokenizer
+
+On hosted models the tokenizer is chosen for you, but its consequences are yours: count tokens with the provider library, keep prompts token-lean, chunk retrieval documents by tokens not characters, and test every language you serve. Training your own model, treat the tokenizer as architecture — check fertility on your domain and whether key vocabulary fragments absurdly, and remember swapping tokenizers means retraining embeddings. The tokenizer is the model's sensory organ; everything it knows arrives through that frequency-shaped aperture.
+
+## Frequently asked questions
+
+### How many tokens is a typical English word?
+
+Common words are usually one token; the average across English prose is about 0.75 words per token, or roughly four characters per token. Long, rare, or technical words split into two or more pieces, and capitalization or a preceding space can change the count.
+
+### Why do APIs charge by tokens instead of characters?
+
+Tokens are what the model actually computes over: sequence length in tokens drives attention cost, memory, and latency. Charging by tokens aligns price with real resource use, even though it makes costs less intuitive for users, especially across languages.
+
+### Can a tokenizer handle a word it has never seen?
+
+Yes. Subword and especially byte-level tokenizers decompose any string into known pieces or raw bytes, so there are no unknown-word failures. The model may still understand the rare word poorly, but it can read, copy, and reproduce it.
+
+### Do different models tokenize the same text differently?
+
+Absolutely. Each model family ships its own vocabulary and merges, so token counts for identical text can differ by tens of percent, and boundaries rarely align. Always count with the specific model's tokenizer, never a generic estimate, when cost or context limits matter.
+
+### What is a special token?
+
+A reserved vocabulary entry used by the system rather than ordinary text, such as end-of-sequence or chat turn delimiters. Serving software inserts them, and user input is prevented from forging them, which underpins the separation between system instructions and user content.
+
+### Will tokenizers eventually disappear?
+
+Byte-level and character-level architectures are active research, and some models already blend character information into token embeddings. But subword tokenization's efficiency is hard to beat at scale, so expect evolution — larger, fairer vocabularies — rather than imminent disappearance.
+
+## Try these free tools
+
+Experiment with text at the character and word level using free tools from Meridian Paragon — no sign-up needed, just open one and start:
+
+- [Text to Binary Converter](https://meridianparagon.com/text-to-binary-converter) — see text as raw bytes, the base alphabet byte-level BPE starts from before merges.
+- [Reading Time Calculator](https://meridianparagon.com/reading-time-calculator) — estimate word counts and reading time, a useful contrast with token-based length measures.
+- [Whitespace Cleaner](https://meridianparagon.com/whitespace-cleaner) — strip redundant spaces and blank lines that waste tokens in prompts.
+- [Find and Replace](https://meridianparagon.com/find-and-replace) — normalize repeated phrasing and formatting before sending text to a model.
+- [Lorem Ipsum Generator](https://meridianparagon.com/lorem-ipsum-generator) — generate sample text to test how token counts scale with document length.
+
+Convert a sentence to binary, clean its whitespace, and count its words — then remember that a language model sees none of those directly, only the token IDs its tokenizer chose. That hidden layer shapes cost, context, and capability, and understanding it makes every LLM behavior a little less mysterious.

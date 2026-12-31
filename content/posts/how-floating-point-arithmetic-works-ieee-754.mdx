@@ -1,0 +1,126 @@
+import { Callout } from '@/components/Callout';
+
+Every programmer eventually types 0.1 + 0.2 into a console, gets 0.30000000000000004, and wonders whether the computer is broken. It is not. That odd result is the visible edge of one of the most successful engineering standards ever written: IEEE 754, the specification that defines how nearly every processor, language runtime, and graphics chip represents fractional numbers. Floating-point arithmetic trades exactness for range and speed, packing an enormous span of magnitudes — from far below the size of an atom to far beyond the number of atoms in the observable universe — into 32 or 64 bits. Understanding how that packing works explains rounding surprises, vanished pennies, unstable simulations, and why modern AI hardware deliberately uses even less precise formats.
+
+![Diagram of a 64-bit floating-point number split into sign, exponent and mantissa fields, with binary fraction digits and a number line showing uneven spacing](/images/how-floating-point-arithmetic-works-ieee-754.jpg)
+
+## Why decimal fractions do not fit in binary
+
+Integers are easy in binary because every whole number is a sum of powers of two. Fractions work the same way, except the powers continue past the binary point: the first fractional bit is worth one half, the next one quarter, then one eighth, one sixteenth, and so on. A number like 0.625 is exactly representable because it equals one half plus one eighth. A number like 0.1 is not. In decimal, one tenth is a tidy single digit; in binary it becomes an infinitely repeating pattern, just as one third repeats forever in decimal. No finite number of bits can store it exactly, so the hardware stores the closest value it can represent, which is slightly above or below the true tenth.
+
+This is not a flaw unique to computers. Any fixed-size representation in any base has numbers it cannot express: decimal notation cannot write one third exactly either. What makes floating point special is the combination of a binary base, which mismatches our decimal intuition, and a sliding scale, which means the gap between representable numbers grows as numbers get larger. Near 1.0 the representable values are incredibly dense. Near one trillion they are spaced more than a hundred thousand apart, so adding 1.0 to a trillion-scale double changes nothing at all. Floating point is best pictured not as a ruler with even marks but as a ruler whose marks spread out as you move away from zero, always keeping roughly the same relative precision.
+
+<Callout title="The core idea" tone="blue">
+Floating-point numbers are approximations with a fixed number of significant binary digits. They keep about the same relative accuracy across a huge range, but they are rarely exact, and their spacing grows with magnitude.
+</Callout>
+
+## The IEEE 754 layout: sign, exponent, and mantissa
+
+IEEE 754 stores a number in scientific notation, in binary. A value is the product of a sign, a significand (often called the mantissa or fraction), and a power of two chosen by an exponent. The standard defines several widths. Half precision uses 16 bits and appears in graphics and AI accelerators. Single precision, the float type in C and Java, uses 32 bits. Double precision, the default number type in JavaScript and Python, uses 64 bits. Wider 128-bit quad precision exists in some hardware and libraries but is comparatively rare.
+
+| Format | Total bits | Sign bits | Exponent bits | Stored fraction bits | Approx. decimal digits | Exponent bias |
+| --- | --- | --- | --- | --- | --- | --- |
+| Half (float16) | 16 | 1 | 5 | 10 | 3–4 | 15 |
+| Single (float32) | 32 | 1 | 8 | 23 | 7 | 127 |
+| Double (float64) | 64 | 1 | 11 | 52 | 15–16 | 1023 |
+| Quad (float128) | 128 | 1 | 15 | 112 | 33–34 | 16383 |
+
+The sign bit is simple: zero for positive, one for negative. The exponent field stores a biased value, meaning the true exponent is the stored value minus the bias in the table. Biasing lets the exponent range straddle zero while keeping the bit patterns ordered like unsigned integers, which simplifies hardware comparisons. The fraction field stores the digits after the binary point of a normalized significand. Because a normalized binary significand always begins with a leading 1, that bit is not stored at all; it is implied. This free bit is why a double, with 52 stored fraction bits, actually carries 53 bits of precision, and why single precision carries 24.
+
+So the value of a normal double is sign × 1.fraction × 2 raised to the power (exponent − 1023), where 1.fraction means the implied leading one followed by the stored bits. The number 1.0 has exponent field 1023 and an all-zero fraction. The number 2.0 keeps the same fraction and bumps the exponent by one. Multiplying or dividing by powers of two is therefore nearly free in hardware: only the exponent changes, and the significand is untouched, which is why scaling by powers of two is exact while scaling by ten is not.
+
+## Normalized numbers, subnormals, and special values
+
+Normalization — always shifting the significand so it starts with 1 — guarantees a unique representation and maximum precision for most numbers. But it creates a gap near zero: the smallest normal double is about 2.2 × 10⁻³⁰⁸, and without special handling the next value down would be zero, a cliff a trillion times wider than the spacing just above it. IEEE 754 fills that gap with subnormal (also called denormal) numbers. When the exponent field is zero and the fraction is non-zero, the implied leading bit becomes 0 instead of 1, trading precision for a gradual approach to zero. Subnormals lose significant bits as they shrink, but they preserve the useful property that if two numbers differ, their difference is never rounded all the way to zero merely because it is tiny.
+
+The exponent field of all ones is reserved for special values. If the fraction is zero, the value is infinity, with the sign bit distinguishing positive from negative infinity. If the fraction is non-zero, the value is NaN, Not a Number, produced by operations like zero divided by zero, the square root of a negative number, or infinity minus infinity. NaN has deliberately strange semantics: it compares unequal to everything, including itself, which is why checking a value against itself is a classic NaN test. Signed zero completes the picture: positive and negative zero compare equal, yet dividing 1 by each gives opposite infinities.
+
+## Rounding: the unavoidable step in every operation
+
+Because results rarely fit exactly into 53 bits, almost every floating-point operation rounds. IEEE 754 specifies that each basic operation — addition, subtraction, multiplication, division, and square root — must produce the correctly rounded result, as if computed with infinite precision and then rounded once to the target format. That guarantee is what makes floating point portable: the same double-precision addition yields bit-identical results on any compliant machine.
+
+The default rounding mode is round to nearest, ties to even. The result is the nearest representable value; if the exact answer sits precisely halfway between two candidates, the one whose last stored bit is zero wins. Ties-to-even sounds fussy, but it prevents systematic upward drift over millions of operations, because halfway cases round up and down with equal frequency. Directed modes toward zero or toward either infinity also exist for interval arithmetic that bounds errors deliberately.
+
+<Callout title="Rounding is not error, it is the design" tone="amber">
+A single rounding introduces a relative error of at most about 10⁻¹⁶ for doubles. Trouble comes not from one rounding but from algorithms that amplify tiny roundings — subtracting nearly equal numbers, summing millions of terms naively, or iterating an unstable recurrence.
+</Callout>
+
+## Spacing, ULP, and machine epsilon
+
+The distance between adjacent representable numbers is called one ULP, a unit in the last place. Within any interval between consecutive powers of two, spacing is constant; each time the magnitude doubles, spacing doubles too. For doubles between 1 and 2, spacing is 2⁻⁵², about 2.22 × 10⁻¹⁶. That number is machine epsilon, often defined as the gap between 1.0 and the next representable double. Epsilon is a relative yardstick, not an absolute one: near 10¹⁶, one ULP is about 2, so integers above 2⁵³ cannot all be represented, and consecutive whole numbers start being skipped. This is why 64-bit identifiers and nanosecond timestamps must never be stored in a JavaScript number, which is a double, and why languages added BigInt types for exact large integers.
+
+## Why 0.1 + 0.2 is not 0.3, step by step
+
+Neither 0.1 nor 0.2 is exact in binary. The double nearest to 0.1 is actually 0.1000000000000000055511151231257827, slightly above one tenth. The double nearest to 0.2 is exactly twice that, because doubling only increments the exponent. Adding them gives an exact sum that lies just above 0.3, and the nearest double to that sum is 0.30000000000000004440892098500626. Meanwhile the literal 0.3 parses to a different, slightly lower double. The two results differ by one ULP, and when printed with enough digits the difference becomes visible as 0.30000000000000004.
+
+```python
+from decimal import Decimal
+
+print(0.1 + 0.2)                    # 0.30000000000000004
+print(Decimal(0.1))                 # exact stored value of the literal 0.1
+print(Decimal(0.1 + 0.2))           # exact stored value of the sum
+print(Decimal(0.3))                 # a different double, one ULP lower
+
+# Spacing grows with magnitude
+big = 1e16
+print(big + 1.0 == big)             # True: 1 is below one ULP here
+print(2**53, 2**53 + 1 == 2**53)    # True: odd integers vanish past 2**53
+
+# NaN and signed zero behave as the standard specifies
+nan = float("nan")
+print(nan == nan)                   # False
+print(1 / 0.0 if False else "inf")  # division by zero gives infinity in IEEE 754
+```
+
+## Catastrophic cancellation and Kahan summation
+
+The most dangerous floating-point failure is catastrophic cancellation: subtracting two nearly equal numbers discards the leading significant digits, leaving a result built mostly from rounding noise. Computing the variance of large measurements with the naive sum-of-squares formula, or evaluating the quadratic formula when one root is tiny compared with the other, can lose every meaningful digit even though each individual operation was correctly rounded. The subtraction itself is exact; the damage was done earlier, when the operands were rounded, and cancellation merely exposes it. Stable algorithms rearrange the algebra to avoid subtracting near-equals: Welford's online algorithm for variance, the alternative quadratic-formula branch, and trigonometric identities chosen to avoid differences of similar quantities all exist for this reason.
+
+Summation has a milder version of the same problem. Adding a tiny term to a huge running total rounds the tiny term away entirely, and adding millions of terms in arbitrary order accumulates error proportional to the count. Kahan compensated summation fixes this by tracking the low-order bits lost in each addition and feeding them back into the next step, reducing error to nearly independent of the number of terms at the cost of a few extra operations. Pairwise summation, used by numerical libraries such as NumPy, achieves a similar improvement by summing in a binary tree so partial totals stay comparable in size.
+
+## Comparing floats, and when to avoid them entirely
+
+Exact equality is correct only when values come from the same computation or represent exactly representable quantities like small integers and powers of two. For computed results, compare with a tolerance that scales with magnitude: an absolute tolerance for values near zero combined with a relative tolerance for large ones. A common pattern accepts values as close when the absolute difference is below the larger of an absolute floor and a relative fraction of the bigger magnitude. Choosing tolerances blindly, such as a universal 1e-9, fails at both extremes: too strict for numbers near a billion, too lax for numbers near a billionth.
+
+Money deserves special mention. Currency amounts are decimal, exact to the cent, and governed by explicit rounding rules, so they belong in integer minor units — cents stored as integers — or in a decimal arithmetic type, never in binary floating point. The same applies to anything where decimal digits are contractual: prices, rates quoted to fixed decimal places, and measurements that must reproduce a regulator's arithmetic digit for digit. Floating point is for quantities that are inherently approximate — physics, geometry, statistics, signal processing — where relative error around 10⁻¹⁶ is far below measurement noise and the speed and range of hardware arithmetic are decisive advantages.
+
+## Fused multiply-add and the low-precision formats of AI
+
+Modern processors include a fused multiply-add instruction, FMA, which computes a × b + c with a single rounding at the end instead of rounding the product before adding. One rounding instead of two means FMA is both faster and more accurate, and it underpins dot products, polynomial evaluation, and matrix multiplication.
+
+At the other extreme, machine learning has embraced formats with far fewer bits. Float16 keeps the IEEE layout with 5 exponent bits and 10 fraction bits, giving about three decimal digits and a maximum near 65,504, which overflows easily during training. Bfloat16, popularized by Google's TPUs, instead keeps 8 exponent bits — the same range as float32 — and only 7 fraction bits, sacrificing precision for range, which suits neural network weights and gradients surprisingly well. The newest FP8 formats squeeze into a single byte with even more aggressive trade-offs, using per-tensor scaling factors to keep values in range. These formats work because neural networks are statistically robust: millions of slightly noisy multiplications average out, and the memory and bandwidth savings multiply throughput. They are a reminder that precision is a resource to spend where it matters, not a virtue to maximize everywhere.
+
+
+## Frequently asked questions
+
+### Is floating-point arithmetic broken or buggy?
+
+No. IEEE 754 arithmetic is precisely specified and correctly rounded for the basic operations, and every compliant processor produces identical results. The surprises come from the mismatch between decimal intuition and binary representation, and from algorithms that amplify tiny roundings. Once you expect approximate results with relative error near 10⁻¹⁶ for doubles, the behavior is predictable and, for most scientific and graphics work, more than accurate enough.
+
+### Why does 0.1 print as 0.1 if it is not stored exactly?
+
+Languages print the shortest decimal string that parses back to the same double. Since the stored approximation is the closest double to one tenth, the string 0.1 round-trips correctly and is printed, hiding the small error. Printing with 20 or more significant digits, or converting through a decimal type, reveals the true stored value. The display is a convenience, not a claim of exactness.
+
+### How should I compare two floating-point numbers?
+
+Use a combined absolute and relative tolerance scaled to the magnitudes involved, and choose the tolerance from the accuracy your algorithm can actually deliver. If both values were produced by identical operations on identical inputs, exact equality is fine. If they came from different orderings, libraries, or hardware, expect differences of a few ULP and compare accordingly.
+
+### Can I store money in a double if I round at the end?
+
+You can, but you should not. Decimal amounts like 19.99 are inexact in binary, errors accumulate across many transactions, and rounding rules for tax and billing are defined in decimal terms that binary arithmetic will occasionally violate at halfway points. Store integer cents or use a decimal type, and reserve floating point for approximate quantities.
+
+### What is the difference between float16 and bfloat16?
+
+Both use 16 bits, but they allocate them differently. Float16 has 5 exponent bits and 10 fraction bits, giving more precision over a narrow range. Bfloat16 has 8 exponent bits and 7 fraction bits, matching float32 range with coarse precision, which makes it easier to use in neural network training without overflow. The choice is a range-versus-precision trade-off dictated by the workload.
+
+## Try these free tools
+
+These converters and calculators make binary representation and fractional arithmetic concrete, so you can inspect the patterns this article describes:
+
+- [Binary Hex Text Converter](https://meridianparagon.com/binary-hex-text-converter) — convert values between binary and hexadecimal to see how bit patterns map onto digits.
+- [Number Base Converter](https://meridianparagon.com/number-base-converter) — translate integers between bases and build intuition for powers of two.
+- [Fraction Calculator](https://meridianparagon.com/fraction-calculator) — work with exact fractions and compare them against their decimal approximations.
+- [Percentage Increase Decrease Calculator](https://meridianparagon.com/percentage-increase-decrease-calculator) — express relative error and change as percentages, the natural language of floating-point accuracy.
+- [Unicode ASCII Converter](https://meridianparagon.com/unicode-ascii-converter) — see how characters become numeric code points, another fixed-width encoding with its own trade-offs.
+
+Floating point is a deliberate bargain: enormous range and speed in exchange for small, predictable relative error. Respect rounding, choose scaled tolerances, keep money in decimal or integer form, and the bits will stop surprising you.

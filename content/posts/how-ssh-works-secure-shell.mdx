@@ -1,0 +1,127 @@
+import { Callout } from '@/components/Callout';
+
+Every day, millions of developers, system administrators, and automated deployment pipelines log in to remote machines, copy files, forward ports, and run commands on servers they will never physically touch. Almost all of that traffic rides on one protocol: SSH, the Secure Shell. SSH replaced the dangerously trusting tools of the early internet — Telnet, rlogin, and FTP, which sent passwords and data in plain text for anyone on the network path to read — with a design that encrypts everything, verifies the identity of the server before you type a password, and lets you prove who you are with cryptographic keys instead of shared secrets. Yet for something so ubiquitous, SSH is often treated as magic: you type a command, a shell appears, and the machinery underneath stays invisible. This guide opens that machinery. We will follow an SSH connection from the first byte to the final tunnel, covering key exchange, host keys, public-key authentication, channels, port forwarding, jump hosts, and the hardening choices that separate a safe server from an exposed one.
+
+![Illustration of a secure encrypted tunnel between a laptop and a remote server, with a key exchange handshake and a padlock over a terminal window](/images/how-ssh-works-secure-shell.jpg)
+
+## Why SSH exists: the problem with trusting the network
+
+SSH was created in 1995 by Tatu Ylönen, a researcher at Helsinki University of Technology, after a password-sniffing attack on his university network exposed how fragile the existing remote-login tools were. Telnet and its relatives had been designed for a smaller, friendlier internet where networks were assumed to be trustworthy. On a modern network — shared Wi-Fi, a compromised router, a hostile cloud neighbour, an internet service provider you do not control — that assumption is indefensible. Anyone positioned between you and the server could read your password as you typed it, hijack your session, or impersonate the server entirely.
+
+SSH answered with three guarantees. First, confidentiality: everything after the initial handshake is encrypted, so a passive observer sees only ciphertext. Second, integrity: every message is authenticated, so an active attacker who modifies traffic in transit is detected and the connection is torn down. Third, authentication in both directions: the server proves its identity to you, and you prove yours to the server. Those three properties, layered carefully, are the whole design. The protocol was later standardised by the IETF as SSH-2 in a family of RFCs (4250 through 4256), and the OpenSSH implementation, maintained by the OpenBSD project, became the version nearly everyone runs today on Linux, macOS, Windows, and network equipment of every kind.
+
+<Callout title="SSH is a framework, not just a shell" tone="blue">
+SSH is really three layers stacked together: a transport layer that establishes encryption, a user authentication layer that proves who you are, and a connection layer that multiplexes shells, file transfers, and tunnels over the single encrypted pipe. The familiar remote shell is only one of many things the connection layer can carry.
+</Callout>
+
+## The transport layer: agreeing on algorithms and exchanging keys
+
+An SSH connection begins unencrypted, because the two sides must first agree on how to encrypt. The client connects to TCP port 22 by default, and both sides immediately send a version string such as SSH-2.0-OpenSSH_9.6. Then each side sends a list of algorithms it supports: key-exchange methods, host-key types, encryption ciphers, message authentication codes, and compression options. The negotiated result is the first algorithm on the client's list that the server also supports, which lets modern clients prefer strong modern choices while still talking to older servers.
+
+Next comes the most important step: key exchange. In a modern OpenSSH connection this is usually Curve25519, an elliptic-curve Diffie-Hellman variant. Each side generates a fresh, temporary key pair, sends the public half to the other, and combines the other's public value with its own private value to compute an identical shared secret — without that secret ever crossing the network. An eavesdropper who records the exchange cannot derive the secret, and because the key pairs are ephemeral and discarded after the session, stealing a server's long-term key later does not decrypt recordings of past sessions. That property is called forward secrecy, and it is one of the strongest reasons to prefer ephemeral key exchange over older RSA-based methods, where the session key was encrypted directly to the server's permanent key.
+
+From the shared secret and the transcript of the handshake, both sides derive the actual session keys: separate encryption and integrity keys for each direction. From that moment on, every packet is encrypted and authenticated. Modern OpenSSH prefers AEAD ciphers such as ChaCha20-Poly1305 and AES-GCM, which combine encryption and authentication in a single construction, over the older encrypt-then-MAC combinations that were easier to implement incorrectly.
+
+## Host keys and the trust-on-first-use problem
+
+Encryption alone is not enough: you might be encrypting your password to an impostor. So during key exchange the server also proves its identity by signing the handshake transcript with its host key, a long-term key pair stored on the server. Your client checks that signature, and then faces the harder question: is this host key actually the key of the machine you intended to reach?
+
+SSH's classic answer is trust on first use, often shortened to TOFU. The first time you connect, the client shows you the server's key fingerprint and asks whether to continue. If you accept, the key is stored in your known_hosts file, and on every later connection the client silently verifies that the presented key matches the stored one. If it ever changes unexpectedly, the client refuses to connect with a loud warning — exactly the behaviour you want if a machine-in-the-middle attack begins, and also the warning you see after a legitimate server rebuild, which is why you should verify the new fingerprint through a trusted channel before deleting the old entry.
+
+| Threat | How SSH answers it |
+| --- | --- |
+| Passive eavesdropping on the network | Ephemeral key exchange plus strong encryption; only ciphertext is visible |
+| Active tampering with traffic | Per-packet authentication (AEAD or MAC); modified packets kill the connection |
+| Server impersonation | Host key signature checked against known_hosts, certificates, or DNS SSHFP |
+| Password sniffing or replay | Passwords travel inside the encrypted tunnel; public-key auth sends no secret at all |
+| Later theft of the server's key | Forward secrecy: past sessions stay undecryptable |
+| Session hijacking after login | All traffic stays inside the authenticated, encrypted connection |
+
+## User authentication: passwords, keys, agents, and certificates
+
+Once the transport is secure and the server is verified, SSH authenticates you. Password authentication still exists and is safe from network observers because the password travels inside the encrypted tunnel — but it remains vulnerable to guessing, credential stuffing, and phishing-style prompts from a fake server, so most hardened servers disable it entirely.
+
+Public-key authentication is the method SSH is famous for. You generate a key pair on your own machine; the private key never leaves it, and the public key is placed in the authorized_keys file on the server. To log in, the server issues a challenge tied to the session, your client signs it with the private key, and the server verifies the signature against the stored public key. Nothing secret crosses the network, and the signature cannot be replayed to a different server or session. Modern key types include Ed25519, which is fast, compact, and resistant to implementation mistakes, and ECDSA; RSA keys remain common but should be at least 3072 bits, and the old DSA type is effectively retired.
+
+Two refinements make keys practical at scale. An SSH agent holds your decrypted private keys in memory so you type your key passphrase once per session instead of on every connection, and agent forwarding can let a remote server use your local agent to authenticate onward — convenient, but risky on machines you do not fully trust, because anyone with root on that server can use your forwarded agent while you are connected. SSH user certificates go further: instead of distributing individual public keys to every server, a certificate authority signs your key with an identity, a list of permitted usernames, and an expiry time. Servers trust the authority, so onboarding and offboarding become a matter of issuing or letting expire short-lived certificates rather than editing files on hundreds of machines. Hardware-backed keys, where the private key lives on a FIDO2 security token and requires a physical touch to sign, close the remaining gap: even malware on your laptop cannot extract the key, only ask the token to sign while it is plugged in.
+
+<Callout title="Your private key is your identity" tone="amber">
+Treat an SSH private key like a house key combined with your signature. Protect it with a strong passphrase, never copy it to servers, and generate a separate key per device so losing one laptop means revoking one key, not changing your identity everywhere. If a private key may have leaked, remove its public half from every server immediately.
+</Callout>
+
+## Channels: many conversations over one connection
+
+After authentication, SSH's connection layer takes over, and this is where the protocol becomes far more than a remote shell. A single encrypted connection can carry many independent channels, each with its own flow control, so a large file transfer cannot starve an interactive session sharing the same connection. A session channel carries your shell, a single remote command, or a subsystem such as SFTP, the file-transfer protocol that runs over SSH. Direct TCP/IP channels carry forwarded connections, and X11 forwarding channels carry graphical application traffic back to your display.
+
+## Port forwarding and tunnels: SSH as a secure transport
+
+Because SSH can carry arbitrary TCP connections inside its channels, it doubles as a lightweight tunnelling tool. Local forwarding, requested with the -L flag, makes your machine listen on a local port and relay connections through the SSH server to a destination the server can reach — the classic way to open a database or internal web dashboard that is not exposed to the internet, by pointing your browser at localhost while the traffic actually emerges inside the remote network. Remote forwarding, with -R, works in reverse: the server listens on a port and relays connections back through the tunnel to a service on your machine, useful for temporarily exposing a development server or reaching a machine behind NAT. Dynamic forwarding, with -D, turns the client into a SOCKS proxy, so applications can route arbitrary connections through the SSH server as an exit point.
+
+## Jump hosts and the config file: making SSH ergonomic
+
+In real infrastructure you rarely connect directly to the machine you ultimately want. Production servers often sit in private subnets with no public address, reachable only through a hardened bastion or jump host. SSH supports this natively with ProxyJump: your client first connects to the jump host, asks it to open a channel to the target, and then runs a second, end-to-end SSH handshake through that channel. Crucially, the inner connection is encrypted between you and the final server; the jump host relays ciphertext and never sees your credentials or session content, which is a much stronger property than logging in to the bastion and running ssh again from there.
+
+A client config file, ~/.ssh/config, captures all of this in one place:
+
+```sshconfig
+# ~/.ssh/config
+Host prod-web
+    HostName 10.0.4.21
+    User deploy
+    Port 22
+    IdentityFile ~/.ssh/id_ed25519
+    ProxyJump bastion.example.com
+    LocalForward 8080 localhost:80
+    ServerAliveInterval 60
+
+Host bastion.example.com
+    User ops
+    IdentityFile ~/.ssh/id_ed25519
+
+# Generate a modern key pair:
+# ssh-keygen -t ed25519 -a 100 -C "laptop-2026"
+```
+
+With that file in place, ssh prod-web resolves the address, user, key, and jump host automatically. The same file is where you can pin stricter algorithm choices, enable connection multiplexing, or disable agent forwarding by default and enable it only for the specific hosts that need it.
+
+## Hardening an SSH server
+
+An SSH server exposed to the internet will be probed within minutes, so the defaults matter. The highest-value measures are simple. Disable password authentication and root login, and require public keys (or certificates) for everyone. Keep OpenSSH updated, because the rare vulnerabilities that do appear are patched quickly and exploited just as quickly. Restrict which users and source networks may connect, using AllowUsers, AllowGroups, and firewall rules, and consider running the server on a nonstandard port only as noise reduction, never as a security control in itself. Rate-limiting tools such as fail2ban slow down credential guessing, although they matter far less once passwords are disabled.
+
+## SSH versus Telnet, VPNs, and the modern alternatives
+
+It helps to place SSH among its neighbours. Telnet and rlogin are its insecure ancestors and should never cross an untrusted network. TLS, the protocol behind HTTPS, solves a similar encryption problem but with a different trust model based on public certificate authorities, and it authenticates servers by default rather than users; SSH's TOFU and certificate model suits administrative access where the set of servers and users is known. A VPN joins networks; SSH reaches specific machines and services with per-user authentication and detailed logging. Newer tools have also grown around SSH rather than replacing it: Mosh adds roaming and resilience for flaky connections while still using SSH to authenticate, and cloud providers increasingly offer browser-based or identity-aware access that ultimately lands on the same SSH daemon.
+
+## Frequently asked questions
+
+### Is SSH encrypted end to end?
+
+Yes. After the initial handshake, all traffic — your keystrokes, command output, file transfers, and forwarded connections — is encrypted and integrity-protected between client and server. The only unencrypted parts are the version strings and the algorithm negotiation at the very start, which contain no secrets. With a jump host, the inner connection remains encrypted between you and the final server.
+
+### What is the difference between a host key and a user key?
+
+A host key identifies a server; your client verifies it against known_hosts to be sure you reached the right machine. A user key identifies you; the server verifies your signature against authorized_keys or a certificate to let you in. They use the same cryptographic machinery but answer opposite questions, and they are stored in different places: host private keys live on servers, user private keys should live only on your own devices.
+
+### Why does SSH warn that the host identification has changed?
+
+That warning means the server presented a different host key than the one stored in your known_hosts file. It can be innocent — the server was rebuilt or its keys were rotated — or it can indicate a machine-in-the-middle attack. Verify the new fingerprint through a trusted channel, such as your cloud console or an administrator, before removing the old entry with ssh-keygen -R and reconnecting.
+
+### Which key type should I generate today?
+
+Ed25519 is the best default for almost everyone: keys are short, signatures are fast, and the algorithm avoids several historical pitfalls. Use a passphrase on the private key and an agent to avoid retyping it. If you must use RSA for compatibility with older equipment, choose at least 3072 bits. Hardware-backed FIDO2 keys are an excellent upgrade where supported.
+
+### Can SSH forwarding replace a VPN?
+
+For reaching specific internal services, often yes: local forwarding gives you encrypted access to a database or dashboard with per-user authentication and no network-wide changes. For routing all traffic, DNS, and UDP, or for joining a remote network as a full member, a VPN is still the appropriate tool. Many teams use both, with SSH as the auditable path for administration.
+
+## Try these free tools
+
+SSH rests on the same cryptographic building blocks as the rest of web security, and these free MeridianParagon tools help you inspect and generate the pieces around it:
+
+- [SSL Checker](https://meridianparagon.com/ssl-checker) — inspect a server's TLS certificate and configuration, the HTTPS counterpart to verifying an SSH host key.
+- [HMAC Generator](https://meridianparagon.com/hmac-generator) — compute keyed message authentication codes and see how integrity protection like SSH's packet MACs works.
+- [Bcrypt Generator](https://meridianparagon.com/bcrypt-generator) — hash passwords with bcrypt, the same family of slow hashing that protects SSH private key passphrases.
+- [Basic Auth Header Generator](https://meridianparagon.com/basic-auth-header-generator) — build HTTP Basic authentication headers and compare them with SSH's far stronger public-key login.
+- [CIDR Calculator](https://meridianparagon.com/cidr-calculator) — work out subnet ranges when restricting which networks may reach your SSH server.
+
+SSH endures because it got the fundamentals right in 1995 and kept evolving: ephemeral key exchange for forward secrecy, host verification before credentials, public-key and certificate authentication, and channels that turn one secure connection into shells, file transfers, and tunnels. Learn those layers and the warnings, options, and error messages stop being obstacles and start being information — which is exactly what you want from the protocol that guards the front door to your servers.
