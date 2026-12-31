@@ -151,6 +151,14 @@ import HowDifferentialPrivacyWorks from './posts/how-differential-privacy-works.
 import HowRasterizationWorks from './posts/how-rasterization-works-graphics-pipeline.mdx';
 import HowCookiesTrackingWork from './posts/how-cookies-and-web-tracking-work.mdx';
 import HowRateLimitingWorks from './posts/how-rate-limiting-works-token-bucket.mdx';
+import HowSshWorks from './posts/how-ssh-works-secure-shell.mdx';
+import HowConsistentHashingWorks from './posts/how-consistent-hashing-works.mdx';
+import HowFloatingPointWorks from './posts/how-floating-point-arithmetic-works-ieee-754.mdx';
+import HowCpuSchedulingWorks from './posts/how-cpu-scheduling-works-operating-systems.mdx';
+import HowGrpcProtobufWork from './posts/how-grpc-and-protobuf-work.mdx';
+import HowLlmTokenizersWork from './posts/how-llm-tokenizers-work-bpe.mdx';
+import HowUefiBootWorks from './posts/how-uefi-boot-process-works.mdx';
+import HowAbTestingWorks from './posts/how-ab-testing-works.mdx';
 
 export type Category =
   | 'Artificial Intelligence'
@@ -1396,6 +1404,70 @@ export const posts: Post[] = [
     description: 'Token bucket math, sliding windows, GCRA, distributed limits in Redis, Retry-After headers and jittered backoff: keeping APIs fair and alive.',
     category: 'Web Development', date: '2026-12-31', readTime: 18, author: AUTHOR,
     authorInitials: INITIALS, image: '/images/how-rate-limiting-works-token-bucket.jpg', popular: 92, Content: HowRateLimitingWorks,
+  },
+  {
+    slug: 'how-ssh-works-secure-shell',
+    tags: ['SSH','public-key authentication','tunnels','host keys','security'],
+    title: 'How SSH Works: Key Exchange, Host Keys, Public-Key Authentication and Tunnels Explained',
+    description: 'Curve25519 key exchange, host key verification, public-key auth, channels and port forwarding: how Secure Shell encrypts remote access.',
+    category: 'Cybersecurity', date: '2026-12-31', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-ssh-works-secure-shell.jpg', popular: 95, Content: HowSshWorks,
+  },
+  {
+    slug: 'how-consistent-hashing-works',
+    tags: ['consistent hashing','hash ring','virtual nodes','sharding','distributed systems'],
+    title: 'How Consistent Hashing Works: Hash Rings, Virtual Nodes and Minimal Remapping Explained',
+    description: 'Hash rings, virtual nodes, bounded loads and replication: how consistent hashing spreads data across servers with minimal remapping.',
+    category: 'Data & Databases', date: '2026-12-31', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-consistent-hashing-works.jpg', popular: 93, Content: HowConsistentHashingWorks,
+  },
+  {
+    slug: 'how-floating-point-arithmetic-works-ieee-754',
+    tags: ['floating point','IEEE 754','rounding','epsilon','numerical computing'],
+    title: 'How Floating-Point Arithmetic Works: IEEE 754, Rounding, Epsilon and Why 0.1 + 0.2 Is Not 0.3 Explained',
+    description: 'Sign, exponent and mantissa, subnormals, NaN, ULP and Kahan summation: how IEEE 754 floating point really stores and rounds numbers.',
+    category: 'Programming', date: '2026-12-31', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-floating-point-arithmetic-works-ieee-754.jpg', popular: 94, Content: HowFloatingPointWorks,
+  },
+  {
+    slug: 'how-cpu-scheduling-works-operating-systems',
+    tags: ['CPU scheduling','CFS','time slice','operating systems','latency'],
+    title: 'How CPU Scheduling Works: Time Slices, Priorities, CFS and the Battle for Responsiveness Explained',
+    description: 'Ready queues, preemption, Linux CFS vruntime, EEVDF and real-time classes: how operating systems decide which process runs next.',
+    category: 'Systems & Hardware', date: '2026-12-31', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-cpu-scheduling-works-operating-systems.jpg', popular: 92, Content: HowCpuSchedulingWorks,
+  },
+  {
+    slug: 'how-grpc-and-protobuf-work',
+    tags: ['gRPC','Protocol Buffers','RPC','HTTP/2','microservices'],
+    title: 'How gRPC and Protocol Buffers Work: Binary Serialization, HTTP/2 Streams and Streaming RPCs Explained',
+    description: 'Proto schemas, varint wire format, schema evolution, HTTP/2 framing and streaming calls: how gRPC moves data between services.',
+    category: 'Web Development', date: '2026-12-31', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-grpc-and-protobuf-work.jpg', popular: 93, Content: HowGrpcProtobufWork,
+  },
+  {
+    slug: 'how-llm-tokenizers-work-bpe',
+    tags: ['tokenizer','BPE','LLM','subword','vocabulary'],
+    title: 'How LLM Tokenizers Work: Byte-Pair Encoding, Vocabularies and Why Models Cannot Count Letters Explained',
+    description: 'Byte-pair encoding merges, byte-level BPE, special tokens and multilingual inefficiency: how tokenizers split text for language models.',
+    category: 'Artificial Intelligence', date: '2026-12-31', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-llm-tokenizers-work-bpe.jpg', popular: 96, Content: HowLlmTokenizersWork,
+  },
+  {
+    slug: 'how-uefi-boot-process-works',
+    tags: ['UEFI','Secure Boot','bootloader','firmware','ESP'],
+    title: 'How the UEFI Boot Process Works: Firmware, Secure Boot, EFI System Partitions and Bootloaders Explained',
+    description: 'SEC, PEI, DXE and BDS phases, the EFI System Partition, Secure Boot keys and shim: what happens between power button and operating system.',
+    category: 'Systems & Hardware', date: '2026-12-31', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-uefi-boot-process-works.jpg', popular: 91, Content: HowUefiBootWorks,
+  },
+  {
+    slug: 'how-ab-testing-works',
+    tags: ['A/B testing','statistics','p-value','sample size','experimentation'],
+    title: 'How A/B Testing Works: Randomization, Statistical Significance, Sample Size and Peeking Explained',
+    description: 'Randomization, power and MDE, p-values, sequential testing and CUPED: how A/B tests separate real effects from noise.',
+    category: 'Web Development', date: '2026-12-31', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-ab-testing-works.jpg', popular: 92, Content: HowAbTestingWorks,
   },
 ];
 
