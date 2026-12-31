@@ -143,6 +143,14 @@ import HowPrintersWork from './posts/how-laser-and-inkjet-printers-work.mdx';
 import HowRfidWorks from './posts/how-rfid-works.mdx';
 import HowSandboxingWorks from './posts/how-sandboxing-works.mdx';
 import HowFineTuningLlmsWork from './posts/how-fine-tuning-large-language-models-works.mdx';
+import HowRaftConsensusWorks from './posts/how-raft-consensus-works.mdx';
+import HowIpv6Works from './posts/how-ipv6-works.mdx';
+import HowJitCompilationWorks from './posts/how-jit-compilation-works.mdx';
+import HowCmosSensorsWork from './posts/how-cmos-image-sensors-work.mdx';
+import HowDifferentialPrivacyWorks from './posts/how-differential-privacy-works.mdx';
+import HowRasterizationWorks from './posts/how-rasterization-works-graphics-pipeline.mdx';
+import HowCookiesTrackingWork from './posts/how-cookies-and-web-tracking-work.mdx';
+import HowRateLimitingWorks from './posts/how-rate-limiting-works-token-bucket.mdx';
 
 export type Category =
   | 'Artificial Intelligence'
@@ -1324,6 +1332,70 @@ export const posts: Post[] = [
     description: 'Instruction tuning, LoRA and QLoRA adapters, preference tuning with RLHF and DPO, forgetting, evaluation and when fine-tuning beats RAG.',
     category: 'Artificial Intelligence', date: '2026-12-31', readTime: 16, author: AUTHOR,
     authorInitials: INITIALS, image: '/images/how-fine-tuning-large-language-models-works.jpg', popular: 95, Content: HowFineTuningLlmsWork,
+  },
+  {
+    slug: 'how-raft-consensus-works',
+    tags: ['Raft','consensus','distributed systems','leader election'],
+    title: 'How Raft Consensus Works: Leader Election, Log Replication and Safety Explained',
+    description: 'Terms, election timeouts, RequestVote, AppendEntries, commit index and safety properties: how Raft keeps replicated logs identical despite failures.',
+    category: 'Data & Databases', date: '2026-12-31', readTime: 20, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-raft-consensus-works.jpg', popular: 94, Content: HowRaftConsensusWorks,
+  },
+  {
+    slug: 'how-ipv6-works',
+    tags: ['IPv6','SLAAC','neighbor discovery','dual stack','networking'],
+    title: 'How IPv6 Works: 128-Bit Addresses, SLAAC, Neighbor Discovery and Dual Stack Explained',
+    description: 'Address compression, SLAAC versus DHCPv6, neighbor discovery, ICMPv6, dual stack and NAT64: the protocol that replaced address scarcity with abundance.',
+    category: 'Web Development', date: '2026-12-31', readTime: 17, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-ipv6-works.jpg', popular: 93, Content: HowIpv6Works,
+  },
+  {
+    slug: 'how-jit-compilation-works',
+    tags: ['JIT','V8','HotSpot','bytecode','deoptimization'],
+    title: 'How JIT Compilation Works: Bytecode, Hot Spots, Deoptimization and Why JavaScript Got Fast Explained',
+    description: 'Profiling, speculative optimization, inline caches and deoptimization in V8 and HotSpot: how just-in-time compilers turn bytecode into fast machine code.',
+    category: 'Programming', date: '2026-12-31', readTime: 19, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-jit-compilation-works.jpg', popular: 95, Content: HowJitCompilationWorks,
+  },
+  {
+    slug: 'how-cmos-image-sensors-work',
+    tags: ['CMOS sensor','Bayer filter','rolling shutter','photodiode','cameras'],
+    title: 'How CMOS Image Sensors Work: Photodiodes, Bayer Filters, Rolling Shutter and Read Noise Explained',
+    description: 'Photodiodes, Bayer demosaicing, microlenses, gain, read noise and stacked sensors: how camera sensors turn photons into digital images.',
+    category: 'Systems & Hardware', date: '2026-12-31', readTime: 18, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-cmos-image-sensors-work.jpg', popular: 92, Content: HowCmosSensorsWork,
+  },
+  {
+    slug: 'how-differential-privacy-works',
+    tags: ['differential privacy','epsilon','privacy budget','data privacy'],
+    title: 'How Differential Privacy Works: Epsilon, Noise, Privacy Budgets and Learning From Data Without Exposing People Explained',
+    description: 'Epsilon, sensitivity, Laplace and Gaussian noise, composition and privacy budgets: the mathematics of learning from data without exposing individuals.',
+    category: 'Cybersecurity', date: '2026-12-31', readTime: 22, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-differential-privacy-works.jpg', popular: 93, Content: HowDifferentialPrivacyWorks,
+  },
+  {
+    slug: 'how-rasterization-works-graphics-pipeline',
+    tags: ['rasterization','graphics pipeline','shaders','GPU','triangles'],
+    title: 'How Rasterization Works: The Graphics Pipeline From Vertices and Triangles to Pixels Explained',
+    description: 'Vertex and fragment shaders, clipping, barycentric interpolation, depth buffers and MSAA: how GPUs turn triangles into the pixels you see.',
+    category: 'Systems & Hardware', date: '2026-12-31', readTime: 18, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-rasterization-works-graphics-pipeline.jpg', popular: 94, Content: HowRasterizationWorks,
+  },
+  {
+    slug: 'how-cookies-and-web-tracking-work',
+    tags: ['cookies','web tracking','fingerprinting','privacy','browsers'],
+    title: 'How Cookies and Web Tracking Work: First-Party, Third-Party, Fingerprinting and Privacy Sandboxes Explained',
+    description: 'Set-Cookie attributes, SameSite, tracking pixels, CNAME cloaking, fingerprinting and browser restrictions: how the web remembers and follows you.',
+    category: 'Cybersecurity', date: '2026-12-31', readTime: 20, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-cookies-and-web-tracking-work.jpg', popular: 95, Content: HowCookiesTrackingWork,
+  },
+  {
+    slug: 'how-rate-limiting-works-token-bucket',
+    tags: ['rate limiting','token bucket','APIs','429','backoff'],
+    title: 'How Rate Limiting Works: Token Buckets, Leaky Buckets, Sliding Windows and 429 Responses Explained',
+    description: 'Token bucket math, sliding windows, GCRA, distributed limits in Redis, Retry-After headers and jittered backoff: keeping APIs fair and alive.',
+    category: 'Web Development', date: '2026-12-31', readTime: 18, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-rate-limiting-works-token-bucket.jpg', popular: 92, Content: HowRateLimitingWorks,
   },
 ];
 
