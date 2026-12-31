@@ -1,0 +1,122 @@
+import { Callout } from '@/components/Callout';
+
+A temperature sensor on a factory floor, a thermostat in a living room, a delivery truck crossing a continent, and a satellite-linked weather station on a mountain all share the same awkward problem. Each produces small pieces of data that other systems need, each sits on a network that is slow, intermittent, or expensive, and none of them can afford to run a heavyweight web server or hold open dozens of connections to every interested consumer. MQTT, the Message Queuing Telemetry Transport protocol, was designed in 1999 by Andy Stanford-Clark and Arlen Nipper for exactly this world of constrained devices and unreliable links, originally to monitor oil pipelines over satellite. More than two decades later it is the dominant messaging protocol of the Internet of Things, standardised by OASIS as MQTT 3.1.1 and MQTT 5.0, and quietly present in everything from smart-home hubs to industrial telemetry pipelines. This guide explains how MQTT actually works: the publish-subscribe model, the broker, topics and wildcards, the three quality-of-service levels, retained messages, last will and testament, persistent sessions, and the security and scaling decisions that separate a toy demo from a production deployment.
+
+![Illustration of IoT sensors, a thermostat, factory gauges and a weather station publishing glowing data packets to a central MQTT broker hub, which forwards them to subscribing dashboards and phones](/images/how-mqtt-works-iot-messaging.jpg)
+
+## Publish-subscribe instead of request-response
+
+Most developers meet networking through HTTP, where a client asks a server for something and the server answers. That request-response shape fits browsers and APIs well, but it fits devices poorly. A sensor does not know who cares about its readings, and the list of consumers changes over time: today a dashboard, tomorrow an alerting service, next month a machine-learning pipeline. MQTT inverts the relationship. Devices publish messages to named topics, other devices or services subscribe to topics they care about, and a central server called a broker matches publishers to subscribers and forwards each message. Publisher and subscriber never connect to each other directly, may not even know the other exists, and do not need to be online at the same time if the broker is configured to store messages for them.
+
+This decoupling is the core of the design: a publisher sends one copy regardless of how many subscribers listen, subscribers come and go freely, and new consumers join simply by subscribing — adding a data-lake ingester to a live fleet is a subscription, not a firmware update across a million devices. The price is that the broker becomes critical infrastructure and topic design becomes an API contract.
+
+<Callout title="MQTT is not a queue, despite the name" tone="green">
+The historical expansion Message Queuing Telemetry Transport is misleading. MQTT is a publish-subscribe protocol, not a work queue: every matching subscriber receives its own copy of a message, and there is no notion of one consumer taking a job off a shared pile. If you need competing consumers that split work between them, MQTT 5 shared subscriptions approximate it, but a dedicated queue system may fit better.
+</Callout>
+
+## The broker, clients, and the connection lifecycle
+
+Every MQTT system has three roles. Clients are anything that connects: sensors, actuators, mobile apps, backend services. The broker is the server that accepts connections, authenticates clients, receives published messages, and routes them to subscribers. Topics are the addressing scheme, described below. A client connects over TCP, usually port 1883 for plaintext or 8883 for TLS, or over WebSocket when the client is a browser. The CONNECT packet carries a client identifier, optional username and password, a keep-alive interval, a clean-session flag, and optionally a last will. The broker replies with a CONNACK indicating success or a refusal reason, and from then on the connection is a long-lived, bidirectional pipe over which either side can send messages at any time.
+
+The wire format is deliberately tiny. A fixed header of at least two bytes identifies the packet type and flags, followed by a variable-length encoding of the remaining length, then a variable header and payload depending on the packet. A minimal PUBLISH of a one-byte reading to a short topic can fit in a handful of bytes, which matters when a device pays for satellite bandwidth or wakes from deep sleep on a coin cell. Keep-alive is equally frugal: if no packet has flowed within the negotiated interval, the client sends a two-byte PINGREQ and the broker answers PINGRESP, so an idle connection costs almost nothing while still detecting a dead peer within roughly one and a half keep-alive periods. This economy — small headers, one persistent connection, no polling — is why MQTT beats HTTP polling on battery-powered devices by a wide margin.
+
+## Topics and wildcards: the addressing scheme
+
+Topics are hierarchical strings separated by forward slashes, such as home/livingroom/temperature or factory/line3/motor7/vibration. A publisher chooses the full topic for each message; a subscriber can subscribe to an exact topic or to a pattern using two wildcards. The single-level wildcard, written as a plus sign, matches exactly one level, so home/+/temperature matches the temperature of every room but not deeper paths. The multi-level wildcard, written as a hash sign, must appear at the end and matches all remaining levels, so home/# matches everything under home. Topics are case-sensitive, can contain spaces and most Unicode, and a leading slash creates an empty first level, which is a classic source of confusion best avoided entirely.
+
+Good topic design is the highest-leverage decision in an MQTT system. Put the most general, stable categories first — site, then area, then device, then measurement — so wildcard subscriptions carve out useful slices. Include a device identity in the topic rather than only in the payload, so access-control rules can be expressed as topic patterns. Decide early whether commands and telemetry share a hierarchy or live under separate prefixes, because authorising a device to publish its own telemetry while forbidding it to publish commands to itself depends on that split. Treat the topic tree as a public API: renaming a level later means touching every publisher and subscriber at once.
+
+| Concept | What it does | Typical use |
+| --- | --- | --- |
+| Topic | Hierarchical address a message is published to | factory/line3/motor7/vibration |
+| Single-level wildcard | Matches exactly one topic level | home/+/temperature for every room |
+| Multi-level wildcard | Matches all remaining levels, final position only | home/# for everything in the house |
+| Retained message | Broker stores the last message on a topic | New subscribers instantly see current state |
+| Last will | Message published if a client disconnects ungracefully | Marking a device offline in a dashboard |
+| Persistent session | Broker queues messages for a disconnected client | Surviving network drops without data loss |
+| QoS 0, 1, 2 | Delivery guarantees from fire-and-forget to exactly once | Matching reliability to message importance |
+
+## Quality of service: QoS 0, 1, and 2
+
+MQTT offers three delivery guarantees, chosen per message by the publisher and capped by what the subscriber requested. QoS 0, at most once, is fire-and-forget: the message is sent once with no acknowledgement and no retry. It suits high-frequency telemetry where the next reading supersedes the last, such as a vibration sensor reporting ten times a second. QoS 1, at least once, adds an acknowledgement flow: the receiver confirms with a PUBACK, and the sender retries until it arrives, so duplicates are possible and consumers must be idempotent. It is the workhorse default for events that must not be lost but can safely be processed twice. QoS 2, exactly once, uses a four-step handshake — PUBLISH, PUBREC, PUBREL, PUBCOMP — to guarantee a single delivery, at the cost of more round trips, more broker state, and lower throughput. It fits rare, high-value commands such as unlocking a door or dispensing a dose, where a duplicate is genuinely harmful.
+
+Two subtleties catch newcomers. First, effective QoS is the minimum of publisher and subscriber QoS. Second, QoS guarantees delivery between a client and the broker, not end-to-end. Choosing QoS is an engineering trade-off, not a quality ranking: QoS 0 or 1 for telemetry, QoS 1 with idempotent handlers for state changes, QoS 2 only for commands that truly need it.
+
+## Retained messages, last will, and persistent sessions
+
+Three features turn MQTT from a message pipe into a state-synchronisation system. A retained message asks the broker to store the most recent message on a topic and deliver it immediately to every new subscriber. A dashboard that connects at noon does not wait for the next sensor reading; it receives the last known temperature, the current firmware version, and the device's online status at once. Retained messages are how MQTT systems model current state, and clearing one is done by publishing an empty retained message to the topic. The discipline required is to retain state, not events: retaining an alarm event means every future subscriber replays a stale alarm as if it were new.
+
+The last will and testament handles ungraceful disappearance. When connecting, a client registers a will — a topic, payload, QoS, and retain flag — that the broker publishes if the connection drops without a proper DISCONNECT. Combined with a retained online message published on connect, this gives every consumer a reliable presence signal: device/42/status flips from online to offline within a keep-alive period of a power cut, with no polling and no heartbeat service of your own. Persistent sessions complete the picture. When a client connects with a stable client identifier and a non-clean session, the broker remembers its subscriptions and queues QoS 1 and 2 messages while it is away, delivering them on reconnect. MQTT 5 refines this with session expiry intervals, so a phone that vanishes forever does not accumulate queued messages indefinitely. Together, retained state, wills, and sessions let intermittently connected devices behave as if they were always reachable, which is most of what IoT applications actually need.
+
+<Callout title="Design for duplicates and reordering" tone="orange">
+QoS 1 retries and session resumption both produce duplicate deliveries, and messages on different topics have no ordering relationship. Include a sequence number or timestamp in payloads, make handlers idempotent, and never assume a command and the telemetry confirming it arrive in a particular order. Systems that assume exactly-once, in-order delivery break in production even when they demo perfectly.
+</Callout>
+
+## A minimal MQTT exchange in code
+
+The following Python example using the Paho client shows the essential shape of an MQTT application: connect, subscribe with a wildcard, publish a retained reading, and handle incoming messages in a callback. Note how little code the protocol needs compared with building the same behaviour on raw sockets or HTTP polling.
+
+```python
+import paho.mqtt.client as mqtt
+
+def on_message(client, userdata, msg):
+    print(msg.topic, msg.payload.decode())
+
+client = mqtt.Client(client_id="sensor-livingroom-01")
+client.username_pw_set("sensor-livingroom-01", "secret-from-vault")
+client.will_set("home/livingroom/status", "offline", qos=1, retain=True)
+client.on_message = on_message
+client.connect("broker.example.com", 8883, keepalive=60)
+client.subscribe("home/+/command", qos=1)
+client.publish("home/livingroom/status", "online", qos=1, retain=True)
+client.publish("home/livingroom/temperature", "21.4", qos=1, retain=True)
+client.loop_forever()
+```
+
+MQTT 5 adds refinements that matter at scale: reason codes, user properties, message expiry, topic aliases, and shared subscriptions that load-balance a topic across backend consumers. Prefer MQTT 5 where possible, while remembering much of the installed base still speaks 3.1.1.
+
+## Security, scaling, and operating a broker
+
+MQTT's simplicity makes its security posture your responsibility. Plaintext MQTT sends credentials and payloads in the clear, so production systems use TLS on port 8883, ideally with per-device certificates rather than a shared password, so one extracted credential does not compromise the fleet. Authentication answers who a client is; authorisation, usually expressed as topic-pattern access-control lists, answers what it may publish and subscribe to. A temperature sensor should be able to publish only under its own topic prefix and subscribe only to its own command topic; without that restriction, any compromised device can impersonate any other or eavesdrop on the whole deployment. Payload encryption on top of TLS is occasionally used for end-to-end confidentiality through an untrusted broker, at the cost of broker-side filtering and inspection.
+
+Scaling a broker is mostly about connection count and message fan-out rather than raw bandwidth, because IoT messages are small. A single well-tuned broker process — Mosquitto for small deployments, EMQX, HiveMQ, or VerneMQ for clustered ones, or a managed cloud IoT core — can hold hundreds of thousands to millions of mostly idle connections, provided keep-alive traffic and TLS session handling are configured sensibly. Clustering replicates subscriptions and retained messages across nodes so a node failure triggers reconnects rather than data loss, and clients should implement exponential backoff with jitter so a broker restart does not produce a thundering herd of simultaneous reconnects. Plan the payload format carefully too: compact JSON for debuggability, or Protocol Buffers or CBOR when bandwidth dominates, always with a schema version field.
+
+## MQTT versus HTTP, WebSockets, and queues
+
+MQTT is not always the right tool. Occasional large uploads fit HTTP better; distributing jobs to workers fits a queue such as RabbitMQ, SQS, or Kafka consumer groups. MQTT wins where many constrained, intermittently connected endpoints exchange small messages with decoupled consumers. Real systems often combine protocols: MQTT at the edge, a streaming platform in the core, HTTP APIs for humans.
+
+MQTT endures because it made the right trade-offs for a hard environment and then stopped. A two-byte header, topics with wildcards, three honest delivery guarantees, retained state, a last will, and persistent sessions cover an astonishing fraction of what connected devices need, and the protocol's restraint keeps client libraries small enough for microcontrollers. Design your topic tree as an API, choose QoS per message rather than by habit, secure the broker as critical infrastructure, and MQTT will quietly move data for a fleet of ten devices or ten million with the same mental model.
+
+## Frequently asked questions
+
+### What does MQTT stand for, and who standardised it?
+
+MQTT originally stood for Message Queuing Telemetry Transport, from its 1999 origins monitoring oil pipelines over satellite links. It is now an OASIS standard, with MQTT 3.1.1 widely deployed and MQTT 5.0 the current version, and it is also published as an ISO standard. Despite the name, it is a publish-subscribe protocol rather than a message queue.
+
+### What is the difference between QoS 0, 1, and 2?
+
+QoS 0 delivers at most once with no acknowledgement, QoS 1 delivers at least once with retries and possible duplicates, and QoS 2 delivers exactly once through a four-step handshake. The effective guarantee for a subscriber is the lower of the publisher's and subscriber's QoS. Most telemetry uses QoS 0 or 1; QoS 2 is reserved for rare commands where a duplicate would cause harm.
+
+### How do retained messages differ from persistent sessions?
+
+A retained message is the last message on a topic, stored by the broker and sent immediately to every new subscriber, which models current state. A persistent session stores a specific client's subscriptions and queues messages addressed to that client while it is disconnected. Retained messages serve future subscribers you have never met; sessions serve a known client that temporarily went away.
+
+### Can MQTT work in a web browser?
+
+Yes, by carrying MQTT packets inside a WebSocket connection, which browsers support natively. Brokers such as Mosquitto and EMQX expose a WebSocket listener alongside the raw TCP one, and JavaScript clients such as MQTT.js speak this variant. The topics, QoS levels, and retained messages behave identically; only the transport framing differs.
+
+### Is MQTT secure enough for production IoT?
+
+MQTT itself provides hooks — usernames, passwords, TLS, and client certificates — but the security comes from how you deploy it. Use TLS with per-device credentials or certificates, enforce topic-level access control so devices can only touch their own topics, disable anonymous access, and keep the broker patched and monitored. Deployed that way, MQTT is used in production by industrial, automotive, and consumer platforms worldwide.
+
+## Try these free tools
+
+Building and debugging connected-device systems involves plenty of small encoding and inspection tasks around the protocol work itself, and these free MeridianParagon tools handle several of them quickly:
+
+- [Barcode Generator](https://meridianparagon.com/barcode-generator) — create scannable barcodes for device labels, asset tags, and provisioning stickers.
+- [URL Parser](https://meridianparagon.com/url-parser) — break a broker or API endpoint URL into its scheme, host, port, and path parts to check configuration.
+- [HTTP Status Code Reference](https://meridianparagon.com/http-status-code-reference) — look up what a status code from a device-management API actually means.
+- [User Agent Detector](https://meridianparagon.com/user-agent-detector) — inspect the user-agent string a gateway or companion app sends to your services.
+- [Speed Test](https://meridianparagon.com/speed-test) — measure the real throughput and latency of a site link before blaming the protocol.
+
+MQTT's lesson for system design is that a small, well-chosen set of primitives — publish, subscribe, retain, will, session — can carry an entire industry. Understand the broker's role, design topics deliberately, and pick delivery guarantees per message, and you have the foundation for reliable IoT messaging at almost any scale.

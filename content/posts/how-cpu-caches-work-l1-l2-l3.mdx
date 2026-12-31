@@ -1,0 +1,130 @@
+import { Callout } from '@/components/Callout';
+
+A modern processor core can execute several instructions per clock cycle, yet main memory is hundreds of cycles away. If every load had to travel to DRAM, cores would spend almost all their time waiting, and the last four decades of CPU design would have been pointless. The reason processors feel fast is the cache hierarchy: small, fast memories close to the core that keep copies of recently and frequently used data. L1, L2, and L3 caches are not a minor optimisation; they shape how programs should lay out data, why some algorithms run ten times faster than others with the same instruction count, and how multicore chips stay coherent. This guide explains how CPU caches work, from cache lines and associativity to coherence protocols and practical performance rules.
+
+![Illustration of a CPU die with four glowing cores surrounded by three concentric layered rings of memory blocks representing cache levels](/images/how-cpu-caches-work-l1-l2-l3.jpg)
+
+## Why caches exist: the memory hierarchy
+
+Memory technology forces a trade-off between speed, size, and cost. SRAM, used in caches, is fast but takes several transistors per bit, so it is expensive and power-hungry per megabyte. DRAM stores far more per chip and per watt, but access latency is roughly 80 to 120 nanoseconds, which is hundreds of core cycles. Storage is slower still by orders of magnitude. The hierarchy exploits locality: programs tend to reuse data they just touched, called temporal locality, and to touch data near what they just touched, called spatial locality. Keep the hot subset in SRAM near the core, and most accesses never reach DRAM.
+
+A typical modern hierarchy has three cache levels. L1 is split into instruction and data caches, each often 32 to 64 kilobytes per core, with access latency around four cycles. L2 is larger, commonly 256 kilobytes to 2 megabytes per core, at roughly 12 to 20 cycles. L3 is shared across cores, from several megabytes to well over a hundred megabytes on server parts, at around 40 cycles. Beyond that sits DRAM, and on some systems a large last-level cache or high-bandwidth memory package blurs the boundary further.
+
+| Level | Typical size | Typical latency | Shared or private |
+| --- | --- | --- | --- |
+| Registers | Kilobytes total | 0 to 1 cycle | Private to a thread |
+| L1 instruction and data | 32 to 64 KB each | About 4 cycles | Private to a core |
+| L2 | 256 KB to 2 MB | About 12 to 20 cycles | Usually private to a core |
+| L3 | 8 MB to 100+ MB | About 40 cycles | Shared across cores |
+| DRAM | Gigabytes | About 200 to 300 cycles | Shared by the whole system |
+| NVMe storage | Terabytes | Tens of thousands of cycles | Shared, persistent |
+
+The numbers vary by vendor and generation, but the pattern is stable: each level is larger, slower, and more shared than the one before. Performance work is largely about keeping the working set in the fastest level that can hold it, and about streaming through data in an order the hardware can prefetch.
+
+## Cache lines: the unit of movement
+
+Caches do not move individual bytes. They move cache lines, almost universally 64 bytes on modern x86 and ARM processors. When a core loads one byte that is not cached, the hardware fetches the entire 64-byte line containing it, because neighbouring bytes are likely to be needed soon. This is spatial locality made concrete. It also means data layout matters enormously: an array of structures where each element is 64 bytes but only one field is hot will pull mostly useless bytes through every level, while a structure of arrays keeping hot fields together uses each fetched line fully.
+
+Each line carries a tag identifying which memory address it holds, plus state bits for validity and modification. An address is split into three parts: the offset within the line, the index selecting a set in the cache, and the tag compared against stored tags. On a load, the cache uses the index to find candidate lines, compares tags in parallel, and returns data on a hit. On a miss, it requests the line from the next level, possibly evicting another line to make room.
+
+Writes need care. Most caches are write-back: a store modifies the cached line and marks it dirty, and the line is written to the next level only when evicted. This saves bandwidth and lets repeated writes to the same line stay local. The alternative, write-through, updates the next level on every store and is simpler but slower. Write allocation policy decides whether a store miss fetches the line first; typical designs do, because a full line write still needs coherence ownership and partial writes need the untouched bytes.
+
+<Callout title="You never load just one byte" tone="green">
+Every cache miss transfers a full 64-byte line. Programs that stride through memory touching one value per line waste most of the bandwidth they consume, while sequential access uses every byte fetched. This single fact explains many surprising benchmark results between data layouts.
+</Callout>
+
+## Associativity, sets, and eviction
+
+A cache must decide where a given line may live. In a direct-mapped cache, each address maps to exactly one slot, which is simple and fast but causes conflict misses when two hot lines map to the same slot and repeatedly evict each other. In a fully associative cache, a line can live anywhere, eliminating conflicts but requiring comparison against every tag, which is expensive at large sizes. Real caches compromise with set associativity: the cache is divided into sets, an address maps to one set, and the line may occupy any of the ways in that set. L1 caches are often 8-way associative, L2 and L3 frequently 16-way or more.
+
+Replacement policy chooses which way to evict on a miss. True least-recently-used tracking is costly, so hardware uses approximations that favour keeping lines likely to be reused, sometimes distinguishing streaming data that will not be touched again. Software can help by using non-temporal stores for large one-pass writes, telling the hardware not to pollute the cache with data nobody will reread, although these instructions must be used carefully because they bypass normal caching behaviour.
+
+Misses are often classified as compulsory, capacity, or conflict. Compulsory misses happen on first access to a line and are unavoidable without prefetching. Capacity misses happen when the working set exceeds the cache. Conflict misses happen when associativity is insufficient for the access pattern, such as striding by a power of two through a large array so every access lands in the same few sets. Recognising which kind dominates points to the fix: prefetch or restructure for compulsory, shrink or block the working set for capacity, and pad or transpose for conflicts.
+
+## Prefetching and out-of-order execution hide latency
+
+Hardware prefetchers watch access patterns and fetch lines before the core asks. Sequential and constant-stride streams are detected easily, which is why looping over an array in order is so fast even when the array far exceeds cache size: by the time the core reaches each line, it is already in L1 or L2. Irregular pointer-chasing through a linked list defeats prefetchers, because the next address depends on data just loaded. That contrast — arrays versus linked lists — is the classic demonstration that algorithmic complexity is not the whole performance story.
+
+Out-of-order execution and multiple outstanding misses also hide latency. A core can continue with independent instructions while a load waits, and modern cores track many simultaneous cache misses through line fill buffers. Memory-level parallelism, the number of misses in flight at once, often matters more than raw latency. Code that issues several independent loads early, or processes multiple data streams interleaved, can saturate bandwidth where a dependent chain of loads crawls.
+
+```c
+// Cache-friendly: sequential access, hardware prefetcher
+// streams lines ahead of the core.
+double sum_array(const double *a, size_t n) {
+    double total = 0.0;
+    for (size_t i = 0; i < n; i++) {
+        total += a[i];          // every byte of each line is used
+    }
+    return total;
+}
+
+// Cache-hostile: pointer chasing. Each load depends on the
+// previous one, so misses serialise and prefetching fails.
+double sum_list(const Node *head) {
+    double total = 0.0;
+    for (const Node *p = head; p; p = p->next) {
+        total += p->value;      // one useful field per cache line
+    }
+    return total;
+}
+```
+
+## Coherence: keeping many cores consistent
+
+When several cores cache the same line, the hardware must prevent them from seeing different values. Cache coherence protocols, most famously MESI and its variants, track each line's state: Modified, Exclusive, Shared, or Invalid. A line in Shared state may be read by many cores. Before a core writes, it must obtain exclusive ownership, invalidating copies in other caches. If another core holds the line Modified, it supplies the current data and transitions appropriately. Directory-based protocols on large servers track sharers explicitly to avoid broadcasting every request to every core.
+
+Coherence is correct but not free, and its cost appears as false sharing. If two threads on different cores repeatedly write different variables that happen to sit in the same 64-byte line, ownership of the line ping-pongs between cores even though the threads share no data. Counters, queue head and tail pointers, and per-thread statistics packed into one structure are classic victims. The fix is padding or aligning hot per-thread fields to separate cache lines, a technique visible throughout high-performance libraries and kernels.
+
+True sharing has its own costs. A lock or atomic counter contended by many cores forces the same line to move constantly, serialising work. Scalable designs shard counters per core and combine them occasionally, use read-copy-update patterns for read-mostly data, and keep shared writable state to a minimum. Non-uniform memory access adds another layer on multi-socket systems: memory attached to another socket is farther away, so thread and memory placement affect latency as surely as cache behaviour does.
+
+<Callout title="False sharing looks like a locking problem" tone="orange">
+If adding threads makes a program slower and profiling shows time in seemingly trivial writes, check whether the threads' hot variables share a cache line. Padding each per-thread counter to its own 64-byte line often removes the bottleneck without changing any algorithm.
+</Callout>
+
+## Inclusive, exclusive, and shared last-level caches
+
+Designers also choose how levels relate. In an inclusive hierarchy, lines in L1 and L2 also occupy L3, which simplifies coherence tracking because L3 knows what private caches hold, but wastes capacity on duplication. In an exclusive or non-inclusive design, a line lives in only one level, increasing effective capacity at the cost of more complex lookup and coherence. Modern server processors often use non-inclusive L3 with directories, while some client designs favour inclusivity for simplicity and predictable latency.
+
+The shared L3 is also a battleground for fairness. One thread streaming through a huge dataset can evict another thread's working set, hurting tail latency in cloud environments where unrelated tenants share a machine. Cache allocation technology lets operators partition last-level cache ways between workloads, and quality-of-service monitoring reports per-core cache occupancy and memory bandwidth. Simultaneous multithreading shares L1 and L2 between sibling threads as well, which is usually beneficial for throughput but can hurt latency-sensitive work placed beside a cache-thrashing neighbour.
+
+## Writing cache-friendly code in practice
+
+The practical rules follow directly from the mechanisms. Prefer contiguous arrays over pointer-linked structures for data scanned in bulk. Store hot fields together and cold fields elsewhere, splitting structures when only part of each record is used in a hot loop. Process data in blocks sized to fit L1 or L2 when an algorithm revisits it, as in matrix multiplication tiling. Avoid power-of-two strides over large arrays, or pad dimensions to break set conflicts. Align and pad per-thread writable data to cache lines. Measure with hardware counters — cache misses, memory bandwidth, and stall cycles — rather than guessing, because intuition about modern cores is often wrong.
+
+Compilers help but cannot fix layout. Vectorisation needs contiguous data to load wide registers efficiently. Prefetch instructions exist, but hardware prefetchers usually beat manual ones except for irregular patterns the compiler cannot see. Language runtimes matter too: garbage collectors that compact objects improve locality, while object-heavy designs with many small allocations scatter data across lines. Data-oriented design, treating memory layout as a first-class concern, is essentially cache awareness applied to software architecture.
+
+Caches are the invisible contract between hardware and software. The hardware promises that locality will be rewarded with speed; software that honours the contract with sequential access, compact hot data, and minimal sharing runs dramatically faster on the same silicon. Understanding lines, sets, associativity, coherence, and prefetching turns performance from folklore into engineering, and it explains why the fastest code is so often the code that moves the least data.
+
+## Frequently asked questions
+
+### Why is L1 split into instruction and data caches?
+
+Instruction fetch and data access happen simultaneously in a pipelined core, so separate L1 caches let both proceed without contention and allow different associativity and line sizes. The split also reflects different behaviour: instructions are read-only and highly sequential, while data is read and written with more varied patterns. L2 and L3 are typically unified.
+
+### What is a cache line and why is it 64 bytes?
+
+A cache line is the fixed-size block transferred between cache levels and memory, 64 bytes on most modern processors. The size balances spatial locality against wasted bandwidth and coherence traffic: larger lines fetch more potentially useful neighbours but cost more on random access and worsen false sharing. Some ARM systems use 64 or 128 byte lines depending on configuration.
+
+### What is the difference between a cache hit and a miss?
+
+A hit means the requested line is already in the cache level being checked, so data returns in a few cycles. A miss means the hardware must fetch the line from the next level or DRAM, stalling or delaying dependent work. Misses are compulsory on first access, capacity-driven when the working set is too large, or conflict-driven when lines compete for the same sets.
+
+### How does false sharing hurt performance?
+
+False sharing occurs when threads on different cores write different variables located in the same cache line. Coherence forces the line to move between cores on every write, serialising threads that share no actual data. Padding or aligning each thread's hot fields to separate 64-byte lines eliminates the problem.
+
+### Can software control what stays in cache?
+
+Only indirectly. Programmers influence caching through data layout, access order, blocking, and occasionally prefetch or non-temporal instructions, but replacement decisions belong to hardware. Operating systems and hypervisors may partition shared cache between workloads on some platforms. The reliable strategy is to design for locality and verify with performance counters.
+
+## Try these free tools
+
+Cache arithmetic means converting sizes, bases, and addresses accurately, and these free MeridianParagon tools handle the small calculations quickly:
+
+- [Data Size Converter](https://meridianparagon.com/data-size-converter) — convert between bytes, kilobytes, megabytes, and gigabytes when comparing cache and working-set sizes.
+- [Number Base Converter](https://meridianparagon.com/number-base-converter) — translate addresses and offsets between decimal, binary, and hexadecimal while analysing cache indexing.
+- [Binary Hex Text Converter](https://meridianparagon.com/binary-hex-text-converter) — inspect raw bytes in binary or hexadecimal form when debugging data layout and alignment.
+- [Scientific Calculator](https://meridianparagon.com/scientific-calculator) — work through latency, bandwidth, and hit-rate calculations with full precision.
+- [Percentage Calculator](https://meridianparagon.com/percentage-calculator) — compute hit rates, miss ratios, and speedup percentages from benchmark results.
+
+CPU caches reward programs that respect locality and punish those that scatter data and share lines carelessly. Keep hot data compact and contiguous, stream in predictable order, pad per-thread state, and measure misses before optimising blindly. The hierarchy from L1 to DRAM is where modern performance is won, and it is far more predictable once you understand the rules.

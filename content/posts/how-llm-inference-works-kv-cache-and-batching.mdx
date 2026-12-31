@@ -1,0 +1,126 @@
+import { Callout } from '@/components/Callout';
+
+Training a large language model gets the headlines, but inference is where the bill arrives. Every chat reply, code completion, search summary, and agent step runs a model forward pass on expensive accelerators, and it does so under latency expectations set by ordinary web software. Serving a model well is therefore a systems problem as much as a machine-learning problem. The central tricks — the KV cache, continuous batching, quantization, paged attention, and speculative decoding — all exist to answer one question: how do we generate tokens for many users at once without wasting GPU memory or making anyone wait too long? This guide explains how LLM inference works under the hood and why those techniques matter.
+
+![Illustration of a GPU serving many parallel chat streams as ribbons of light, with grids of memory blocks representing shared KV cache pages beside the chip](/images/how-llm-inference-works-kv-cache-and-batching.jpg)
+
+## Prefill and decode: two very different phases
+
+An LLM generates text autoregressively, one token at a time, with each new token conditioned on everything before it. Inference splits into two phases with opposite performance characters. In prefill, the model processes the entire prompt at once. This phase is compute-bound: large matrix multiplications use the GPU efficiently, and a long prompt can be ingested quickly in parallel. In decode, the model generates tokens one by one. Each step runs the full model to produce a single token per request, which means repeatedly reading billions of weights from memory to do relatively little arithmetic. Decode is memory-bandwidth-bound, and that fact drives almost every serving optimisation.
+
+The distinction explains user-visible metrics. Time to first token depends mostly on queueing and prefill, so long prompts and busy systems delay the start of a reply. Tokens per second during streaming depends on decode throughput and how many other requests share the GPU. A system can have excellent total throughput and still feel slow if batching delays first tokens, or feel responsive for one user while wasting most of the hardware. Good serving balances latency and throughput explicitly, often with separate limits for prefill and decode work.
+
+## Attention and why the KV cache exists
+
+Transformer attention lets each token look back at earlier tokens. For every layer and attention head, the model computes key and value vectors for each token, then uses the current token's query to weight earlier values. Without caching, generating token one thousand would recompute keys and values for the previous 999 tokens, and the next step would redo the work again. The KV cache stores those key and value vectors so each decode step only computes attention for the newest token against stored history.
+
+The cache is not free. Its size grows with sequence length, number of layers, number of KV heads, and head dimension, multiplied across every concurrent request. For a large model, a single long conversation can occupy gigabytes, and dozens of users can exhaust GPU memory long before compute becomes the limit. That is why context length is an economic feature, not just a model feature: longer contexts mean more cache memory per user, fewer concurrent users per GPU, and higher cost per request.
+
+Architectural choices reduce the burden. Multi-query and grouped-query attention share key and value heads across several query heads, shrinking the cache severalfold with modest quality cost. Sliding-window attention limits how far back some layers attend. Prefix caching reuses cache blocks for shared prompt beginnings, such as system prompts or repeated documents, so identical prefixes are not recomputed for every request. Each technique trades a little generality or quality for memory that can serve more users.
+
+<Callout title="Decode reads the whole model for every token" tone="green">
+During decode, generating one token requires streaming the model weights from GPU memory, while the arithmetic per weight is tiny. This is why memory bandwidth, batch size, and weight precision dominate generation speed, and why a GPU with more bandwidth can outperform one with more raw compute for chat serving.
+</Callout>
+
+## Continuous batching: keeping the GPU busy
+
+Because decode is bandwidth-bound, generating for one user at a time wastes the machine: the weights are read anyway, so computing tokens for many sequences in the same step costs little extra until compute or cache memory saturates. Batching groups requests so one forward pass advances all of them. Early serving systems used static batching, waiting to collect a fixed batch and running it to completion. That hurt latency twice: requests waited for a batch to form, and finished sequences left empty slots while the longest reply continued.
+
+Continuous batching, also called iteration-level scheduling, fixes both problems. The scheduler admits new requests and removes finished ones at every decode step rather than at batch boundaries. A request that finishes frees its slot immediately; a newly arrived request joins the next step instead of waiting for a whole batch. Modern engines such as vLLM, TensorRT-LLM, and SGLang build on this idea, mixing prefill chunks with decode steps so long prompts do not stall ongoing generation for everyone else. Chunked prefill is especially important: splitting a huge prompt across several steps keeps streaming replies smooth while still making progress on the new request.
+
+Scheduling policy then becomes a product decision. Prioritising decode protects streaming smoothness; prioritising prefill improves time to first token for new arrivals; fairness rules stop one very long request from monopolising memory. Admission control matters too. Accepting more requests than the KV cache can hold leads to preemption, where sequences are paused and their cache swapped or recomputed, which can destroy the latency the batching was meant to improve.
+
+| Technique | Main benefit | Main cost or risk |
+| --- | --- | --- |
+| KV cache | Avoids recomputing attention history each token | Memory grows with context and concurrency |
+| Continuous batching | High GPU utilisation with lower waiting time | Scheduler complexity and memory pressure |
+| Paged attention | Little cache fragmentation, easy prefix sharing | Block management overhead |
+| Quantization | Smaller weights, faster decode, larger batches | Possible quality loss, kernel support varies |
+| Speculative decoding | Several tokens verified per model pass | Wasted work when drafts are rejected |
+| Prefix caching | Shared prompts computed once | Cache invalidation and privacy care needed |
+| Chunked prefill | Long prompts do not stall streaming | Slightly slower time to first token |
+
+## Paged attention and managing cache memory
+
+The original KV cache allocation reserved contiguous memory for each request's maximum length, wasting space on sequences that finished early and fragmenting memory for those that grew. Paged attention, introduced by the vLLM project, borrows the operating-system idea of virtual memory paging. The cache is divided into fixed-size blocks, and each sequence keeps a block table mapping its logical positions to physical blocks wherever they sit in GPU memory. Blocks are allocated on demand as generation proceeds and freed the moment a request ends.
+
+Paging unlocks sharing. When several requests share a prompt prefix, their block tables can point at the same physical blocks, with copy-on-write if one sequence needs to modify a shared block. Beam search and parallel sampling can share the prompt cache across candidate continuations instead of duplicating it. The result is much higher effective concurrency from the same memory, which translates directly into lower cost per token. It is a good reminder that serving breakthroughs often come from classic systems ideas applied to new hardware.
+
+## Quantization: fewer bits, faster tokens
+
+Quantization stores weights, and sometimes activations or the KV cache itself, at lower precision than the original 16-bit floating point. Eight-bit and four-bit weight formats such as FP8, INT8, AWQ, and GPTQ shrink the model, so decode reads fewer bytes per token and more cache fits beside the weights. On bandwidth-bound decode, that can nearly double speed or allow a model to fit on a smaller, cheaper GPU. The art is preserving quality: methods calibrate on representative data, keep sensitive layers at higher precision, or group weights so scaling factors capture local ranges.
+
+Quantization is not automatically a win. Kernels must support the format efficiently on the target GPU, dequantization overhead can eat gains at large batch sizes where compute dominates, and aggressive four-bit compression can degrade reasoning, code, or multilingual quality in ways benchmarks may not fully reveal. Sensible teams evaluate quantized models on their own workloads, not only public scores, and compare cost per successful task rather than cost per token. A cheaper token that produces a wrong answer is not cheaper.
+
+<Callout title="Measure cost per task, not only tokens per second" tone="orange">
+Throughput numbers can mislead. A configuration that doubles tokens per second but lowers answer quality, increases retries, or worsens tail latency may cost more per resolved user request. Evaluate serving changes with task success, latency percentiles, and total GPU hours together.
+</Callout>
+
+## Speculative decoding: draft quickly, verify in parallel
+
+Speculative decoding attacks the one-token-at-a-time bottleneck from another angle. A small, fast draft model proposes several tokens, and the large target model verifies them in a single parallel pass, similar to prefill. Tokens the target model agrees with are accepted; at the first disagreement, generation resumes from the target model's correction. Done correctly, the output distribution matches the target model exactly, so quality is preserved while speed improves when drafts are usually right.
+
+The gains depend on acceptance rate. Predictable text, code with repeated structure, and summarisation accept many draft tokens; open-ended creative writing accepts fewer. Draft models must be cheap and well aligned with the target, which is why families of models with small siblings work well. Variants such as Medusa and EAGLE train extra prediction heads or a lightweight feature-level drafter attached to the target model, improving acceptance without running a separate model. Speculation helps latency most at low to moderate batch sizes; when the GPU is already saturated with many users, verifying extra tokens competes with serving others.
+
+## Sampling, streaming, and the serving stack around the model
+
+Not every inference cost is in the transformer. Tokenization, detokenization, stop-sequence handling, structured-output constraints, safety filters, and logging all add latency. Sampling parameters shape both quality and cost: higher temperature produces more diverse but sometimes longer or less predictable output, while constrained decoding for JSON or tool calls may mask logits at each step to guarantee valid structure. Streaming tokens to the client as they are generated improves perceived latency even when total generation time is unchanged, which is why chat interfaces stream.
+
+Production serving also needs routing and capacity management. Requests with long contexts may go to GPUs with more memory; small models may handle classification or routing before a large model is invoked; caches at the application layer can answer repeated questions without any model call. Observability should track time to first token, inter-token latency, batch size, cache utilisation, preemptions, and acceptance rates for speculative decoding, because averages hide the tail behaviour users actually complain about.
+
+```python
+# Simplified decode loop with continuous batching in spirit:
+# each step advances every active sequence by one token.
+while active_requests:
+    batch = scheduler.next_batch()          # admit, retire, chunk prefill
+    logits = model.forward(batch.tokens,     # one pass for all sequences
+                           kv_cache=batch.cache_blocks)
+    next_tokens = sampler.sample(logits)
+    for request, token in zip(batch.requests, next_tokens):
+        request.append(token)
+        stream_to_client(request, token)
+        if request.finished(token):
+            scheduler.release(request)       # free KV blocks immediately
+```
+
+## Choosing a serving configuration in practice
+
+The right configuration depends on the workload. Interactive chat values low time to first token and smooth streaming, so moderate batch sizes, chunked prefill, and speculative decoding often help. Offline batch jobs value total throughput, so large batches and aggressive quantization are attractive even if individual requests wait. Coding assistants need long contexts and prefix reuse for repository files. Agents make many sequential calls, so per-call overhead and cache reuse across steps matter enormously.
+
+Hardware choice follows the same logic. Memory capacity decides which model and context fit; memory bandwidth drives decode speed; interconnect speed matters when a model is split across GPUs with tensor or pipeline parallelism. Splitting a model adds communication at every layer or stage, so it is best reserved for models too large for one device or latency targets that justify it. For many teams, a smaller model served well beats a larger model served badly, on both cost and user experience.
+
+LLM inference is where model quality meets systems engineering. The KV cache makes autoregressive generation feasible, continuous batching and paged attention make it efficient, quantization makes it cheaper, and speculative decoding makes it faster without changing the output. Understanding those pieces lets you read serving benchmarks critically, choose configurations deliberately, and explain why the same model can feel instant on one platform and sluggish on another.
+
+## Frequently asked questions
+
+### Why is generating text slower than reading a prompt?
+
+Prefill processes the whole prompt in parallel with large matrix multiplications, so the GPU's compute units are well used. Decode produces one token per sequence per step and must stream the model weights from memory each time, making it memory-bandwidth-bound. That is why time to first token and streaming speed behave so differently.
+
+### What exactly is stored in the KV cache?
+
+For each layer and attention head, the cache stores key and value vectors for every token already processed. During decode, the new token's query attends over those stored keys and values instead of recomputing them. The cache grows with context length and concurrent users, which is why it often limits how many requests one GPU can serve.
+
+### Does quantization make answers worse?
+
+It can, especially at four bits or with poor calibration, but modern methods such as AWQ, GPTQ, and FP8 usually preserve most quality while cutting memory and improving decode speed. The safe approach is to evaluate the quantized model on your own tasks, including edge cases, rather than trusting generic benchmark deltas.
+
+### How does speculative decoding keep the same output quality?
+
+The draft model only proposes tokens; the target model verifies them and decides acceptance using a rule that preserves the target model's output distribution. Rejected tokens are replaced by the target model's own choice. The speed gain comes from verifying several tokens in one parallel pass, not from trusting the small model.
+
+### Why do long contexts cost more even for short answers?
+
+A long prompt must be prefilled and its KV cache held in GPU memory for the whole generation, reducing room for other users. Even a one-word answer pays for processing and storing the entire context. Prefix caching helps when the long context is shared across requests, such as a fixed system prompt or document.
+
+## Try these free tools
+
+Working with model APIs means testing endpoints, shaping payloads, and checking outputs, and these free MeridianParagon tools cover several of those everyday tasks:
+
+- [API Tester](https://meridianparagon.com/api-tester) — send requests to an inference endpoint and inspect status, headers, and response bodies while tuning parameters.
+- [Fake Data Generator](https://meridianparagon.com/fake-data-generator) — create realistic sample prompts and records for load testing without exposing real user data.
+- [JSON Diff](https://meridianparagon.com/json-diff) — compare two model responses or configuration payloads side by side to spot what changed.
+- [Code Beautifier](https://meridianparagon.com/code-beautifier) — format generated code and request snippets cleanly before sharing or committing them.
+- [Reading Time Calculator](https://meridianparagon.com/reading-time-calculator) — estimate how long a generated document takes to read when planning output length limits.
+
+Inference engineering decides whether a capable model becomes a usable product. Cache the history, batch continuously, page the memory, quantize carefully, and speculate where acceptance is high, and the same GPU serves more users with lower latency. Those systems ideas, more than any single model release, are what keep bringing the cost of generated tokens down.

@@ -1,0 +1,126 @@
+import { Callout } from '@/components/Callout';
+
+Inside one database, a transaction is a solved problem: either every change commits or none does, and the database guarantees it even if the machine crashes mid-write. The trouble starts when one business operation spans several databases or services — reserve stock in one system, charge a card in another, create a shipment in a third. There is no single log that can make those steps atomic, networks fail in ambiguous ways, and a timeout tells you nothing about whether the other side committed. Distributed transactions are the set of protocols and patterns for keeping such operations correct anyway. This guide explains two-phase commit, why it blocks, how sagas and the outbox pattern replace it in modern systems, and what exactly-once delivery can and cannot mean.
+
+![Illustration of a central coordinator server connected to participant databases signalling votes to commit, with one rollback path highlighted](/images/how-distributed-transactions-work-two-phase-commit.jpg)
+
+## Why atomicity is hard across services
+
+A local transaction relies on one authority. The database writes a write-ahead log, applies changes under locks or version control, and on recovery replays or undoes work so the outcome is unambiguous. Across services, each participant has its own log, its own clock, and its own failure modes. A coordinator asking a participant to commit faces the classic uncertainty: if the reply is lost, the participant may have committed, may have crashed before committing, or may still be working. Retrying blindly can duplicate effects; giving up can leave the system half-applied.
+
+The desired properties are usually stated as ACID: atomicity, consistency, isolation, and durability. Distribution makes each property more expensive. Atomicity needs agreement among participants. Isolation needs locks or versions held across network round trips, which hurts throughput and availability. Consistency in the ACID sense, meaning invariants hold, must be maintained by application logic spanning services that deploy independently. The CAP theorem adds the hard boundary: during a network partition, a system must choose between consistency and availability for the affected operations. Protocols differ mainly in where they place that choice.
+
+It helps to separate two problems that are often confused. One is atomic commitment: ensuring several participants reach the same commit or abort decision. The other is reliable messaging: ensuring an event or command is delivered and processed without loss or duplication. Two-phase commit addresses the first. The outbox pattern addresses the second. Sagas address business processes that are too long-lived for either. Real systems usually combine all three ideas at different layers.
+
+## Two-phase commit step by step
+
+Two-phase commit, or 2PC, uses a coordinator and a set of participants, each holding part of the transaction. In the prepare phase, the coordinator asks every participant to prepare. A participant that can commit writes everything needed to commit or abort later into its durable log, holds the necessary locks, and votes yes. A participant that cannot commit votes no and may abort immediately. In the decision phase, the coordinator collects votes: if all voted yes, it records commit in its own log and tells everyone to commit; if any voted no, or a timeout expires, it records abort and tells everyone to roll back.
+
+The durable logs are what make the protocol correct. Once a participant votes yes, it has promised it can commit, and it must not decide unilaterally. Once the coordinator records the decision, that decision is final and can be resent until every participant acknowledges. If a participant crashes and recovers, it asks the coordinator, or reads its log and the coordinator's outcome, to learn whether to commit or abort. The protocol is elegant, and it is the foundation of XA transactions in databases and message brokers, as well as internal commit protocols in distributed databases.
+
+```text
+Coordinator                     Participants A, B, C
+    |  PREPARE                      |
+    |------------------------------>|
+    |  vote YES (durable, locked)   |
+    |<------------------------------|
+    |  record COMMIT in log         |
+    |  COMMIT                       |
+    |------------------------------>|
+    |  ACK                          |
+    |<------------------------------|
+    |  forget transaction           |
+
+If any vote is NO, the coordinator records ABORT instead
+and every participant rolls back its prepared work.
+```
+
+<Callout title="Prepared means promised, not committed" tone="green">
+A participant that votes yes has made a durable promise and holds locks, but its changes are not yet visible as committed. It cannot abort on its own if the coordinator disappears. That promise is what guarantees atomicity, and it is also what makes the protocol block.
+</Callout>
+
+## The blocking problem and where 2PC still fits
+
+The weakness of two-phase commit is blocking. If the coordinator crashes after participants prepare but before they learn the decision, those participants must wait, holding locks, until the coordinator recovers. Rows stay locked, other transactions queue behind them, and availability suffers for exactly the data involved in the interrupted transaction. Timeouts cannot safely resolve the ambiguity, because a slow coordinator might still deliver a commit decision. Presumed-abort and presumed-commit optimisations reduce logging and messages, but they do not remove the fundamental window.
+
+Performance is the other cost. A distributed transaction needs multiple network round trips and synchronous log writes at every participant, plus lock hold times spanning the whole protocol. Across data centres, latency makes this painful; across the public internet between independently operated services, it is usually unacceptable. Participants must also implement a prepare interface, which most HTTP APIs and software-as-a-service products simply do not offer. You cannot ask a payment provider to hold a prepared transaction open while your other services vote.
+
+Where 2PC does fit is inside systems designed for it. Distributed databases such as Spanner, CockroachDB, and YugabyteDB use consensus protocols such as Paxos or Raft to replicate logs and coordinate commits across shards, often with hardware clocks or hybrid logical clocks to order transactions. Within a controlled cluster, with participants built for the protocol and failure domains understood, atomic commitment is achievable at scale. The lesson is about boundaries: use strong distributed transactions inside a system engineered for them, and looser patterns between autonomous services.
+
+| Approach | Atomicity model | Availability during failures | Typical use |
+| --- | --- | --- | --- |
+| Two-phase commit | All participants commit or abort together | Blocks if coordinator fails after prepare | Databases, XA, internal cluster protocols |
+| Saga | Sequence of local transactions with compensations | High; intermediate states are visible | Orders, bookings, long business processes |
+| Outbox pattern | Local transaction plus reliable event publication | High; consumers process asynchronously | Microservice events, integration, CDC |
+| Idempotent APIs | Retries are safe through deduplication keys | High; clients retry ambiguous failures | Payments, commands, webhooks |
+| Consensus replication | Replicas agree on one log order | Tolerates minority failures | Distributed databases, coordination services |
+
+## Sagas: compensating instead of rolling back
+
+A saga breaks a business process into a sequence of local transactions, each in one service, with a compensating action that semantically undoes it. Creating an order might reserve inventory, charge payment, and schedule shipment. If shipment fails, the saga refunds the payment and releases the inventory. Compensation is not rollback: the refund is a new business event, possibly with fees, delays, or notifications, and intermediate states were visible to users and other services throughout. Sagas trade isolation for availability and autonomy, which is usually the right trade across service boundaries.
+
+Coordination can be choreographed, where each service reacts to events and emits the next, or orchestrated, where a central process manager tracks state and issues commands. Choreography is simple for short flows but becomes hard to follow as steps multiply; orchestration makes the process explicit, testable, and observable, at the cost of a component that owns workflow state. Either way, each step must be idempotent, because messages will be redelivered and coordinators will retry. Each compensation must also handle the case where the original step never actually happened.
+
+Designing sagas well means designing the business states honestly. Orders need statuses such as pending payment, payment failed, and cancelled, rather than pretending the operation is instantaneous. Reservations need expiry so abandoned processes release stock. Some steps cannot be compensated perfectly — an email sent cannot be unsent — so irreversible actions belong at the end of the saga, after everything fallible has succeeded. The pattern succeeds when the domain model admits these intermediate states instead of hiding them.
+
+<Callout title="Compensation is a business action, not time travel" tone="orange">
+Refunding a payment, releasing a reservation, or cancelling a shipment are new operations with their own failure modes and side effects. Saga design must specify what each compensation does, how it behaves if retried, and what happens when compensation itself fails and needs human intervention.
+</Callout>
+
+## The outbox pattern and reliable event publication
+
+A common bug in event-driven systems is the dual write: update the database, then publish an event to a broker, with a crash between the two leaving the world inconsistent. Publishing first is no better, since the transaction might roll back after consumers acted on the event. The outbox pattern removes the dual write. In the same local transaction that changes business data, the service inserts an event row into an outbox table. A separate relay process reads committed outbox rows and publishes them to the broker, marking them sent, or a change-data-capture tool streams them from the database log.
+
+Delivery from the outbox is at-least-once: if the relay publishes and crashes before marking the row sent, the event will be published again. Consumers therefore deduplicate, typically by storing processed event identifiers in the same transaction as their own updates — an inbox pattern mirroring the outbox. Ordering is usually guaranteed per aggregate or partition key rather than globally, which is sufficient for most business processes and far more scalable. The combination of outbox, at-least-once delivery, and idempotent consumers is the workhorse of reliable microservice integration.
+
+## Exactly-once: what it can honestly mean
+
+Exactly-once delivery over an unreliable network is impossible in the strict sense, because a sender cannot distinguish a lost message from a lost acknowledgement. What systems actually provide is exactly-once processing or effect: messages may arrive more than once, but deduplication, idempotency keys, and transactional state ensure the visible outcome happens once. Kafka transactions, database unique constraints on event IDs, and payment APIs that accept idempotency keys all implement this idea at different layers.
+
+Idempotency deserves emphasis because it is the client's half of the contract. A well-designed command carries a stable key generated by the caller; the server stores the key with the result, and a retry returns the original outcome instead of repeating the charge or order. Without that, every timeout is a gamble. With it, retries become safe, queues can redeliver freely, and saga steps can be re-executed after crashes. Most distributed correctness in practice comes from this discipline rather than from exotic protocols.
+
+<Callout title="At-least-once plus idempotency beats exactly-once promises" tone="green">
+Design for duplicate delivery from the start: stable event IDs, deduplication tables, unique constraints, and idempotency keys on commands. A system that tolerates duplicates gracefully is simpler and more reliable than one that assumes the network will cooperate.
+</Callout>
+
+## Choosing the right tool for each boundary
+
+The practical architecture that emerges is layered. Inside a database or a distributed database cluster, use real transactions and let consensus protocols handle atomicity. Between services in one organisation, use local transactions with the outbox pattern for events, sagas for multi-step processes, and idempotent APIs for commands. Across organisational boundaries, assume no prepare interface, design for retries and reconciliation, and keep an audit trail that lets humans resolve the rare ambiguous case.
+
+Reconciliation is the unglamorous final layer. Payment systems compare records with providers, order systems check for stuck states, and inventory systems audit reservations against orders. Scheduled jobs that find and repair drift catch the failures that protocols miss, including bugs in the protocols' implementations. Observability ties it together: correlation IDs across services, saga state dashboards, outbox lag metrics, and alerts on transactions stuck in intermediate states longer than the business allows.
+
+Distributed transactions are not a single protocol to adopt but a set of trade-offs to place deliberately. Two-phase commit gives atomicity and blocks when coordinators fail. Sagas give availability and expose intermediate states that the domain must model. The outbox pattern makes event publication reliable, and idempotency makes retries safe. Systems that understand which guarantee they need at each boundary stay correct under failure; systems that pretend a network of services is one database eventually learn otherwise in production.
+
+## Frequently asked questions
+
+### Why does two-phase commit block when the coordinator crashes?
+
+After voting yes, a participant has promised it can commit and must not decide alone, because other participants may have received a commit decision. If the coordinator crashes before revealing the outcome, prepared participants hold locks and wait for recovery. Resolving the ambiguity with a timeout could break atomicity, so the protocol chooses correctness over availability.
+
+### What is the difference between a saga and a distributed transaction?
+
+A distributed transaction such as 2PC makes all participants commit or abort atomically, hiding intermediate states. A saga is a sequence of local transactions that commit independently, with compensating actions to undo earlier steps if a later step fails. Sagas are more available and suit autonomous services, but intermediate states are visible and compensation is semantic, not a true rollback.
+
+### How does the outbox pattern prevent lost events?
+
+The event is written into an outbox table inside the same local database transaction as the business change, so both commit or both roll back. A relay then publishes committed outbox rows to the broker. Because publication is at-least-once, consumers deduplicate by event ID, giving reliable delivery without a dual write.
+
+### Is exactly-once delivery really impossible?
+
+Exactly-once delivery in the sense of a message arriving one time only cannot be guaranteed when acknowledgements can be lost. What systems provide is exactly-once effect: at-least-once delivery combined with deduplication and idempotent processing, so duplicates do not change the outcome. That combination is achievable and is what production systems rely on.
+
+### When should I use a distributed database instead of sagas?
+
+If the data belongs to one system and you need strong consistency across shards or regions, a distributed database using consensus-based commit is appropriate. Sagas fit processes spanning autonomous services with different owners, deployment cycles, or external providers. The boundary question is whether one system can own the transaction or several must cooperate.
+
+## Try these free tools
+
+Building reliable distributed systems involves formatting queries, signing payloads, and checking tokens and schedules, and these free MeridianParagon tools help with those tasks:
+
+- [SQL Formatter](https://meridianparagon.com/sql-formatter) — format the queries behind outbox relays, deduplication tables, and reconciliation jobs so they are easy to review.
+- [HMAC Generator](https://meridianparagon.com/hmac-generator) — sign webhook payloads and verify signatures so consumers can trust event deliveries.
+- [JWT Decoder](https://meridianparagon.com/jwt-decoder) — inspect token claims and expiry when services authenticate calls between saga steps.
+- [Unix Timestamp Converter](https://meridianparagon.com/unix-timestamp-converter) — translate event and log timestamps into readable dates while tracing a transaction across services.
+- [Cron Expression Generator](https://meridianparagon.com/cron-expression-generator) — build schedules for reconciliation jobs, reservation expiry, and outbox cleanup tasks.
+
+No protocol makes a network of services behave like a single database, and the mature response is to place guarantees deliberately: atomic commit inside systems built for it, sagas and outbox events between services, idempotency everywhere, and reconciliation as the safety net. Correctness under failure is a design property, and these patterns are how it is earned.

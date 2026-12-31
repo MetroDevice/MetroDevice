@@ -1,0 +1,112 @@
+import { Callout } from '@/components/Callout';
+
+Every time you visit a website, your device first asks a deceptively simple question: what IP address belongs to this name? For most of the internet's history, that question — a DNS query — travelled in plain text, readable and forgeable by anyone on the path: your internet provider, the coffee-shop Wi-Fi operator, a compromised router, or a state censor. Even as HTTPS encrypted the content of web traffic, the DNS lookups preceding it leaked a complete list of the sites you visited, and forged answers could redirect you to impostor servers. DNS over HTTPS and DNS over TLS, usually shortened to DoH and DoT, fix the transport: they carry DNS queries inside encrypted connections, so observers see that you are talking to a resolver but not what you asked or what it answered. This guide explains how both protocols work, how they differ, what they protect and what they do not — including the revealing role of SNI — how resolver trust shifts rather than disappears, and how encrypted DNS interacts with filtering, enterprise networks, and performance.
+
+![Illustration of a laptop sending glowing DNS query packets through a sealed encrypted tunnel with padlock shields to a resolver server, while eavesdropper silhouettes outside the tunnel cannot see inside](/images/how-dns-over-https-and-dns-over-tls-work.jpg)
+
+## Plain DNS: fast, universal, and completely exposed
+
+Classic DNS runs over UDP port 53, with TCP as a fallback for large answers. A stub resolver on your device asks a recursive resolver, usually run by your ISP or configured manually, which chases the answer through root, top-level-domain, and authoritative servers, caches it, and replies. The design, from 1983, prized speed and simplicity in an era when the network was small and trusted. It has no encryption, no authentication of the resolver, and only weak defences against spoofing: a forged reply that guesses the transaction ID and port can win the race against the real answer, a technique used by censors, criminals, and misconfigured middleboxes alike.
+
+The privacy consequence is severe. DNS queries name the services you use — banking, health, messaging, news — with timestamps, from your IP address, in clear text. An observer does not need the content of your HTTPS sessions to build a detailed profile; the lookup list suffices. ISPs have historically logged and even monetised this data, and networks have used DNS filtering both legitimately, for malware blocking, and illegitimately, for censorship and redirection. Encrypted DNS was motivated by both problems at once: confidentiality against observers, and integrity against forged answers.
+
+<Callout title="Encryption moves trust; it does not remove it" tone="green">
+DoH and DoT hide your queries from the local network and your ISP, but the resolver you choose still sees every query in full. Choosing an encrypted-DNS provider is choosing who holds that record. Prefer resolvers with clear no-logging or minimal-logging policies, audited practices, and jurisdictions you accept — the cryptography protects the path, not the endpoint.
+</Callout>
+
+## DNS over TLS: DNS inside a dedicated encrypted channel
+
+DNS over TLS, standardised in RFC 7858 in 2016, wraps the familiar DNS message format in a TLS connection on a dedicated port, 853. The client opens TLS to the resolver, validates its certificate against a configured hostname, and then sends length-prefixed DNS messages over the encrypted stream. Because the port is distinct, network operators can see that encrypted DNS is in use and can block or redirect it deliberately — a property that made DoT the more enterprise-friendly design and the easier one for censors to target. Android adopted DoT as its system-wide encrypted DNS, and many routers and Linux stub resolvers support it.
+
+Two usage profiles matter. In opportunistic mode, the client tries DoT and silently falls back to plain DNS if it fails, protecting against passive observation but not against an active attacker who blocks port 853. In strict mode, the client requires a validated TLS connection to a named resolver and fails closed if it cannot establish one. Strict mode is the only profile that guarantees confidentiality and integrity; opportunistic mode is a privacy improvement, not a security boundary. Persistent connections amortise the TLS handshake across many queries, and connection reuse plus TCP Fast Open keep latency close to plain DNS in practice, though a cold connection to a distant resolver can add noticeable delay to the first lookup.
+
+## DNS over HTTPS: DNS as a web request
+
+DNS over HTTPS, standardised in RFC 8484 in 2018, carries DNS messages inside HTTPS requests, either as a binary message in a POST body or base64url-encoded in a GET query, with the media type application/dns-message. To the network, a DoH exchange looks like ordinary HTTPS traffic to the resolver's domain, which makes it very hard to block without blocking the resolver's IP addresses entirely — precisely why browser vendors chose it and why some network operators dislike it. Browsers including Firefox, Chrome, and Edge ship DoH support, often with a small set of vetted resolver providers, and operating systems increasingly offer it system-wide.
+
+Riding on HTTPS brings practical benefits. DoH inherits HTTP/2 and HTTP/3 multiplexing, connection reuse, and the web's mature TLS stack, so queries pipeline efficiently and benefit from the same certificate infrastructure as websites. It also inherits HTTP's overheads and semantics: caching layers, proxies, and content-delivery networks can sit in front of a DoH endpoint, which improves availability but adds parties who could observe queries if they terminate TLS. The GET form is cacheable by HTTP caches, which can speed repeated lookups, while POST avoids leaking query names into URL logs. Either way, the DNS message inside is the same wire format as classic DNS; only the envelope changed.
+
+| Property | Plain DNS | DNS over TLS | DNS over HTTPS |
+| --- | --- | --- | --- |
+| Transport | UDP or TCP port 53 | TLS on port 853 | HTTPS on port 443 |
+| Encrypted | No | Yes | Yes |
+| Visible to network | Full queries and answers | That DoT is used, not contents | Looks like normal HTTPS |
+| Easy to block | Trivially filtered | Block port 853 | Must block resolver addresses |
+| Typical adopters | Legacy default | Android, routers, Linux | Browsers, applications |
+| Standard | RFC 1035 and successors | RFC 7858 | RFC 8484 |
+
+## What encrypted DNS protects — and what it does not
+
+DoH and DoT protect the stub-to-resolver leg: query names, record types, and answers are confidential and tamper-evident against everyone between your device and the resolver. That defeats passive logging by local networks and ISPs, and prevents on-path forgery of answers. It does not encrypt the resolver's own upstream queries to authoritative servers, which are usually still plain DNS, though query-name minimisation limits how much each authoritative server learns, and DNSSEC lets validating resolvers verify that answers are authentic even over untrusted paths. Encrypted transport and DNSSEC solve different problems and compose well: one protects privacy and the channel, the other protects data authenticity end to end.
+
+The larger caveat is that DNS is not the only place names leak. When your browser opens a TLS connection to a website, the Server Name Indication field in the initial ClientHello has traditionally carried the hostname in clear text, so an observer who cannot see your DNS can still see which site you connected to, and the destination IP address itself often identifies the service. Encrypted Client Hello, or ECH, closes the SNI leak by encrypting the inner hello, and it depends on DNS — specifically HTTPS records published by the site — to distribute its keys, which is one reason encrypted DNS and ECH are designed to work together. Until ECH is ubiquitous, encrypted DNS mainly protects the full query list, including lookups that never lead to connections, subresource domains, and the timing detail that SNI alone does not reveal. It is a substantial privacy gain, honestly scoped.
+
+<Callout title="SNI can reveal what DoH hides" tone="orange">
+Without Encrypted Client Hello, the TLS handshake still names the site you connect to, and IP addresses identify many services directly. Encrypted DNS protects your complete query history from the local network and ISP, but it does not make browsing invisible. Treat DoH or DoT as one layer alongside HTTPS everywhere and, increasingly, ECH.
+</Callout>
+
+## Resolver choice, centralisation, and the trust debate
+
+Encrypted DNS sparked a genuine architectural argument. Historically, your ISP's resolver was the default, distributing queries across thousands of operators. Browser-vendored DoH pointed users at a handful of large public resolvers, concentrating a sensitive data stream in few hands and bypassing local filtering that some users and institutions relied on. The counterargument is that ISP resolvers were exactly the parties logging and monetising queries, and that a chosen resolver with a published privacy policy beats an unchosen one without. Both points have force, and the ecosystem has moved toward middle ground: operating-system-level encrypted DNS that can use the network's own resolver over an encrypted channel when it advertises one, through mechanisms such as DHCP and router advertisements carrying resolver information and the Discovery of Designated Resolvers protocol, which lets a plain-DNS resolver tell clients its encrypted counterpart.
+
+For individuals, the practical guidance is straightforward. Use encrypted DNS from a resolver whose logging policy you have actually read, prefer strict mode over opportunistic fallback, and be aware that a VPN already tunnels DNS if configured correctly, making separate DoH redundant or even a leak if it bypasses the tunnel. For organisations, encrypted DNS complicates security monitoring and acceptable-use filtering that were implemented at the DNS layer; the modern answer is to run your own DoH or DoT resolver with the same policies, deploy it through device management, and block or redirect unauthorised encrypted-DNS endpoints at the firewall. What does not work is pretending the protocols away: applications will use them, and policy has to meet users where the traffic now is.
+
+## Checking and configuring encrypted DNS
+
+A quick way to see the difference is to query a resolver over HTTPS with a standard tool and inspect the JSON or wire-format answer, then compare it with a plain lookup. The command below asks a public DoH endpoint for the address records of a domain using the JSON API many providers offer alongside the standard wire format.
+
+```bash
+# Plain DNS lookup (visible on the network)
+dig example.com A
+
+# DNS over HTTPS query (encrypted inside TLS)
+curl -s -H 'accept: application/dns-json' \
+  'https://cloudflare-dns.com/dns-query?name=example.com&type=A'
+
+# DNS over TLS with a supporting dig build
+dig @1.1.1.1 example.com A +tls
+```
+
+Configuration points differ by platform. Browsers expose DoH in privacy settings with a provider choice. Android's Private DNS setting takes a DoT hostname and applies strict mode. Windows, macOS, and iOS support encrypted DNS through settings or configuration profiles, and Linux stub resolvers such as systemd-resolved and Unbound can forward over DoT or serve DoH. Routers increasingly offer encrypted upstream DNS for the whole household, which protects devices that cannot do it themselves, though the leg from device to router remains plain unless clients also encrypt. Whichever layer you choose, verify with a resolver-check page that queries are actually arriving over the encrypted channel and not silently falling back.
+
+## Performance, filtering, and failure modes
+
+Performance fears about encrypted DNS proved mostly unfounded. Connection reuse, HTTP/2 multiplexing, and anycast resolver networks keep median latency comparable to plain DNS, and in some measurements DoH to a well-provisioned anycast resolver beats a slow ISP resolver despite the encryption. The costs appear at the edges: cold starts, captive portals that expect plain DNS interception to show a login page, and networks that block port 853 or known DoH addresses, which strict-mode clients experience as total DNS failure. Captive-portal handling is now built into major operating systems, which probe for portals before enforcing strict encrypted DNS. Filtering cuts both ways: encrypted DNS bypasses ISP-level malware and parental filtering unless the chosen resolver provides equivalents, and several public resolvers offer filtered variants that block malware or adult content, letting users keep protection by choice rather than by interception.
+
+Failure behaviour deserves deliberate choice. A strict client with one resolver has a single point of failure; configure at least two resolvers, ideally from the same provider policy you trust, and understand whether your platform falls back to plain DNS silently — convenient, but it converts an active attack into a successful downgrade. Enterprises should log resolver-side rather than network-side once DNS is encrypted, and security teams should treat unauthorised DoH endpoints in traffic as a policy signal, since malware has adopted DoH precisely because it blends with HTTPS and evades DNS monitoring.
+
+Encrypted DNS is best understood as finishing a job HTTPS started. The web encrypted page content, then metadata such as referrers and cookies shrank, and now the lookup that precedes every connection is confidential and authenticated too, with ECH closing the SNI gap behind it. Choose a resolver you trust, run it in strict mode, and understand the remaining leaks honestly, and DoH or DoT removes one of the oldest and richest surveillance points on the internet.
+
+## Frequently asked questions
+
+### What is the difference between DoH and DoT?
+
+Both encrypt DNS queries between your device and a resolver. DoT uses a dedicated TLS connection on port 853, making encrypted DNS visible and blockable as such. DoH carries DNS inside HTTPS on port 443, blending with web traffic and inheriting HTTP/2 or HTTP/3 features. Privacy protection is equivalent; they differ in network visibility, blocking resistance, and typical adopters — browsers favour DoH, Android uses DoT.
+
+### Does encrypted DNS make me anonymous online?
+
+No. Your chosen resolver sees every query, websites see your IP address, and without Encrypted Client Hello the TLS handshake reveals hostnames through SNI. Encrypted DNS stops your local network and ISP from logging or forging your lookups, which is a meaningful privacy improvement, but anonymity requires tools designed for it, such as Tor, with their own trade-offs.
+
+### Will DoH or DoT slow down my browsing?
+
+Usually not noticeably. Persistent connections, multiplexing, and anycast resolver networks offset the encryption overhead, and large public resolvers are often faster than ISP resolvers. The first lookup on a cold connection can be slower, and a distant or overloaded resolver will hurt; choose a nearby, well-run provider and keep connections warm.
+
+### Can my ISP or network still block websites if I use encrypted DNS?
+
+They cannot filter by inspecting or forging your DNS answers, but they can block IP addresses, block known DoH or DoT endpoints, or use SNI filtering where ECH is absent. Encrypted DNS raises the cost and visibility of censorship rather than making it impossible, which is why it is often combined with VPNs in restrictive environments.
+
+### Should I use my browser's DoH or my operating system's encrypted DNS?
+
+Operating-system encrypted DNS protects every application, not just the browser, and is generally preferable when available in strict mode. Browser DoH is a good fallback on systems without it, but watch for conflicts: a browser using its own resolver while a VPN tunnels everything else can leak queries outside the tunnel. Pick one layer deliberately and verify it is active.
+
+## Try these free tools
+
+Working with DNS, TLS, and web infrastructure involves constant small inspection tasks around the protocol work itself, and these free MeridianParagon tools handle several of them quickly:
+
+- [SSL Checker](https://meridianparagon.com/ssl-checker) — verify a site's TLS certificate details, issuer, and expiry before they become an outage.
+- [Redirect Header Checker](https://meridianparagon.com/redirect-header-checker) — trace the redirect chain and response headers a URL returns.
+- [Broken Link Checker](https://meridianparagon.com/broken-link-checker) — find dead links on a page so visitors and crawlers do not hit errors.
+- [Mime Type Lookup](https://meridianparagon.com/mime-type-lookup) — look up the correct media type for a file extension when configuring servers.
+- [Htaccess Generator](https://meridianparagon.com/htaccess-generator) — create Apache configuration rules for redirects, access control, and caching.
+
+Plain DNS exposed every lookup to every observer on the path for forty years. DoH and DoT encrypt that leg, authenticate the resolver, and shift trust to a provider you choose, while ECH and DNSSEC close the adjacent gaps. Enable encrypted DNS in strict mode with a resolver whose policy you trust, and one of the internet's oldest leaks is plugged.

@@ -1,0 +1,112 @@
+import { Callout } from '@/components/Callout';
+
+For decades, televisions and monitors lived inside a small, comfortable box. Standard dynamic range video assumed a peak brightness of about 100 nits, a colour gamut defined by the Rec. 709 standard, and a gamma curve inherited from cathode-ray tubes. Cameras, however, capture scenes with far more range: a sunlit window beside a shadowed room spans a brightness ratio of tens of thousands to one, and real-world colours spill well outside the old gamut. High dynamic range, or HDR, is the set of technologies that finally lets displays show a meaningful slice of that reality — brighter highlights, deeper blacks, and more saturated colour — while tone mapping is the art of squeezing a master image, graded for an ideal display, onto the imperfect panel actually sitting in front of you. This guide explains how HDR displays work, what peak brightness and the PQ curve really mean, how static and dynamic metadata differ across HDR10, HDR10+, and Dolby Vision, why gamut and bit depth matter as much as brightness, and how tone mapping decides what you finally see.
+
+![Illustration of a television in a dark room showing a vivid HDR sunset over mountains with bright highlights and deep shadows, with a glowing tone-mapping curve sweeping across the foreground](/images/how-hdr-displays-and-tone-mapping-work.jpg)
+
+## Dynamic range: from 100 nits to 10,000
+
+Dynamic range is the ratio between the brightest and darkest parts of an image that can be shown at once. The human visual system adapts over an enormous range, and a single real-world scene — a beach at noon with shaded cliffs — easily contains luminance from below 0.01 nits in shadow to over 10,000 nits where sunlight glints off water. SDR video standardised on roughly 100 nits peak and a black level that, on older displays, was more grey than black. HDR formats instead master content to peaks of 1,000, 4,000, or even 10,000 nits, with black at or near zero, and encode that range with ten or twelve bits per channel instead of eight. No consumer display reproduces the full master; the best OLEDs reach around 1,000 to 1,500 nits in small highlights with perfect blacks, while flagship mini-LED LCDs push past 3,000 nits in highlights with blacks limited by their backlight. HDR is therefore always a negotiation between the master and the panel, and tone mapping is that negotiation.
+
+The visible payoff is not simply a brighter picture. HDR's power is contrast within a frame: a candle flame that genuinely glows against a dark room, chrome reflections that sparkle without washing out the sky, shadow detail that survives beside a bright window. Average picture level often stays similar to SDR; it is the highlights and the extremes that expand. This is also why HDR looks wrong when a display merely turns up its backlight: without the wider encoding, the metadata, and the tone mapping, extra brightness just lifts blacks and clips highlights. Understanding HDR means understanding the whole chain from camera and grading suite to encoding, metadata, and panel.
+
+<Callout title="Nits measure luminance, not quality" tone="green">
+A nit is one candela per square metre, a measure of how bright a surface appears. Peak-nit figures describe small highlight areas, not the whole screen, and a display with modest peak brightness but perfect blacks and accurate tone mapping often looks better than a brighter panel that crushes shadows or clips highlights. Judge HDR by contrast, black level, gamut, and tone mapping together.
+</Callout>
+
+## The PQ curve and absolute luminance
+
+SDR's gamma curve is relative: a code value means a fraction of whatever the display's peak happens to be, so the same signal looks different on every screen and the mastering display's intent is loosely preserved at best. HDR's dominant transfer function, Perceptual Quantizer or PQ, standardised as SMPTE ST 2084, is absolute. Each ten-bit code value maps to a specific luminance in nits, from 0 to 10,000, with steps sized to match human perception so that banding stays below visibility across the whole range. When a colourist grades a highlight to 800 nits, PQ records 800 nits, and every display knows exactly what was intended — and exactly how far short of it the panel falls, which is the information tone mapping needs.
+
+The alternative transfer function, Hybrid Log-Gamma or HLG, was designed for broadcast: it is relative like gamma, needs no metadata, and degrades gracefully on SDR displays, which made it attractive for live television. Streaming and disc formats overwhelmingly use PQ, while some broadcasters use HLG. Either way, the transfer function is only half the story. Colour is described in the wide Rec. 2020 container gamut, within which most content is actually graded to the smaller DCI-P3 gamut used in cinemas. A display's job is to reproduce as much of that container as its primaries allow, mapping colours it cannot reach to the nearest reproducible ones without shifting hues objectionably — gamut mapping, the chromatic cousin of tone mapping.
+
+## HDR10, HDR10+, Dolby Vision, and HLG
+
+Four formats dominate, and they differ mainly in metadata: the side information that tells a display how the content was mastered. HDR10, the baseline, uses PQ, ten-bit colour, and static metadata — one set of values for the whole programme, including the mastering display's peak luminance and the content's maximum light level and maximum frame-average light level. HDR10+ adds dynamic metadata, computed per scene or per frame, so the display can adjust its tone mapping as the content changes: a dark interior and a bright exterior each get an optimal curve instead of one compromise. Dolby Vision goes further, with dynamic metadata, up to twelve-bit encoding, and a proprietary tone-mapping engine licensed to display makers, aiming for the colourist's intent to survive on any certified panel. HLG, as noted, carries no metadata at all and relies on the display applying a fixed rendering.
+
+| Format | Transfer function | Metadata | Bit depth | Typical use |
+| --- | --- | --- | --- | --- |
+| HDR10 | PQ | Static, whole programme | 10-bit | Streaming, discs, games baseline |
+| HDR10+ | PQ | Dynamic, per scene | 10-bit | Streaming services and supported TVs |
+| Dolby Vision | PQ | Dynamic, per scene | Up to 12-bit | Premium streaming and UHD Blu-ray |
+| HLG | Hybrid Log-Gamma | None | 10-bit | Broadcast and live television |
+| SDR | Gamma | None | 8-bit | Legacy content and the web |
+
+Static metadata's weakness is easy to see. If one explosion in a two-hour film peaks at 4,000 nits, an HDR10 display may tone-map the entire film as if everything were that bright, dimming ordinary scenes to preserve headroom for a moment that lasts two seconds. Dynamic metadata fixes exactly this by describing each scene separately. In practice, well-implemented HDR10 with good display-side analysis can look excellent, and poorly implemented dynamic metadata can still disappoint, but the direction of the industry is clear: the more precisely the content describes itself, the less guessing the display must do.
+
+## Tone mapping: fitting the master onto your panel
+
+Tone mapping is the function that maps the master's luminance range onto the panel's. If the content peaks at 4,000 nits and the panel at 800, something must give. Hard clipping simply cuts everything above 800 to white, destroying highlight detail — clouds become flat blobs, faces in sunlight lose modelling. A good tone curve instead rolls off gradually: mid-tones stay close to the intended values, preserving the overall look, while highlights compress smoothly into the panel's ceiling, sacrificing absolute brightness to keep relative detail. The shape of that roll-off, where it starts, and how aggressively it compresses are the display maker's creative choices, guided by metadata and by measurements of the panel's real capabilities.
+
+Displays also adapt. Many analyse each frame's histogram and adjust the curve dynamically even for HDR10, a technique sometimes called dynamic tone mapping, which can rescue static-metadata content but risks pumping — visible brightness shifts as the algorithm reacts — and deviating from the colourist's intent. Filmmaker-oriented modes therefore offer to disable such processing and follow the metadata and PQ curve as faithfully as the panel allows, which is why the same film can look noticeably different between a vivid mode and a cinema mode on one television. Games add another wrinkle: the console or PC can tone-map at the source after calibrating to the display's reported peak, which is why the HDR calibration screens in modern consoles matter — they tell the source where your panel's ceiling is, so highlights roll off correctly instead of clipping.
+
+<Callout title="Tone mapping is a creative compromise, not a defect" tone="orange">
+No consumer display shows a 4,000-nit master natively, so every HDR presentation is an interpretation. Preserving mid-tone accuracy and highlight detail usually matters more than chasing peak numbers. If HDR looks washed out or crushed, check the picture mode, dynamic tone mapping setting, and source calibration before blaming the content.
+</Callout>
+
+## Panels: OLED, mini-LED, and the physics of black
+
+Panel technology decides what tone mapping has to work with. OLED pixels emit their own light and switch off completely, giving true zero-nit blacks and per-pixel contrast that makes HDR highlights glow against darkness; its limits are peak brightness, especially for large bright areas, where automatic brightness limiting protects the panel, and long-term burn-in risk with static elements. LCD panels with mini-LED backlights divide the backlight into hundreds or thousands of local-dimming zones, reaching far higher peaks and full-screen brightness, but a zone is much larger than a pixel, so bright objects on dark backgrounds can halo, and black level depends on how aggressively zones dim. Quantum-dot layers widen LCD colour gamut toward and beyond DCI-P3, and QD-OLED combines quantum dots with OLED emission for wide gamut at high brightness with perfect blacks. Micro-LED, with inorganic self-emissive pixels, promises OLED contrast with LCD brightness at large sizes, but remains expensive.
+
+Bit depth and processing matter quietly. Ten-bit panels, or eight-bit panels with frame-rate control dithering, avoid the banding that eight-bit SDR showed in skies and shadows; HDR's wider range makes banding more visible, not less, which is why ten-bit encoding is mandatory in the formats. Gradient handling, near-black detail, and chroma upsampling quality separate good implementations from spec-sheet equals. For monitors, the DisplayHDR tiers attempt to summarise this, but a low tier with edge-lit dimming delivers HDR in name only; local dimming zone count, peak brightness in small windows, and gamut coverage tell the real story.
+
+## Colour gamut, volume, and why saturation needs brightness
+
+Gamut is usually quoted as a percentage of DCI-P3 or Rec. 2020, but that is a two-dimensional slice. Colour volume adds the third dimension: how saturated a colour remains as it gets brighter or darker. A red that is vivid at 100 nits may wash toward pink at 1,000 nits on a panel whose red primary cannot keep up, which is why a display can measure wide gamut on a chart yet look muted in bright HDR scenes. Quantum-dot and QD-OLED panels excel here because their primaries are narrowband and efficient. Gamut mapping, when content colours fall outside the panel's volume, must choose between clipping to the boundary, which shifts hue, and compressing saturation, which preserves relationships; good implementations do a perceptual blend. This is also why HDR grading suites use laser projectors and reference monitors with gamuts and peaks far beyond consumer panels: the master preserves colours that home displays approximate today and may reproduce fully tomorrow.
+
+A simplified tone curve in code shows the essential idea: below a knee point, output follows input; above it, a smooth compressive function bends the curve toward the panel peak, preserving ordering and detail in highlights.
+
+```python
+def tone_map(nits, panel_peak=800, knee=400):
+    # Linear up to the knee, then a smooth roll-off to panel_peak
+    if nits <= knee:
+        return nits
+    excess = nits - knee
+    headroom = panel_peak - knee
+    return knee + headroom * excess / (excess + headroom)
+
+for level in [100, 400, 800, 2000, 4000, 10000]:
+    print(level, round(tone_map(level), 1))
+```
+
+Real implementations work in linear light, per channel or on luminance with colour-ratio preservation, and use metadata-derived curves far more sophisticated than this illustration, but the principle — protect the mid-tones, compress the highlights gracefully, never clip abruptly — is universal.
+
+## HDR in games, photography, and the web
+
+Games render HDR natively rather than grading it, which changes the workflow: the engine outputs PQ-encoded values up to a peak the player calibrates, user-interface elements are composited at SDR-like levels so menus do not sear retinas, and tone mapping happens in the engine, the display, or both if settings conflict — double tone mapping is a common cause of dull or blown-out game HDR. Photography has its own path: phone cameras capture HDR stills by merging exposures, and newer formats such as gain-map JPEG and AVIF store an SDR base image plus a gain map that HDR displays use to reconstruct the extended range, gracefully falling back on SDR screens. On the web, CSS media queries can detect HDR-capable displays, and browsers increasingly render HDR images and video correctly, though colour management across operating systems remains uneven. Across all of these, the pattern repeats: encode absolute intent, describe it with metadata, and let the display negotiate the final rendering.
+
+HDR's real achievement is not brighter screens but a more honest signal. PQ records what the creator intended in absolute terms, metadata describes the content's extremes, wide-gamut ten-bit encoding preserves colour the old standards discarded, and tone mapping translates that intent onto real panels with known compromises. Learn to read a display by its black level, colour volume, and tone-mapping behaviour rather than a single peak-nit number, and HDR stops being a marketing badge and becomes what it should be: pictures closer to the scene the camera saw.
+
+## Frequently asked questions
+
+### What is the difference between HDR10 and Dolby Vision?
+
+HDR10 uses static metadata describing the whole programme, ten-bit colour, and display-side tone mapping. Dolby Vision adds dynamic per-scene metadata, up to twelve-bit encoding, and a licensed tone-mapping engine, so the display adjusts scene by scene toward the colourist's intent. HDR10+ offers dynamic metadata as an open alternative. All use the PQ transfer function.
+
+### How many nits do I need for good HDR?
+
+There is no single threshold, because black level and tone mapping matter as much as peak brightness. An OLED peaking near 800 to 1,000 nits with perfect blacks delivers striking HDR, while an edge-lit LCD at similar peaks with grey blacks does not. For bright rooms, higher peaks and good full-screen brightness help; for dark rooms, contrast wins.
+
+### What does tone mapping actually do?
+
+Tone mapping converts the master's luminance range, often up to 4,000 or 10,000 nits, into the range your panel can show. It keeps mid-tones faithful and compresses highlights smoothly so detail survives instead of clipping to white. Metadata tells the display how bright the content gets, and the display's curve decides the compromise.
+
+### Why does HDR sometimes look worse than SDR?
+
+Usually because of settings or a weak panel: dynamic tone mapping left on, a vivid mode distorting the curve, an uncalibrated game source, or a display with HDR support but no local dimming and low peak brightness. Correct picture mode, source calibration, and content mastered well fix most cases; some budget panels simply cannot show HDR convincingly.
+
+### What is colour volume, and why does it matter?
+
+Colour volume combines gamut with brightness: the full three-dimensional range of colours a display can reproduce at every luminance level. A panel may cover DCI-P3 at low brightness yet desaturate bright colours. Wide colour volume, typical of quantum-dot and QD-OLED panels, keeps saturated colours vivid in bright HDR highlights.
+
+## Try these free tools
+
+Working with images and displays involves constant small checks and conversions around the creative work itself, and these free MeridianParagon tools handle several of them quickly:
+
+- [Image Compare](https://meridianparagon.com/image-compare) — view two versions of an image side by side to judge grading or compression differences.
+- [Placeholder Image Generator](https://meridianparagon.com/placeholder-image-generator) — create test images at exact dimensions for layouts and display checks.
+- [Photo Filters](https://meridianparagon.com/photo-filters) — apply quick filter effects to a photo directly in the browser.
+- [Social Media Resizer](https://meridianparagon.com/social-media-resizer) — resize images to the dimensions each social platform expects.
+- [Color Picker](https://meridianparagon.com/color-picker) — sample a colour from an image and get its exact values for design work.
+
+HDR succeeds when every link in the chain respects the creator's intent: absolute PQ encoding, honest metadata, wide colour volume, deep blacks, and tone mapping that compresses gracefully instead of clipping. Judge displays by that whole chain, and the difference between a badge and a genuinely better picture becomes easy to see.
