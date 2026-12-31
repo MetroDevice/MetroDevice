@@ -1,0 +1,127 @@
+import { Callout } from '@/components/Callout';
+
+Your phone can learn to predict the next word you type, recognise your voice in a noisy room, or sort photos of your family without sending your messages, recordings, or pictures to a data centre. That is the promise of federated learning: instead of collecting raw data from millions of devices into one place and training a model there, the model travels to the data. Each device trains locally on its own examples, sends back only a mathematical update, and a central server combines updates from many devices into an improved global model. The improved model is then sent back out, and the cycle repeats. Done well, federated learning can deliver much of the benefit of large-scale machine learning while keeping personal data on the device where it was created. Done carelessly, it can leak information, waste battery, and produce a model that works well for almost nobody. This guide explains how the training rounds actually work, why averaging models is harder than it sounds, and which privacy techniques make the difference between a genuine safeguard and a marketing slogan.
+
+![Illustration of many phones and laptops training a shared AI model locally, sending only model updates to a central server while personal data stays on each device](/images/how-federated-learning-works.jpg)
+
+## The problem federated learning solves
+
+Traditional machine learning is built on centralisation. Data is gathered from users, cleaned, labelled, and stored in large datasets, and powerful servers train models on the pooled examples. That approach works extremely well when the data is not sensitive, but it creates obvious problems when the data is personal. Messages, health records, location histories, voice recordings, and financial behaviour are exactly the kinds of data that make models useful and exactly the kinds people least want copied to a server. Central collection also creates a single high-value target for attackers, raises difficult questions about consent and retention, and may be restricted by privacy law or by the simple fact that the data is too large or too widely distributed to move.
+
+Federated learning, introduced in its modern form by researchers at Google in 2016, flips the direction of travel. The training data stays distributed across phones, hospitals, banks, or edge devices, and only model updates move. The word federated captures the political structure as much as the technical one: many independent participants contribute to a shared model without surrendering their data to a central owner. Two broad settings dominate. In cross-device federated learning, millions of phones or tablets participate, each with a small amount of data, unreliable connections, and strict limits on battery and bandwidth. In cross-silo federated learning, a smaller number of organisations, such as hospitals or banks, each hold a large dataset and participate reliably, but cannot legally or commercially pool their records. The algorithms overlap, yet the engineering constraints are very different.
+
+<Callout title="Federated does not automatically mean private" tone="amber">
+Keeping raw data on the device is a strong start, not a complete privacy guarantee. Model updates are derived from personal data and can sometimes reveal it, especially when a device contributes a rare or distinctive example. Serious deployments combine federated learning with secure aggregation, differential privacy, and strict limits on what is collected and logged.
+</Callout>
+
+## One training round, step by step
+
+A federated training round begins when the server selects a subset of eligible devices. Eligibility usually means the device is idle, charging, and on an unmetered Wi-Fi connection, so training does not drain the battery or consume a mobile data plan. The server sends the current global model to those devices. Each device then trains the model on its local data for a small number of steps, typically a few passes over its local examples, using ordinary gradient descent. The result is a locally updated model, or equivalently the difference between the updated model and the one that was received. That update is sent back to the server, which combines updates from many devices, produces a new global model, and starts the next round with a fresh sample of participants.
+
+The details matter. Only a tiny fraction of devices take part in any one round, because waiting for millions of phones would be hopeless; many will be offline, busy, or simply gone. Rounds therefore proceed with whoever responds in time, and late updates are discarded or handled by more flexible asynchronous schemes. The server never sees the local examples, only the numerical changes they produced. Over hundreds or thousands of rounds, the global model gradually improves, even though no single round sees more than a sliver of the total data. From the user's point of view, the experience is invisible: the keyboard, speech recogniser, or photo app quietly gets better, and personal data never leaves the phone.
+
+## Federated Averaging: the algorithm at the centre
+
+The foundational algorithm is called Federated Averaging, or FedAvg. Each participating device performs several local training steps, and the server averages the resulting model weights, usually weighting each device by how much local data it used. Averaging models sounds strange if you think of a model as a set of opinions, but neural network weights are just numbers, and when devices start from the same global model and train briefly, their updates tend to point in compatible directions. Averaging them approximates what would have happened if the data had been pooled, while requiring far less communication than sending gradients after every single training step.
+
+That local training is the key efficiency trick. Early distributed learning systems synchronised constantly, which is fine inside a data centre and disastrous over mobile networks. FedAvg lets each device do meaningful work between synchronisations, cutting communication rounds dramatically. The trade-off is drift: the longer devices train alone on their own peculiar data, the more their models diverge from one another and from the global objective. Choosing how much local training to do, how many devices to sample, and how to weight their contributions is therefore a balancing act between communication cost, convergence speed, and final accuracy. Many later algorithms, including FedProx and SCAFFOLD, exist mainly to control that drift with regularisation terms or correction variables that keep local models from wandering too far.
+
+```python
+# Simplified Federated Averaging round
+global_model = initialise_model()
+
+for round_number in range(num_rounds):
+    devices = sample_eligible_devices(fraction=0.01)
+    updates = []
+    weights = []
+
+    for device in devices:
+        local_model = copy(global_model)
+        # Train only on data that never leaves this device
+        local_model.train(device.local_data, epochs=2)
+        updates.append(local_model.weights)
+        weights.append(device.num_examples)
+
+    # Weighted average of the returned model weights
+    total = sum(weights)
+    global_model.weights = sum(
+        update * (weight / total)
+        for update, weight in zip(updates, weights)
+    )
+```
+
+## The hard part: data that refuses to be identical
+
+Federated learning would be much easier if every device held a representative sample of the whole population. It does not. Your typing, vocabulary, accent, photo subjects, and app usage are systematically different from everyone else's, and that difference is the point of personalisation, but it makes global training statistically awkward. Researchers call this non-IID data: the examples on each device are neither independent nor identically distributed. One phone may contain mostly Spanish messages, another mostly technical English; one hospital may treat older patients, another may specialise in paediatrics. When local datasets differ that strongly, local models pull in different directions, and naive averaging can produce a global model that is worse than expected or that oscillates instead of converging.
+
+There are several responses. Algorithms can penalise local models that drift too far from the global model, share control variates that estimate and correct each client's bias, or cluster devices with similar data and train separate models for each cluster. Personalisation layers take a different view: instead of forcing one model to serve everyone, the system learns a shared base and then fine-tunes part of the model on each device, so the final model is partly global and partly personal. A keyboard model, for example, benefits from shared knowledge of language structure and from private knowledge of how you personally write. Evaluating federated systems also has to change: average accuracy can hide the fact that the model performs poorly for a minority group whose data was under-represented in the rounds, so fairness-aware evaluation reports performance across groups, not just in aggregate.
+
+## Privacy beyond keeping data at home
+
+Because updates are computed from personal data, researchers have shown that a curious or malicious server can sometimes infer information from them. Gradient inversion attacks try to reconstruct training examples from shared gradients, and membership inference can test whether a particular person's data was used. The risk is highest when updates come from a single device, when batches are small, or when an example is unusual. Three defences are commonly combined to reduce that risk to an acceptable level.
+
+Secure aggregation ensures the server can only see the sum of many devices' updates, never any individual update. Devices mask their updates with random values that cancel out when added together, so the server learns the aggregate and nothing about any single participant, even if some devices drop out mid-round. Differential privacy adds carefully calibrated noise, either on the device or at the server, so that the presence or absence of any one person's data changes the output only slightly; this gives a mathematical privacy guarantee, at some cost in accuracy. Finally, data minimisation and governance still matter: limit which signals are used for training, cap how much any one device can contribute, discard updates promptly, and audit the system. Privacy is a property of the whole pipeline, not of the averaging formula alone.
+
+<Callout title="Why noise can protect people" tone="blue">
+Differential privacy works by making the model's output almost as likely whether or not your data was included. Adding noise sounds like damaging the model, but when millions of devices contribute, the useful signal survives averaging while the trace of any single person is drowned out.
+</Callout>
+
+## Communication, compression, and unreliable devices
+
+Model updates can be large. A modern neural network may contain millions of parameters, and sending full updates from thousands of devices in every round would swamp networks and batteries. Federated systems therefore compress aggressively. Updates can be quantised to fewer bits, sparsified so only the largest changes are sent, or encoded as differences from the previous model. Some designs train only a small adapter or the final layer on the device while the large shared backbone stays fixed, which slashes both computation and communication. The server also has to cope with stragglers and dropouts as a normal condition, not an exception: rounds are designed to complete with a quorum of responses, and secure aggregation protocols are built to survive participants disappearing halfway through.
+
+Systems engineering is where many federated projects succeed or fail. Training must run only when devices are idle and charging, stop instantly if the user picks up the phone, and respect thermal limits. Model versions must be tracked so a long-offline device does not return an update based on an ancient global model.
+
+## Where federated learning is used, and where it struggles
+
+| Setting | Example | Main constraint |
+| --- | --- | --- |
+| Cross-device | Mobile keyboard prediction and voice recognition | Battery, bandwidth, dropout |
+| Cross-device | On-device photo and app recommendations | Non-IID personal data |
+| Cross-silo | Hospitals training a diagnostic model together | Regulation and data governance |
+| Cross-silo | Banks detecting fraud patterns jointly | Confidentiality between institutions |
+| Edge and IoT | Vehicles or sensors learning from local conditions | Compute limits and connectivity |
+
+The clearest successes are in consumer devices, where Google and Apple use federated techniques for keyboard suggestions, speech recognition, and similar features, and in healthcare consortia, where hospitals can collaborate on models without exchanging patient records. The approach struggles when data is extremely skewed, when labels are scarce or noisy on devices, when the model is so large that on-device training is impractical, or when participants may be actively malicious. Poisoning attacks, in which some devices submit crafted updates to corrupt the global model or plant a backdoor, are a real concern in open cross-device systems, and defending against them while also preserving privacy is an active research problem, because the same aggregation that hides individual updates also hides individual misbehaviour.
+
+<Callout title="A useful mental model" tone="green">
+Think of federated learning as a reading group where nobody shows their diary. Everyone reads the shared draft, improves it using their private notes, and returns only suggested edits. The editor merges the edits into a better draft, and the process repeats. The quality of the result depends on how different the notes are, how honestly edits are made, and how carefully the editor prevents anyone from reconstructing a diary from its edits.
+</Callout>
+
+## Federated learning versus its neighbours
+
+It is worth distinguishing federated learning from nearby ideas. Ordinary distributed training inside a data centre splits one dataset across machines for speed; the data is already centralised, and privacy between machines is not the concern. On-device learning alone personalises a model for one user but cannot learn from the population. Split learning cuts a neural network in two, running part on the device and part on the server, which exchanges intermediate activations rather than full updates. Federated learning's distinctive claim is population-scale learning from data that remains under the control of its owners. That claim is strongest when combined with secure aggregation and differential privacy, and weakest when a system merely moves computation to the edge while still logging detailed per-user updates on the server.
+
+## Frequently asked questions
+
+### Does federated learning mean my data never leaves my phone?
+
+Your raw data stays on the device, but numerical model updates derived from that data do leave. Those updates are far less revealing than the data itself, especially when secure aggregation means the server only sees the combined update from many devices. The honest statement is that federated learning greatly reduces data exposure; it does not make information flow zero.
+
+### Why not simply train a separate model for each person?
+
+A purely personal model only learns from one person's limited data, so it cannot benefit from patterns shared across millions of users, such as general language structure or rare words. Federated learning combines both sources: a global model learns shared patterns, and personalisation adapts it locally. Most real systems use that hybrid rather than choosing one extreme.
+
+### What is the difference between cross-device and cross-silo federated learning?
+
+Cross-device involves very many small participants, such as phones, each unreliable and resource constrained, so sampling, compression, and dropout handling dominate. Cross-silo involves a modest number of organisations, each with substantial data and reliable infrastructure, so governance, regulation, and statistical differences between institutions dominate. The averaging idea is shared; the engineering is not.
+
+### Can a malicious participant corrupt the global model?
+
+Yes. A device that submits poisoned updates can degrade accuracy or attempt to implant a backdoor that triggers on specific inputs. Defences include limiting each update's influence, robust aggregation methods that discard outliers, and anomaly detection, but these must be balanced against privacy protections that deliberately hide individual updates from the server.
+
+### Does adding privacy noise ruin model quality?
+
+It costs some accuracy, but the cost shrinks as participation grows, because averaging over many devices cancels much of the noise while the privacy guarantee remains. Careful tuning of clipping and noise levels, and training only part of the model on device, can keep the quality loss small enough for production use.
+
+## Try these free tools
+
+Federated learning is built on averages, variation, and ratios across many participants, and these free MeridianParagon calculators help you explore that underlying mathematics:
+
+- [Average, Mean, Median and Mode Calculator](https://meridianparagon.com/average-mean-median-mode-calculator) — compare different ways of summarising many values, the same choice a server faces when combining model updates.
+- [Standard Deviation Calculator](https://meridianparagon.com/standard-deviation-calculator) — measure how spread out values are, useful for understanding how much device updates diverge.
+- [Ratio Calculator](https://meridianparagon.com/ratio-calculator) — simplify and compare ratios, such as the fraction of devices sampled in each training round.
+- [Fraction Calculator](https://meridianparagon.com/fraction-calculator) — add, multiply, and simplify fractions when working through weighted averaging by hand.
+- [Scientific Calculator](https://meridianparagon.com/scientific-calculator) — handle exponents, logarithms, and roots that appear in learning-rate schedules and privacy calculations.
+
+Federated learning is best understood as a shift in where trust and computation live. By sending the model to the data, averaging carefully designed local updates, and layering secure aggregation and differential privacy on top, it lets millions of devices teach a shared model without handing over the personal records that make that model valuable. The remaining challenges, from skewed data to poisoning attacks, are substantial, but the direction is clear: the future of personal AI will be trained increasingly at the edge, with central servers coordinating learning rather than collecting lives.

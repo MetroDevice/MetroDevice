@@ -1,0 +1,148 @@
+import { Callout } from '@/components/Callout';
+
+When a system grows from one application into dozens or hundreds of microservices, the hardest problems stop living inside any single service and start living in the spaces between them. Every service now talks to other services over the network, and each of those conversations needs the same unglamorous machinery: encryption, authentication, retries, timeouts, load balancing, traffic shifting for safe releases, and enough telemetry to answer the question every operator eventually asks at 3 a.m. — which hop in this chain of calls actually failed? A service mesh is an infrastructure layer that takes that machinery out of application code and into the platform itself. Instead of every team reimplementing mutual TLS, retry policies, and tracing headers in five different languages, the mesh provides them once, uniformly, and observably. This guide explains how service meshes work under the hood, using Istio and its data plane proxy, Envoy, as the running example: what a sidecar proxy actually does, how the control plane configures thousands of proxies, how mutual TLS gives every workload a cryptographic identity, how traffic splitting enables canary releases, and what the observability and performance trade-offs really look like in production.
+
+![Illustration of a service mesh with sidecar proxies beside each microservice, encrypted connections between them, and a central control plane configuring the network](/images/how-service-meshes-work-istio-envoy.jpg)
+
+## The problem a service mesh solves
+
+In a monolith, calls between modules are function calls: fast, reliable, and visible in a single stack trace. In a microservice architecture, those same calls become network requests, and the network introduces failure modes that function calls never had. Packets are delayed or dropped. A downstream service slows down, and its callers pile up threads waiting for it, cascading the failure outward. A new version of a service must be rolled out without dropping requests. Traffic between services crosses machines, so it can be intercepted unless it is encrypted, and the receiving service needs to know who is calling, not just that someone is calling. None of these concerns is specific to any one service's business logic, yet without a platform layer, every service team must solve all of them, in every language, consistently, forever.
+
+The predictable result is drift. One team's client library retries aggressively and causes a retry storm during an outage. Another team never enabled TLS between services because the certificate plumbing was too painful. A third team emits metrics with different label names, so no dashboard can compare services. A service mesh exists to make the correct behaviour the default behaviour: platform engineers define policy centrally, and every service inherits encryption, resilience, and telemetry without writing code for them. The mesh does not replace good application design — idempotency, sensible timeouts, and circuit breaking at the business level still matter — but it removes an entire category of repeated, error-prone networking code from application repositories.
+
+<Callout title="A service mesh is not a message queue or an API gateway" tone="blue">
+A service mesh governs service-to-service traffic inside your platform, typically east-west traffic between workloads. An API gateway governs north-south traffic entering from clients. A message queue decouples producers and consumers asynchronously. These tools complement each other; a mesh does not store messages, and a gateway does not encrypt traffic between internal services.
+</Callout>
+
+## Architecture: data plane and control plane
+
+Every service mesh splits into two planes. The data plane is the set of proxies that actually sit in the path of traffic, intercepting requests and responses between services. The control plane is the management layer that configures those proxies: it distributes routing rules, security policy, and certificates, and it collects or aggregates telemetry configuration. In Istio, the control plane is a component called istiod, and the data plane is Envoy, a high-performance proxy originally built at Lyft and now a graduated Cloud Native Computing Foundation project. Linkerd, the other widely used mesh, follows the same split with its own lightweight Rust-based proxy, which shows that the architecture is a pattern, not a single product.
+
+The classic data plane shape is the sidecar: one proxy instance runs alongside each workload instance, in Kubernetes terms in the same pod, sharing its network namespace. All inbound and outbound traffic for that workload flows through its sidecar. The application believes it is talking directly to another service at a familiar DNS name, but the packets are transparently redirected — usually by iptables or eBPF rules installed at pod startup — to the local Envoy, which applies policy, opens an encrypted connection to the destination's sidecar, and delivers the request to the destination application over loopback. Because each workload has its own proxy, policy can be enforced per workload, telemetry is attributed precisely, and a proxy failure affects one workload rather than a whole node. The cost is equally clear: hundreds or thousands of proxy instances consume CPU and memory, and every request pays for two extra proxy hops.
+
+## Envoy: the proxy doing the work
+
+Envoy deserves attention because it is where mesh features become concrete. Envoy is a Layer 7 proxy that understands HTTP, HTTP/2, and gRPC, not just raw TCP. It terminates connections from the local application, matches requests against route rules, chooses an upstream endpoint from a load-balancing pool, applies retries, timeouts, and circuit-breaker limits, and forwards the request, emitting detailed statistics and access logs for every hop. Its filter chain architecture lets functionality such as authentication, rate limiting, and header manipulation be composed as pluggable filters in the request path.
+
+Crucially, Envoy is configured dynamically through the xDS APIs, a family of discovery services — listener discovery, route discovery, cluster discovery, endpoint discovery, and secret discovery. Istiod watches Kubernetes for services, endpoints, and Istio configuration resources, translates them into Envoy configuration, and streams updates to every sidecar over a persistent gRPC connection. When a new pod becomes ready, when a route weight changes, or when a certificate rotates, istiod pushes the change and Envoy applies it without restarting or dropping connections. This dynamic configuration loop is the heart of the mesh: the control plane maintains a consistent view of the desired network, and thousands of data plane proxies converge on it within seconds.
+
+| Concern | Without a mesh | With a service mesh |
+| --- | --- | --- |
+| Encryption between services | Each team configures TLS in app code, or skips it | Automatic mutual TLS between sidecars |
+| Caller identity | IP addresses, shared API keys, or nothing | Cryptographic workload identity from certificates |
+| Retries and timeouts | Per-language client libraries, inconsistent defaults | Central policy enforced by every proxy |
+| Canary releases | Custom load balancer rules or DNS tricks | Weighted routing by version, header, or percentage |
+| Metrics and tracing | Hand-instrumented, differently labelled per service | Uniform golden signals from every proxy |
+| Access control | Checks scattered through application code | Declarative authorization policy at the proxy |
+
+## Mutual TLS and workload identity
+
+The security centrepiece of a mesh is mutual TLS, usually shortened to mTLS. Ordinary TLS authenticates the server to the client; mutual TLS authenticates both sides, because both present certificates. In a mesh, every workload receives a short-lived certificate — typically valid for about a day, automatically rotated — that encodes its identity, in Istio's case a SPIFFE identity derived from the Kubernetes namespace and service account. When service A calls service B, A's sidecar and B's sidecar perform a TLS handshake in which each verifies the other's certificate against the mesh's trust root. The application code sees a plain local connection; the wire sees encrypted, mutually authenticated traffic.
+
+Identity then becomes the basis for authorization. Instead of trusting any caller that can reach a port, policy can state that only the checkout service may call the payments service, and only on specific paths and methods. Because identity comes from certificates rather than IP addresses, policy survives pod rescheduling, autoscaling, and IP reuse. Istio expresses this with PeerAuthentication resources, which control whether mTLS is required, and AuthorizationPolicy resources, which allow or deny requests based on source identity, namespace, and request attributes. A sensible rollout starts in permissive mode, where sidecars accept both plaintext and mTLS while you verify coverage, then switches to strict mode so plaintext between workloads is rejected outright.
+
+<Callout title="mTLS encrypts the wire, not the application" tone="amber">
+Mutual TLS protects traffic between sidecars and proves workload identity, but the hop from application to its own sidecar is plaintext over loopback inside the pod, and mTLS says nothing about whether a request is well-formed or a user is authorized. Treat mesh security as one layer alongside application authentication, input validation, and least-privilege service accounts.
+</Callout>
+
+## Traffic management: routing, splitting, and resilience
+
+With a proxy in every path, traffic becomes programmable. Istio's VirtualService resource describes routing rules for a destination: match on headers, URI prefixes, or source labels, then route to subsets of the service — typically versions defined in a DestinationRule — with specified weights. That single mechanism unlocks the release strategies teams otherwise build by hand. A canary release sends 5 percent of traffic to version two, watches error rates and latency, and gradually shifts weight until the new version carries everything. Header-based routing sends requests from internal testers to a new version while everyone else stays on the stable one. Mirroring copies live traffic to a new version without returning its responses, letting you compare behaviour under real load before any user depends on it.
+
+The same layer provides resilience primitives. Timeouts bound how long a caller waits. Retry policies re-attempt failed requests a bounded number of times with backoff, ideally only for idempotent operations. Circuit breakers in Envoy eject unhealthy endpoints from the load-balancing pool and cap concurrent connections and pending requests, so a failing downstream cannot consume unbounded resources in its callers. Load balancing itself becomes smarter than simple round robin: Envoy can use least-request balancing, locality-aware routing that prefers endpoints in the same availability zone, and outlier detection that temporarily removes endpoints returning repeated errors.
+
+The following example shows the shape of a canary release in Istio. The VirtualService splits traffic between two versions of a reviews service, and the DestinationRule defines those versions as subsets based on pod labels:
+
+```yaml
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+metadata:
+  name: reviews
+spec:
+  hosts:
+    - reviews
+  http:
+    - route:
+        - destination:
+            host: reviews
+            subset: v1
+          weight: 90
+        - destination:
+            host: reviews
+            subset: v2
+          weight: 10
+      retries:
+        attempts: 3
+        perTryTimeout: 2s
+        retryOn: 5xx,reset,connect-failure
+      timeout: 10s
+---
+apiVersion: networking.istio.io/v1beta1
+kind: DestinationRule
+metadata:
+  name: reviews
+spec:
+  host: reviews
+  trafficPolicy:
+    tls:
+      mode: ISTIO_MUTUAL
+    outlierDetection:
+      consecutive5xxErrors: 5
+      interval: 30s
+      baseEjectionTime: 30s
+  subsets:
+    - name: v1
+      labels:
+        version: v1
+    - name: v2
+      labels:
+        version: v2
+```
+
+## Observability: metrics, logs, and traces for free
+
+Because every request passes through a proxy, the mesh becomes a uniform observation point. Envoy emits the four golden signals for every service pair: request volume, error rate, latency distribution, and saturation signals such as active connections. Istio standardises metric names and labels, so a single dashboard template works for every service, and service graphs can be drawn automatically from observed traffic rather than maintained by hand in a wiki. Access logs from sidecars record source, destination, response code, and timing for every hop, which is often the fastest way to localise a failure to one edge of the graph.
+
+Distributed tracing ties the picture together. The mesh propagates trace context headers between hops — although the application must forward those headers from inbound to outbound requests, a small but real code requirement — and reports spans to a tracing backend such as Jaeger or Tempo. A single user request can then be followed across a dozen services, with each span showing where time was spent and which hop returned the error. For incident response, the combination is powerful: metrics tell you which service pair degraded, traces show an example failing request end to end, and logs give the exact response codes and upstream details.
+
+## Costs, limits, and when not to use a mesh
+
+A service mesh is not free, and honest evaluation matters. Sidecars add latency, typically a millisecond or a few per hop in well-tuned setups, and consume meaningful CPU and memory at scale; a fleet of thousands of pods means thousands of Envoy processes to patch, monitor, and upgrade. Operational complexity rises: debugging now includes proxy configuration, certificate state, and control plane health, and a misconfigured policy can break traffic platform-wide faster than application bugs ever did. Upgrades require care, because data plane and control plane versions must stay compatible across a rolling fleet.
+
+<Callout title="Start with observability and permissive mTLS" tone="green">
+A low-risk adoption path is to install the mesh, enable telemetry and permissive mutual TLS, and verify dashboards and service graphs before enforcing strict mTLS or complex routing. Each stage delivers value on its own, and you build operational familiarity before policy mistakes can take down production traffic.
+</Callout>
+
+## Frequently asked questions
+
+### What is the difference between Istio and Envoy?
+
+Envoy is the data plane proxy that sits in the traffic path and enforces routing, security, and telemetry for each workload. Istio is the broader service mesh whose control plane, istiod, configures fleets of Envoy proxies, issues certificates, and translates high-level resources such as VirtualService and AuthorizationPolicy into Envoy configuration. You can run Envoy without Istio, and other meshes use different proxies, but in an Istio deployment Envoy is the component touching every request.
+
+### Does a service mesh slow down my services?
+
+It adds some latency and resource usage, because each request passes through two proxies and is encrypted. In practice the added latency is usually in the low single-digit milliseconds per hop, and locality-aware load balancing can offset part of it by keeping traffic in-zone. The bigger costs are operational: proxy CPU and memory across the fleet, and the expertise needed to run the control plane well. Measure with your own traffic profile before committing.
+
+### How does mTLS in a mesh differ from regular HTTPS?
+
+Regular HTTPS authenticates the server to a client, usually a browser, using publicly trusted certificates. Mesh mutual TLS authenticates both workloads to each other using short-lived certificates issued by the mesh's own certificate authority, encoding workload identity such as namespace and service account. That identity then drives authorization policy, so services can restrict which callers may reach them, not merely encrypt the connection.
+
+### Can a service mesh do canary deployments by itself?
+
+It provides the traffic-splitting mechanism — weighted routing between versions, header-based routing, and traffic mirroring — but safe canary releases also need automated analysis of metrics and a decision process to promote or roll back. Tools such as Argo Rollouts or Flagger integrate with Istio to automate that loop. The mesh makes gradual rollout possible and precise; your release process still decides what healthy means.
+
+### Do I still need an API gateway if I have a service mesh?
+
+Usually yes. A gateway handles north-south concerns at the edge: client authentication, API keys, rate limiting for external consumers, request transformation, and publishing a stable external API. The mesh handles east-west traffic between internal services. Istio includes ingress gateway functionality, and many platforms run both layers with distinct responsibilities rather than forcing one tool to do both jobs.
+
+## Try these free tools
+
+Service meshes revolve around HTTP behaviour, identity tokens, and endpoint health, and these free MeridianParagon tools help you inspect those pieces while you learn or debug:
+
+- [Webhook Tester](https://meridianparagon.com/webhook-tester) — capture and inspect HTTP requests end to end, a handy way to see exactly what headers and payloads a service sends through the mesh.
+- [HTTP Status Code Reference](https://meridianparagon.com/http-status-code-reference) — look up the status codes your proxies return, so retry policies and outlier detection target the right failures.
+- [URL Parser](https://meridianparagon.com/url-parser) — break a request URL into scheme, host, path, and query parts when writing routing matches and authorization rules.
+- [JWT Decoder](https://meridianparagon.com/jwt-decoder) — decode JSON Web Tokens to verify the claims your services present alongside mesh workload identity.
+- [Website Status Checker](https://meridianparagon.com/website-status-checker) — check whether an endpoint is reachable and responding, a quick outside view before you blame the mesh.
+
+A service mesh moves the repetitive, failure-prone networking layer out of every application and into platform infrastructure: sidecar proxies enforce policy in the data plane, a control plane keeps thousands of proxies configured and certified, mutual TLS gives every workload a verifiable identity, weighted routing makes releases gradual and reversible, and uniform telemetry makes the whole graph observable. Adopt it when scale and consistency demands justify the operational cost, roll it out in stages, and it turns service-to-service communication from a per-team craft into a dependable platform guarantee.

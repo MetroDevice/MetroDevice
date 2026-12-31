@@ -1,0 +1,134 @@
+import { Callout } from '@/components/Callout';
+
+Every successful application eventually meets the same wall: the database that once felt enormous starts running out of disk, memory, CPU, or write throughput, and buying a bigger server only postpones the reckoning. Database sharding is the classic answer to that wall. Instead of storing all data on one machine, you split it horizontally across many machines, each holding a subset of the rows and handling a share of the traffic. Done well, sharding lets a system grow almost linearly by adding nodes. Done carelessly, it creates hot partitions, painful resharding projects, and queries that must fan out across dozens of servers to answer a simple question. This guide explains how sharding actually works: how shard keys decide where data lives, how range, hash, and directory-based strategies differ, why hot partitions form, what resharding really involves, and how cross-shard queries, joins, and transactions are handled when the data you need no longer lives in one place.
+
+![Illustration of a database split into multiple shards across servers, with a routing layer directing queries by shard key to the correct partition](/images/how-database-sharding-works.jpg)
+
+## Vertical scaling, replication, and where sharding fits
+
+Before sharding, teams usually try two simpler strategies. Vertical scaling means giving the single database server more CPU, memory, and faster storage. It is operationally simple and preserves every database feature, but it has hard physical and economic limits: the largest instance is finite, and each doubling costs far more than the last. Replication means copying the same data to multiple servers. Read replicas spread read traffic and provide failover, which solves many scaling problems, but every replica still holds the entire dataset and the primary still absorbs every write. If writes or total data volume are the bottleneck, replication alone cannot help.
+
+Sharding attacks exactly those limits by partitioning the data itself. Each shard is an independent database — its own storage, indexes, and usually its own replica set for availability — holding a disjoint slice of the rows. Ten shards can hold roughly ten times the data and absorb roughly ten times the write load of one, provided traffic spreads evenly. That proviso is the entire discipline of sharding: the partitioning scheme must distribute both data and load, keep the queries that matter fast, and still allow growth when today's shard count becomes tomorrow's bottleneck.
+
+<Callout title="Sharding is horizontal partitioning, not just splitting tables" tone="blue">
+Partitioning can also be vertical, splitting columns or tables across servers by feature. Sharding specifically means horizontal partitioning: rows of the same table are divided among shards by a shard key, so every shard has the same schema but different data. That sameness is what makes adding capacity a matter of moving row ranges rather than redesigning the application.
+</Callout>
+
+## The shard key: the decision everything else depends on
+
+The shard key is the column, or combination of columns, whose value determines which shard stores a row. In a multi-tenant application the tenant ID is a natural shard key, because nearly every query is scoped to one tenant. In a consumer product the user ID often plays that role. In an orders system it might be the customer ID, so all of a customer's orders live together. Choosing the shard key is the most consequential decision in the whole design, because it determines data locality, load distribution, and which queries stay cheap.
+
+A good shard key has three properties. First, high cardinality: many distinct values, so rows can spread across many shards. A boolean column or a country code with a handful of values cannot distribute load. Second, even distribution: values should occur with roughly similar frequency, or a few values will dominate. Third, query alignment: the most common queries should include the shard key, so they can be routed to a single shard instead of broadcast to all of them. These properties often conflict. A timestamp distributes writes poorly because all new rows share similar values. A user ID distributes well but makes global queries, such as searching all posts containing a word, inherently cross-shard. There is no universally correct key, only a key that matches your dominant access pattern.
+
+## Sharding strategies: range, hash, and directory
+
+Given a shard key, three main strategies decide how key values map to shards. Range-based sharding assigns contiguous ranges of key values to each shard: users 1 to 1,000,000 on shard one, the next million on shard two, and so on. Ranges make range queries efficient — fetching a span of keys touches few shards — and they make splitting a shard conceptually simple. Their weakness is hotspots: if keys are time-ordered or sequential, all new writes land on the last shard while earlier shards sit idle.
+
+Hash-based sharding applies a hash function to the shard key and maps the result to a shard, for example by modulo or by ranges of the hash space. Hashing spreads even sequential keys evenly, which is why systems such as Cassandra and DynamoDB-style stores favour it. The cost is locality: adjacent keys scatter across shards, so range scans become scatter-gather operations, and ordered retrieval across the whole dataset requires merging sorted streams from every shard.
+
+Directory-based sharding keeps an explicit lookup table mapping each key, or each group of keys, to its shard. A tenant directory, for instance, records which shard hosts each tenant, letting operators move individual large tenants to dedicated shards and balance load with surgical precision. The directory itself becomes critical infrastructure: it must be highly available, cached aggressively by routers, and updated atomically with data moves, or requests will be routed to the wrong place.
+
+| Strategy | How rows map to shards | Strengths | Weaknesses |
+| --- | --- | --- | --- |
+| Range | Contiguous key ranges per shard | Efficient range scans, easy shard splits | Write hotspots on sequential or time keys |
+| Hash | Hash of shard key mapped to shard | Even load distribution, simple routing | No key locality, range queries fan out |
+| Directory | Lookup table from key to shard | Flexible placement, per-tenant moves | Directory is a critical dependency |
+| Consistent hashing | Hash ring with virtual nodes | Adding nodes moves only a fraction of data | More complex routing and balancing |
+
+## Routing: how a query finds its shard
+
+Applications rarely connect to shards directly. A routing layer — a library in the application, a proxy such as Vitess or ProxySQL, or the database's own coordinator, as in MongoDB's mongos — inspects each query, extracts the shard key, and forwards the query to the correct shard or shards. Single-shard queries are the happy path: one round trip, one index lookup, one result. Queries without the shard key must be broadcast to every shard and merged, which is correct but increasingly expensive as shard count grows, and some operations, such as global sorting with limits, require careful merge logic to avoid fetching enormous intermediate results.
+
+## Hot partitions: when one shard melts
+
+A hot partition is a shard, or a single key within it, receiving far more traffic than the rest. Causes are varied. A celebrity account concentrates reads and writes on one user ID. A tenant grows a hundred times larger than the others sharing its shard. A time-based key sends all current writes to one range. A poorly chosen hash input, such as a low-cardinality status column, piles most rows onto a few shards. The symptoms are distinctive: one node's CPU, disk, or network saturates while the fleet average looks healthy, and tail latency for everyone sharing that shard degrades.
+
+Mitigations operate at several levels. Choosing a higher-cardinality shard key prevents many hotspots by construction. Salting or write-sharding spreads a single hot key across sub-keys — for a counter, storing partial counts under several suffixed keys and summing on read. Caching absorbs read hotspots for popular items. Directory-based placement lets operators isolate a giant tenant onto dedicated hardware. And monitoring must be per-shard, not fleet-wide, because averages hide exactly the imbalance that hurts. The deeper lesson is that sharding distributes load only as evenly as the key distribution allows; skew in the data becomes skew in the infrastructure.
+
+<Callout title="Watch per-shard metrics, not averages" tone="amber">
+A sharded fleet can show comfortable average CPU while one shard is saturated and dropping requests. Alert on the maximum shard utilisation and on the ratio between the busiest and median shard for storage, writes, and latency. Hot partitions are invisible in averages and obvious in per-shard views.
+</Callout>
+
+## Resharding: growing without downtime
+
+Shard counts chosen today rarely fit forever. Resharding — splitting shards, adding new ones, and moving data to rebalance — is where sharding designs earn or lose their reputation. The safe pattern is consistent across systems. First, create the new shard or split target and begin copying the relevant data, usually from a snapshot plus a stream of subsequent changes, so the target catches up with the source. Second, dual-write or change-data-capture keeps both copies current while verification compares row counts and checksums. Third, cut over routing for the moved keys, ideally atomically in the directory or shard map, and keep the old copy briefly for rollback. Finally, clean up the source data once the new placement is proven.
+
+Each step hides traps. Copying terabytes competes with production traffic for disk and network, so throttling matters. Schema changes must be applied to every shard, in an order compatible with both old and new application versions. Unique constraints that were global become per-shard unless the shard key is part of the constraint. Auto-increment primary keys collide across shards, which is why sharded systems use UUIDs, snowflake-style IDs, or shard-aware key generation. Planning for resharding from day one — over-sharding into many small logical shards that can be moved between physical nodes, for example — turns a future crisis into a routine operation. Vitess popularised exactly this approach with keyspaces divided into many shards by hash ranges.
+
+## Cross-shard queries, joins, and transactions
+
+The price of sharding is paid in queries that span shards. A join between tables sharded by the same key can execute locally if related rows are co-located, which is a strong argument for sharding related tables by a common key such as tenant or user ID. A join across differently sharded tables requires fetching rows from many shards and joining in the application or coordinator, with cost growing with result size. Aggregations such as counts and sums can be computed per shard and combined, but averages need sums and counts, distinct counts need approximations or full data movement, and global ordering needs merged streams.
+
+Transactions are harder still. Within one shard, ACID guarantees work as usual. Across shards, atomicity requires a distributed commit protocol such as two-phase commit, which adds latency, holds locks across machines, and creates painful failure modes when a coordinator dies mid-commit. Most sharded systems therefore encourage designs where a transaction touches one shard: model aggregates so the rows updated together share a shard key, use sagas or compensating actions for multi-shard workflows, and accept eventual consistency for cross-shard derived data maintained by asynchronous pipelines. Secondary indexes raise a similar dilemma: a local index per shard makes non-key lookups broadcast to all shards, while a global index is itself a sharded structure that must be updated on every write.
+
+The following simplified routing logic shows the core idea an application-level router implements, and why queries missing the shard key are the expensive ones:
+
+```python
+import hashlib
+
+SHARD_COUNT = 16
+
+def shard_for(user_id: int) -> int:
+    # Hash the shard key so sequential IDs spread evenly.
+    digest = hashlib.sha256(str(user_id).encode()).digest()
+    return int.from_bytes(digest[:8], "big") % SHARD_COUNT
+
+def get_user_orders(db, user_id: int):
+    # Single-shard query: the shard key is known.
+    shard = shard_for(user_id)
+    return db[shard].query(
+        "SELECT * FROM orders WHERE user_id = %s ORDER BY created_at DESC",
+        (user_id,),
+    )
+
+def search_all_orders(db, term: str):
+    # No shard key: broadcast to every shard and merge.
+    results = []
+    for shard in range(SHARD_COUNT):
+        results.extend(db[shard].query(
+            "SELECT * FROM orders WHERE note LIKE %s", (f"%{term}%",)
+        ))
+    return sorted(results, key=lambda row: row["created_at"], reverse=True)
+```
+
+## When to shard, and when to wait
+
+Sharding is a one-way door of operational complexity, so the timing matters. Exhaust the simpler options first: index and query optimisation, read replicas, caching, archiving cold data, and vertical scaling within reason. Many systems that believe they need sharding actually need one missing index or a connection pool. Shard when write throughput or data volume demonstrably exceeds a single node's capacity, when a natural shard key aligns with the dominant queries, and when the team can operate the routing, resharding, backup, and schema-change machinery as a permanent responsibility — or adopt a managed platform that does it for them.
+
+<Callout title="Design for the shard key you can live with" tone="green">
+You can add shards, rebalance data, and tune routing, but changing the shard key means repartitioning everything. Invest disproportionate time in analysing real query patterns before choosing it, and prefer a key that keeps your most frequent transactions and joins inside a single shard.
+</Callout>
+
+## Frequently asked questions
+
+### What is the difference between sharding and replication?
+
+Replication copies the same data to multiple servers, improving read capacity and availability while every copy holds the full dataset. Sharding splits the data so each shard holds a different subset, improving write capacity and total storage as well. Real systems combine both: each shard is itself replicated, so you get horizontal partitioning for scale and replicas within each shard for resilience and read scaling.
+
+### How do I choose a shard key?
+
+Analyse your most frequent and most important queries, then pick a high-cardinality column that appears in those queries and distributes rows and traffic evenly. Tenant ID and user ID are common choices because they scope both data and access. Avoid low-cardinality columns, monotonically increasing timestamps for write-heavy workloads, and keys where a few values dominate, unless you have a specific plan for the resulting hot partitions.
+
+### What happens when a shard goes down?
+
+That shard's slice of the data becomes unavailable unless the shard has replicas that can be promoted, which is why production shards are replica sets rather than single nodes. Other shards keep serving their data normally, so an outage is partial rather than total — but users whose data lives on the failed shard still experience downtime, and the routing layer must fail fast and retry against the promoted replica once failover completes.
+
+### Can I run joins and transactions across shards?
+
+Yes, with costs. Joins between tables co-sharded by the same key can run locally on each shard. Other joins require gathering rows across shards and joining in the coordinator or application. Cross-shard transactions need distributed commit protocols such as two-phase commit, adding latency and failure complexity, so most designs keep transactions within one shard and use sagas or asynchronous workflows for operations spanning shards.
+
+### How many shards should I start with?
+
+More logical shards than physical nodes is usually wise, because small shards are easier to move and rebalance as data grows. Starting with, for example, 64 or 256 hash ranges mapped onto a few servers lets you add hardware by moving ranges instead of repartitioning data. The right number depends on expected growth and per-shard overhead, but planning headroom for resharding is far cheaper than emergency repartitioning later.
+
+## Try these free tools
+
+Working with sharded data means formatting queries, moving datasets between formats, and estimating sizes, and these free MeridianParagon tools help with those everyday tasks:
+
+- [SQL Formatter](https://meridianparagon.com/sql-formatter) — format and beautify SQL queries so shard-key predicates and join conditions are easy to review.
+- [CSV to JSON](https://meridianparagon.com/csv-to-json) — convert exported shard data from CSV into JSON for inspection, migration scripts, or test fixtures.
+- [JSON to CSV](https://meridianparagon.com/json-to-csv) — turn JSON records back into CSV when comparing row counts and samples across shards.
+- [Fake Data Generator](https://meridianparagon.com/fake-data-generator) — generate realistic test rows to load-test shard distribution and spot hot partitions before production does.
+- [Data Size Converter](https://meridianparagon.com/data-size-converter) — convert between bytes, megabytes, gigabytes, and terabytes when estimating per-shard storage and resharding copy times.
+
+Sharding trades the simplicity of one database for the ability to grow by adding machines: a well-chosen shard key spreads data and load, range, hash, and directory strategies each balance locality against distribution, routing keeps keyed queries fast, and disciplined resharding lets the fleet grow without downtime. Respect the costs — hot partitions, cross-shard queries, and distributed transactions — design around a key that matches your real access patterns, and sharding becomes a durable foundation rather than a desperate measure.

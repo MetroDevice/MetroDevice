@@ -1,0 +1,140 @@
+import { Callout } from '@/components/Callout';
+
+Every time you type a few words into a search box and get ranked results in milliseconds, an inverted index is doing the heavy lifting. It is the data structure inside web search engines, site search, email search, log analytics platforms, code search, e-commerce filters, and the full-text search features of databases such as PostgreSQL, MySQL, and SQLite. The idea sounds almost too simple: instead of scanning every document to see whether it contains your words, precompute a dictionary that maps each word to the list of documents containing it. That reversal — from documents pointing to words, to words pointing to documents — is why it is called inverted, and it turns a problem that would require reading an entire corpus into a handful of list lookups and intersections. This guide explains how inverted indexes are built, how postings lists are stored and compressed, how ranking formulas such as TF-IDF and BM25 decide which result comes first, and how modern engines handle phrases, typos, updates, deletions, and billions of documents without slowing down.
+
+![Diagram of an inverted index mapping search terms to postings lists of documents, with a query flowing through dictionary lookup, list intersection, and BM25 ranking to sorted results](/images/how-inverted-indexes-work-search.jpg)
+
+## The core idea: reversing the document-to-words map
+
+Imagine a small collection of three documents. The first says the quick brown fox. The second says the lazy dog sleeps. The third says the fox and the dog. Stored normally, answering a query for fox and dog means opening all three documents, scanning their text, and checking which ones contain both words. With three documents that is trivial. With three billion web pages, each averaging a thousand words, scanning is hopeless: even at a gigabyte per second, reading the corpus once would take hours, and users expect an answer before they finish blinking.
+
+An inverted index flips the storage. During indexing, each document is broken into terms, and for every distinct term the engine records a postings list: the sorted list of document identifiers that contain that term. In our tiny example, the term fox points to documents 1 and 3, dog points to documents 2 and 3, and the points to all three. A query for fox and dog now becomes a set intersection of two short lists, producing document 3, without touching the original text at all. A query for fox or dog becomes a union. The work scales with the number of matches, not with the size of the corpus, and that single property is what makes large-scale search possible.
+
+Real postings lists carry far more than document identifiers. To rank results and answer phrase queries, each posting typically stores how many times the term occurs in that document, called term frequency, and often the positions at which it occurs, plus offsets for highlighting snippets.
+
+<Callout title="Why it is called inverted" tone="blue">
+A normal, forward index maps each document to the words inside it, which is how the documents arrive. An inverted index maps each word back to the documents that contain it. The inversion is done once, at indexing time, so that every query afterwards is cheap. Almost all of search engineering is about making that trade — spend effort up front, save effort on every query — at scale.
+</Callout>
+
+## From raw text to terms: analysis and tokenisation
+
+Before anything can be indexed, text must be analysed: converted into a stream of terms through a pipeline of decisions that quietly determine what can ever be found. The first step is tokenisation, splitting text on whitespace and punctuation. Then come normalisation steps: lowercasing so that Search and search match, folding accents so café matches cafe, and handling numbers, dates, and hyphenated words. Many engines apply stemming or lemmatisation, reducing running, runs, and ran toward a common root so a query for run finds all of them, at the cost of occasionally matching words a user did not intend. Others remove stop words — extremely common words such as the, of, and and — because their postings lists are enormous and they contribute almost nothing to ranking, although modern engines often keep them for phrase queries, since to be or not to be is meaningless without them.
+
+The crucial rule is symmetry: whatever analysis is applied at indexing time must also be applied to the query at search time. If documents are stemmed but queries are not, matches silently disappear.
+
+## Postings lists: compression, skipping, and intersection
+
+Postings lists dominate the size of an index, so they are stored in heavily compressed form. Document identifiers in a list are sorted ascending, which means the gaps between consecutive identifiers — called deltas — are usually small numbers. Small numbers can be encoded in very few bits using variable-length schemes such as variable-byte encoding, or packed in blocks using frame-of-reference and bit-packing techniques popularised by libraries like Lucene. Term frequencies are small too, and positions are stored as deltas from the previous position. The result is that a well-compressed index can be a fraction of the size of the original text, which matters because the fastest place to keep postings is in memory or on fast solid-state storage, and both cost money.
+
+Compression creates a tension with speed: to intersect two lists, the engine must decode them. The classic algorithm walks both sorted lists in parallel, advancing whichever pointer holds the smaller document identifier until they meet, which is linear in the length of the lists. For a common term whose list contains millions of entries, that is still too much work when the other term is rare. Skip pointers solve this: every so often, the index stores a shortcut that lets the engine jump ahead in a long list to the neighbourhood of a target identifier without decoding everything in between, much like the index tabs in a dictionary. Modern engines go further with block-max indexes, which store, for each block of postings, the maximum possible ranking contribution any document in that block could make. If even the best document in a block cannot beat the current tenth-best result, the whole block is skipped without decoding. This family of techniques — WAND, Block-Max WAND, and MaxScore — is how engines return the top ten results from billions of candidates while examining only a tiny fraction of them.
+
+| Component | What it stores | Why it matters |
+| --- | --- | --- |
+| Term dictionary | Every distinct term, with a pointer to its postings | Fast lookup and prefix suggestions for autocomplete |
+| Postings list | Sorted document ids containing the term | Intersection and union answer AND and OR queries |
+| Term frequency | Occurrences of the term in each document | Feeds TF-IDF and BM25 ranking |
+| Positions | Where the term occurs in the document | Phrase queries, proximity ranking, snippet highlighting |
+| Document lengths | Length of every document or field | Normalisation so long documents do not always win |
+| Skip data | Shortcuts and per-block maximum scores | Avoid decoding postings that cannot affect the top results |
+
+## Ranking: from Boolean matching to TF-IDF and BM25
+
+Early search systems were Boolean: a document either matched the query or it did not, and results came back in no useful order. Ranking changed everything, and its foundation is a simple intuition from information retrieval research in the 1970s. A term that appears many times in a document is probably important to that document, so term frequency should raise the score. But a term that appears in nearly every document, like the, tells you almost nothing, while a rare term like photosynthesis is highly discriminating, so terms should be weighted by their rarity across the collection. That rarity weight is inverse document frequency: the logarithm of the total number of documents divided by the number containing the term. Multiply the two and you get TF-IDF, the classic weighting scheme that powered search for decades.
+
+TF-IDF has known weaknesses. Raw term frequency grows without bound, so a document repeating a word a hundred times scores far above one using it ten times, even though the extra repetitions add little evidence and invite spam. It also ignores document length, favouring long documents that mention everything. BM25, developed in the 1990s from a probabilistic model and now the default in Lucene, Elasticsearch, OpenSearch, and most other engines, fixes both problems. Term frequency is passed through a saturation curve controlled by a parameter usually called k1, so the jump from one occurrence to two matters much more than the jump from fifty to fifty-one. Document length is normalised by a parameter usually called b, comparing each document against the average length, so a short, focused page is not drowned out by a sprawling one. The inverse document frequency component remains, with tweaks to keep it positive for very common terms.
+
+<Callout title="Ranking is a funnel, not a formula" tone="green">
+Production search usually works in stages. The inverted index cheaply retrieves a few hundred or thousand plausible candidates using BM25 and filters. Then progressively more expensive models re-rank that shortlist using richer signals — semantics, freshness, personalisation, quality scores. The inverted index makes the funnel possible by guaranteeing that the right documents are in the candidate set in the first place.
+</Callout>
+
+## A tiny inverted index in code
+
+The essence of the structure fits in a few lines. The example below builds an index from three documents, answers an AND query by intersecting postings lists, and scores the matches with a simplified BM25. Real engines add compression, positions, segments, and distribution, but the skeleton is exactly this.
+
+```python
+import math
+from collections import Counter, defaultdict
+
+docs = {
+    1: "the quick brown fox jumps over the lazy dog",
+    2: "the lazy dog sleeps all day",
+    3: "the fox and the dog are friends",
+}
+
+index = defaultdict(list)      # term -> list of (doc_id, term_frequency)
+lengths = {}
+for doc_id, text in docs.items():
+    counts = Counter(text.split())
+    lengths[doc_id] = sum(counts.values())
+    for term, tf in counts.items():
+        index[term].append((doc_id, tf))
+
+avg_len = sum(lengths.values()) / len(lengths)
+total_docs = len(docs)
+
+def bm25(query):
+    scores = Counter()
+    for term in query.split():
+        postings = index.get(term, [])
+        df = len(postings)
+        if df == 0:
+            continue
+        idf = math.log(1 + (total_docs - df + 0.5) / (df + 0.5))
+        for doc_id, tf in postings:
+            norm = 1 - 0.75 + 0.75 * lengths[doc_id] / avg_len
+            scores[doc_id] += idf * (tf * 2.2) / (tf + 1.2 * norm)
+    return scores.most_common()
+
+print(index["fox"])        # [(1, 1), (3, 1)]
+print(bm25("fox dog"))     # document 3 first, then 1 and 2
+```
+
+## Updates, segments, and deletions: the index is never finished
+
+A real corpus changes constantly: pages are edited, products go out of stock, messages are deleted. Rebuilding the entire index for every change is impossible, and mutating compressed postings lists in place is painful, so engines such as Lucene use a segment architecture. New documents are written into a fresh, immutable segment with its own dictionary and postings. A search then queries all segments and merges the results. In the background, smaller segments are periodically merged into larger ones, a process that also physically drops deleted documents. Deletions in the meantime are recorded in a bitmap of live documents, checked during scoring so deleted results never surface even though their postings still exist on disk.
+
+## Sharding and distribution: one index, many machines
+
+When a corpus outgrows one machine, the index is sharded: split into pieces, each holding a subset of the documents with a complete inverted index over that subset. A query is broadcast to every shard, each returns its local top results, and a coordinator merges them into a global ranking. This scatter-gather pattern is simple and scales well, but it introduces subtlety in ranking statistics. Inverse document frequency computed within one shard differs from the global value, so scores from different shards are not perfectly comparable; engines either accept the approximation, which is usually fine with large shards, or gather global term statistics first in a pre-query phase. Replication — keeping copies of each shard on several machines — provides fault tolerance and read throughput, and the whole system must rebalance shards as data grows, all while queries continue.
+
+## Phrases, typos, and autocomplete
+
+Three familiar features show the index working harder. Phrase queries — searching for an exact sequence of words — use the positions stored in postings: the engine intersects the lists for each word, then checks whether the positions line up consecutively in the right order. Proximity queries relax this to words within a window of each other, which often signals relevance even without an exact phrase. Typo tolerance works differently: the engine generates candidate corrections from the dictionary using edit distance, often accelerated by indexing character n-grams or by building an automaton that walks the term dictionary allowing small errors, then runs the corrected query and blends the results. Autocomplete uses prefix lookups in the dictionary, ranked by popularity, or a dedicated structure of common queries. Each feature is a different way of walking the same underlying structures.
+
+<Callout title="Exactness is the inverted index superpower" tone="amber">
+Semantic and vector search are fashionable, but when a user pastes an error code, a part number, a surname, or a quoted phrase, they want exact matching, and only an inverted index delivers it reliably. Systems that abandon lexical search entirely tend to rediscover this the first time a support engineer searches for a specific error string and gets vaguely related pages instead.
+</Callout>
+
+## Frequently asked questions
+
+### What is the difference between an inverted index and a regular database index?
+
+A regular B-tree index maps a column value to the rows holding it and excels at exact lookups and ranges on structured data. An inverted index maps each term inside text to the documents containing it, with frequencies and positions, and excels at full-text search and relevance ranking. Databases increasingly embed inverted indexes for text columns — PostgreSQL GIN indexes and SQLite FTS5 are examples — alongside their B-trees.
+
+### Why do search engines not just scan all documents with fast hardware?
+
+Because the arithmetic does not work. A corpus of billions of documents contains trillions of words; scanning it per query would take hours and enormous energy, multiplied by thousands of queries per second. The inverted index pays the scanning cost once at indexing time and then answers each query by touching only the postings for the query terms, typically a few thousand entries.
+
+### What do the BM25 parameters k1 and b actually control?
+
+The k1 parameter controls how quickly term frequency saturates: higher values let repeated occurrences keep adding score for longer. The b parameter controls length normalisation: at zero, document length is ignored; at one, it is fully normalised against the average. Typical defaults are k1 around 1.2 and b around 0.75, and tuning them is one of the cheapest relevance improvements available.
+
+### How do deletions and updates work if postings lists are compressed?
+
+They are handled lazily. Updated documents are indexed as new versions in a new segment, old versions are marked deleted in a live-documents bitmap, and background merges eventually rewrite segments without the dead documents. Queries consult the bitmap so deleted content never appears, even before the merge physically removes it.
+
+### Is vector search replacing the inverted index?
+
+No — it is complementing it. Vector search finds documents that mean similar things even with different words, which lexical search cannot. Inverted indexes find exact terms, rare identifiers, and Boolean combinations, which vector search does poorly. Most production systems now run hybrid retrieval, merging candidates from both before final ranking.
+
+## Try these free tools
+
+Working with search terms, keywords, and text lists is easier with small utilities, and these free MeridianParagon tools pair naturally with the ideas in this guide:
+
+- [Keyword Density Checker](https://meridianparagon.com/keyword-density-checker) — measure how often terms appear in your text, the same term-frequency signal BM25 uses for ranking.
+- [Slug Generator](https://meridianparagon.com/slug-generator) — turn titles into clean URL slugs whose words search engines can tokenise and index reliably.
+- [Remove Duplicate Lines](https://meridianparagon.com/remove-duplicate-lines) — deduplicate keyword and term lists before building or auditing an index vocabulary.
+- [Line Sorter](https://meridianparagon.com/line-sorter) — sort term lists alphabetically, mirroring how an index dictionary keeps its vocabulary ordered.
+- [Text Diff](https://meridianparagon.com/text-diff) — compare two versions of a document to see exactly which terms an edit added or removed.
+
+The inverted index is one of those rare ideas that is simple to state, profound in consequence, and still at the centre of a field fifty years on. Reverse the mapping from documents to words, compress the resulting lists, rank with a formula that respects frequency, rarity, and length, and you can search a planet of text in milliseconds. Everything else in modern search — segments, shards, typo correction, hybrid vector retrieval — is engineering in service of that original reversal.

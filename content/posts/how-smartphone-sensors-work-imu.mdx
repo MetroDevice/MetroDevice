@@ -1,0 +1,132 @@
+import { Callout } from '@/components/Callout';
+
+Pick up your phone, tilt it sideways, and the screen rotates. Raise it to your ear during a call and the display goes dark. Walk across a room and a step counter increments, open a compass app and the needle swings toward north, point the camera at a building and an augmented reality app pins a label to exactly the right corner. None of this is magic, and very little of it comes from the camera or the touchscreen. It comes from a cluster of tiny electromechanical devices soldered to the main board, collectively called the inertial measurement unit, or IMU. This guide explains how smartphone sensors actually work at the physical level, what each one measures and cannot measure, why raw readings are noisy and biased, and how sensor fusion combines several imperfect instruments into the smooth, confident orientation your apps appear to know instantly.
+
+![Cutaway illustration of a smartphone showing a tiny inertial measurement unit chip with accelerometer, gyroscope and magnetometer axes, plus light and proximity sensors near the earpiece](/images/how-smartphone-sensors-work-imu.jpg)
+
+## The sensor suite inside a modern phone
+
+A typical flagship phone carries far more sensors than most people realise. The core motion trio is the accelerometer, the gyroscope, and the magnetometer, often packaged together in a single chip a few millimetres across, or split between two chips placed close to the centre of the board so that rotation measurements are not distorted by leverage. Around them sit an ambient light sensor that drives auto-brightness, a proximity sensor that blanks the screen against your ear, a barometer that estimates altitude from air pressure, a fingerprint reader, microphones, cameras, a GNSS receiver for satellite positioning, and radios that double as sensors in their own right. Some phones add a depth sensor for face unlock, a temperature sensor, or a dedicated low-power context hub, a small always-on processor that watches the motion sensors while the main processor sleeps.
+
+<Callout title="MEMS: machines smaller than a grain of sand" tone="blue">
+Most phone motion sensors are MEMS devices — micro-electromechanical systems etched into silicon using the same fabrication techniques as computer chips. Inside the package are springs, masses, and electrodes measured in micrometres. When the phone moves, those structures flex by distances smaller than a wavelength of light, and the resulting change in electrical capacitance is what the chip reports as motion.
+</Callout>
+
+## The accelerometer: measuring proper acceleration, including gravity
+
+An accelerometer does not measure position, speed, or even movement in the everyday sense. It measures proper acceleration along three perpendicular axes, conventionally labelled x across the width of the phone, y along its height, and z out of the screen. Inside a MEMS accelerometer, a tiny proof mass is suspended on flexible silicon springs between fixed electrodes. When the phone accelerates, the mass lags behind, the gap on one side narrows while the gap on the other widens, and the change in capacitance reveals the displacement. Because the spring force needed to hold the mass in place is proportional to acceleration, the chip can report that acceleration in metres per second squared, or in units of g, where one g is about 9.81 metres per second squared.
+
+The subtle point, and the source of endless confusion, is gravity. A phone lying perfectly still on a table reports an acceleration of one g pointing upward, because the table is pushing up on the phone and the proof mass is being held against gravity by its springs. In free fall, by contrast, the phone and the proof mass fall together, the springs relax, and the accelerometer reports close to zero on every axis. Physicists call this the equivalence principle: an accelerometer cannot distinguish between sitting in a gravitational field and accelerating through empty space. For a phone this ambiguity is a feature. The constant gravity vector tells the operating system which way is down, which is exactly the information needed to rotate the screen, level a photo, or decide whether you are holding the phone in portrait or landscape.
+
+The limits matter just as much. An accelerometer is excellent at sensing tilt when the phone is still or moving steadily, but the moment you walk, shake, or ride in a car, the measured vector mixes gravity with the acceleration of your hand, and tilt derived from it alone swings wildly. Double-integrating acceleration to get position, a trick that sounds plausible in theory, fails within seconds in practice because tiny biases accumulate into metres of phantom drift. That is why phones use accelerometers for orientation, gestures, step detection, and shake detection, but rely on satellite positioning and other radios for actual location.
+
+## The gyroscope: measuring rotation rate
+
+Where the accelerometer senses linear acceleration, the gyroscope senses angular velocity — how fast the phone is rotating around each of its three axes, usually reported in radians or degrees per second. A phone gyroscope is not a spinning wheel. It is a MEMS structure that vibrates a proof mass back and forth at a known frequency, typically tens of kilohertz. When the phone rotates, the Coriolis effect deflects that vibrating mass sideways, at right angles to both the vibration and the rotation axis. Electrodes sense that sideways deflection, and its size is proportional to the rotation rate. It is an elegant piece of physics: a force most people meet only in weather systems, miniaturised into silicon.
+
+Integrating rotation rate over time gives change in orientation, which is what makes gyroscopes indispensable for smooth augmented reality, panorama stitching, image stabilisation, and games. A gyroscope responds instantly and is immune to the linear-acceleration confusion that plagues the accelerometer; shaking the phone sideways does not look like rotation to it. Its weakness is drift. Every gyroscope has a small bias, an offset that makes it report a slight rotation even when perfectly still, and that bias wanders with temperature and time. Integrate a biased signal for a minute and the estimated heading can be off by many degrees, even though each individual sample looked reasonable. Gyroscopes are therefore superb over milliseconds and unreliable over minutes, which is precisely the opposite of the accelerometer's character. That complementarity is the entire reason sensor fusion exists.
+
+## The magnetometer: a compass that measures the room as well as the Earth
+
+The magnetometer measures the strength and direction of the magnetic field along the phone's three axes, usually in microteslas. In most phones it is a Hall-effect or magnetoresistive sensor: a current-carrying element whose voltage or resistance changes in the presence of a magnetic field. The Earth's field is weak, roughly 25 to 65 microteslas depending on where you live, and it points roughly toward magnetic north while also dipping downward into the ground in the northern hemisphere. If you know which way is down from the accelerometer, you can project the magnetic vector onto the horizontal plane and derive a compass heading.
+
+| Sensor | Measures | Typical range | Strength | Main weakness |
+| --- | --- | --- | --- | --- |
+| Accelerometer | Proper acceleration on three axes, including gravity | Plus or minus 2 g to 16 g | Knows which way is down; cheap, low power | Confuses hand motion with tilt; cannot give position |
+| Gyroscope | Rotation rate on three axes | Plus or minus 250 to 2000 degrees per second | Instant, smooth orientation change; drives AR and stabilisation | Bias drift accumulates over time |
+| Magnetometer | Magnetic field vector | Tens of microteslas | Only absolute heading reference | Distorted by metal, magnets, and buildings |
+| Barometer | Air pressure | Roughly 300 to 1100 hectopascals | Altitude changes, floor detection, weather trends | Pressure also changes with weather and doors |
+| Ambient light sensor | Illuminance | From near darkness to bright sunlight | Auto-brightness, camera exposure hints | Easily covered by a finger or case |
+| Proximity sensor | Near or far, sometimes distance | A few centimetres | Blanks screen during calls, pocket detection | Reflective surfaces and cases can fool it |
+
+## Sensor fusion: turning three flawed instruments into one orientation
+
+Sensor fusion is the software layer that combines these readings into a single, stable estimate of orientation, often expressed as a rotation matrix, Euler angles, or a quaternion. The classic intuition is a complementary filter. Trust the gyroscope for fast changes, because it is responsive and smooth, but let the accelerometer and magnetometer correct it slowly, because they know about gravity and north even if they are noisy from moment to moment. In effect, the gyroscope supplies the high-frequency detail and the other sensors supply the low-frequency truth, and a crossover frequency decides where one hands over to the other.
+
+Production systems usually go further and use a Kalman filter or a related estimator. A Kalman filter maintains not just an estimate of orientation but also an estimate of its own uncertainty, and of hidden quantities such as gyroscope bias. Each new sample is weighted by how trustworthy it is expected to be: accelerometer samples taken while the phone is being shaken are down-weighted because the gravity assumption is violated, magnetometer samples that disagree sharply with the expected field strength are rejected as interference, and gyroscope samples are integrated continuously in between. The result is the virtual sensors apps actually consume: gravity separated from linear acceleration, a rotation vector, game rotation vector without magnetic correction, step counter, significant motion, and tilt detector. When an AR app holds a virtual object steady on your table, it is this estimator, running hundreds of times per second, that deserves the credit.
+
+<Callout title="Why your compass spins near a laptop" tone="amber">
+A magnetometer cannot tell the Earth's field from the field of a nearby speaker magnet, steel hinge, or charging cable. If a compass or AR app behaves erratically, move away from metal furniture and electronics, remove magnetic cases, and recalibrate with a figure-eight motion. The sensor is not broken; it is faithfully reporting a distorted field.
+</Callout>
+
+## Beyond motion: light, proximity, pressure, and sound
+
+The supporting sensors follow the same physical pattern. An ambient light sensor is a photodiode behind a small window, often with filters that approximate the human eye's sensitivity, and the operating system maps its lux reading to screen brightness with smoothing so the display does not flicker as clouds pass. A proximity sensor typically emits infrared light from an LED and measures the reflection; a strong reflection means something, usually your ear or a pocket lining, is close. Some phones replace this with ultrasonic or camera-based proximity sensing to remove the visible window. A barometer is a MEMS diaphragm whose deflection changes with air pressure; because pressure falls predictably with altitude, it can detect that you climbed a flight of stairs, improve satellite altitude fixes, and help emergency services estimate which floor you are on. Microphones are MEMS diaphragms too, and while they are usually treated as audio devices, they are also sensors that apps use for sound level, voice activity, and acoustic environment detection, subject to strict permission rules.
+
+## Reading sensors in code, and what the numbers mean
+
+On the web, the Generic Sensor API and the older device orientation events expose some of this data to pages, with permission prompts on many platforms. In native Android code, the pattern is to obtain the SensorManager, register a listener for a chosen sensor type, and receive timestamped events. The example below requests the fused rotation vector and the raw accelerometer, which illustrates the difference between consuming an estimate and consuming a measurement.
+
+```kotlin
+val sensorManager = getSystemService(SensorManager::class.java)
+
+// Fused orientation estimate (accelerometer + gyroscope + magnetometer)
+val rotationSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+
+// Raw proper acceleration, including gravity, in metres per second squared
+val accelSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+
+val listener = object : SensorEventListener {
+    override fun onSensorChanged(event: SensorEvent) {
+        when (event.sensor.type) {
+            Sensor.TYPE_ROTATION_VECTOR -> {
+                val matrix = FloatArray(9)
+                SensorManager.getRotationMatrixFromVector(matrix, event.values)
+                // Use matrix to orient a 3D scene or an AR anchor
+            }
+            Sensor.TYPE_ACCELEROMETER -> {
+                val x = event.values[0]
+                val y = event.values[1]
+                val z = event.values[2]
+                // At rest, one axis should read about 9.81 (gravity)
+            }
+        }
+    }
+    override fun onAccuracyChanged(sensor: Sensor, accuracy: Int) {}
+}
+
+sensorManager.registerListener(listener, rotationSensor, SensorManager.SENSOR_DELAY_GAME)
+sensorManager.registerListener(listener, accelSensor, SensorManager.SENSOR_DELAY_UI)
+```
+
+## Privacy, fingerprinting, and the limits of motion data
+
+That last point deserves emphasis. Motion sensors feel harmless because they do not record images or conversations, yet research has repeatedly shown that accelerometer and gyroscope traces can reveal typing patterns, walking gait, location routes, and even aspects of health. High-rate sensor access has therefore been gated behind permissions, rate caps, and user prompts on both major mobile platforms, and browsers restrict orientation events for the same reason. Calibration quirks also make sensors a fingerprinting signal: the exact bias and noise profile of a particular IMU is slightly unique, which is one more reason platforms add noise, quantise values, or limit precision for unprivileged callers.
+
+<Callout title="A quick experiment you can do now" tone="green">
+Open a sensor-reading app or a web page that shows raw accelerometer values and lay the phone flat, then on each edge in turn. One axis at a time should read close to 9.81 while the others fall near zero. That single observation — gravity as a measurable vector — is the foundation of screen rotation, levelling tools, and half of sensor fusion.
+</Callout>
+
+## Frequently asked questions
+
+### Why does my phone screen rotate when I am lying down?
+
+Screen rotation follows the gravity vector measured by the accelerometer. When you lie on your side, gravity points across the width of the phone rather than along its height, so the operating system concludes the phone is in landscape orientation. Rotation lock exists precisely for this case, because the sensor knows where down is but cannot know where your head is.
+
+### Can a phone tell how far I have walked using only the accelerometer?
+
+It can estimate steps quite well by detecting the repeating acceleration pattern of walking, and it can guess stride length from your height, but it cannot measure distance directly. Integrating acceleration into position drifts within seconds, so distance estimates combine step counts with satellite positioning, Wi-Fi, and map data whenever those are available.
+
+### What is the difference between the accelerometer and the gyroscope in games?
+
+The accelerometer reports tilt relative to gravity and linear shaking, which suits simple tilt steering but feels laggy and noisy. The gyroscope reports rotation rate instantly and smoothly, which suits aiming, looking around, and AR. Most polished games fuse both, using the gyroscope for responsiveness and the accelerometer to stop the view from slowly drifting away from level.
+
+### Why does the compass need calibration so often?
+
+Because the magnetic environment around the phone changes constantly. A magnetic case, a car dashboard, a steel desk, or even a new charging cable adds a distortion that the calibration must estimate and subtract. Moving to a different building can change the field enough that the previous calibration no longer fits, so the system asks you to wave the phone again.
+
+### Do sensors keep running when the screen is off?
+
+Some do, at very low power. A dedicated sensor hub watches for significant motion, steps, pickup gestures, and fall-like impacts while the main processor sleeps, then wakes the system only when an event matters. High-rate streaming to apps is normally suspended in the background, both to save battery and to limit privacy exposure.
+
+## Try these free tools
+
+Your phone's sensors are only useful when the rest of the hardware works too, and these free MeridianParagon tools help you test the camera, microphone, and input devices that sit alongside the IMU:
+
+- [Camera Test](https://meridianparagon.com/camera-test) — check that your webcam or phone camera is detected and producing a clean image before a call or recording.
+- [Mic Test](https://meridianparagon.com/mic-test) — verify microphone input level and clarity, the audio counterpart to checking motion sensors.
+- [Mouse Click Tester](https://meridianparagon.com/mouse-click-tester) — measure click speed and check for double-click faults on a mouse or trackpad.
+- [Sound Level Meter](https://meridianparagon.com/sound-level-meter) — estimate ambient noise level through your microphone, useful for comparing quiet and noisy rooms.
+- [Waveform Viewer](https://meridianparagon.com/waveform-viewer) — visualise an audio waveform and inspect peaks, silence, and clipping at a glance.
+
+Smartphone sensors succeed by being individually modest and collectively clever. An accelerometer that cannot separate gravity from motion, a gyroscope that drifts, and a magnetometer at the mercy of nearby metal sound like a poor foundation, yet fused carefully they give your phone a reliable sense of orientation, movement, and place in the physical world. Once you understand that bargain — cheap MEMS hardware, honest physics, and statistical software arbitrating between flawed witnesses — the rotating screen, the steady AR label, and the occasionally confused compass all make sense as outcomes of the same elegant system.

@@ -1,0 +1,119 @@
+import { Callout } from '@/components/Callout';
+
+For most of its history, the Linux kernel presented a stark choice to anyone who wanted to change its behaviour. You could write a kernel module, compile it against a specific kernel version, load it with full privileges, and accept that a single bug might crash the machine or open a security hole. Or you could stay in user space and accept whatever visibility and control the existing system calls, proc files, and tracing tools happened to offer. eBPF, the extended Berkeley Packet Filter, dissolved that choice. It lets you load small, sandboxed programs into the kernel at runtime, attach them to hooks in networking, tracing, security, and scheduling, and have them run with near-native speed — after a verifier has mathematically checked that they cannot crash the kernel, loop forever, or read memory they should not touch. This guide explains how eBPF actually works: the virtual machine, the verifier, maps, helper functions, program types, and the observability and networking systems built on top of it.
+
+![Illustration of small sandboxed eBPF programs attached to hooks inside a Linux kernel core, passing through a verifier gate and exchanging data with user space through shared maps](/images/how-ebpf-works-linux-kernel.jpg)
+
+## From packet filter to programmable kernel
+
+The original Berkeley Packet Filter dates to 1992, when it was designed to let user-space tools such as tcpdump specify, in a tiny bytecode program, which network packets they wanted the kernel to copy to them, so unwanted traffic could be discarded early and cheaply. Linux adopted BPF, and for two decades it remained a niche mechanism for packet filtering and, later, for seccomp system-call filtering. The transformation began in 2014, when Alexei Starovoitov extended BPF into eBPF: a 64-bit register-based virtual machine, a just-in-time compiler to native code, a general-purpose map data structure for sharing state, helper functions for calling into the kernel, and a verifier strong enough to make loading untrusted programs acceptable. What had been a packet filter became a general in-kernel virtual machine, sometimes described as JavaScript for the kernel, in the sense that it made a previously closed system safely programmable at runtime.
+
+<Callout title="eBPF is not a kernel module" tone="blue">
+A kernel module is native code running with full kernel privilege; a bug can corrupt memory or crash the system. An eBPF program is bytecode checked by the verifier, restricted to approved helper functions and bounded execution, and compiled just in time. That safety model is what allows eBPF programs to be loaded, replaced, and removed on live production machines as a routine operation.
+</Callout>
+
+## The eBPF virtual machine and just-in-time compilation
+
+An eBPF program is a sequence of instructions for a simple, deliberately limited virtual machine. It has eleven 64-bit registers, a 512-byte stack, and a restricted instruction set covering arithmetic, jumps, memory access, and calls to helper functions. There are no arbitrary function pointers, no unbounded loops in the classic model, and no direct access to kernel memory except through checked pointers and helpers. Programs are usually written in a restricted dialect of C, compiled with Clang and LLVM to eBPF bytecode, and packaged in an ELF object file. Libraries such as libbpf, and higher-level frameworks in Go, Rust, and Python, handle loading that object into the kernel through the bpf system call.
+
+When a program is loaded, the kernel first verifies it, and then, on most architectures, compiles it just in time into native machine code. The JIT step matters enormously for performance. A packet-processing or tracing program may run millions of times per second, and interpreted bytecode would be far too slow. JIT-compiled eBPF runs at close to the speed of equivalent native kernel code, with the overhead mainly in the hook invocation itself. The kernel also hardens the generated code against speculation attacks, for example by masking array indices and inserting barriers where needed, because a programmable in-kernel machine must not become a side channel for leaking kernel memory.
+
+## The verifier: proving a program is safe before it runs
+
+The verifier is the heart of eBPF, and the reason the whole design is trusted. Before any program runs, the verifier performs a static analysis that explores the program's possible execution paths and tracks, for each register and stack slot, what kind of value it may hold and what range it may take. It checks that the program terminates, that every memory access is within bounds and to memory the program is entitled to touch, that pointers are not leaked or forged, that helper functions are called with correct argument types, and that the program does not read uninitialised memory. If any path could violate these rules, the program is rejected with a verifier log explaining where the analysis failed.
+
+This design has a characteristic trade-off. The verifier is conservative: it rejects some programs that would in fact be safe, because it cannot prove they are safe within its analysis limits. Developers meet this as the famous verifier error, and learn to write code in a style the verifier can follow — explicit bounds checks, simple loops with known limits, careful handling of packet data that may be shorter than expected. In exchange, the guarantee is strong. Once a program passes, the kernel can run it in interrupt context, on the network fast path, or attached to a security hook, confident that it will finish quickly and touch only what it should. Newer kernels have relaxed some early restrictions, allowing bounded loops, larger programs, and limited calls between eBPF programs, but the principle is unchanged: prove safety first, then run at full speed.
+
+| Component | Role | Why it matters |
+| --- | --- | --- |
+| Program | Bytecode attached to a hook such as a packet, tracepoint, or function | Runs in kernel context with near-native speed |
+| Verifier | Static analysis before loading | Guarantees termination, memory safety, and helper correctness |
+| JIT compiler | Translates bytecode to native code | Makes per-packet and per-event execution affordable |
+| Maps | Key-value stores shared between kernel and user space | State, counters, configuration, and event queues |
+| Helper functions | Approved kernel APIs callable from programs | Time, randomness, packet rewriting, map access, tracing output |
+| Attach point | The hook that triggers the program | Determines what the program can see and decide |
+| BTF and CO-RE | Type information and compile-once-run-everywhere relocation | Lets one program run across many kernel versions |
+
+## Maps and helpers: state, communication, and kernel services
+
+Maps are kernel-managed key-value stores — hash tables, arrays, per-CPU counters, longest-prefix tries for IP addresses, and ring buffers for streaming events — shared between eBPF programs and user space for state, configuration, and results.
+
+Helper functions are the program's window into kernel services. Depending on program type, helpers can read the current time, get the process and thread identifiers, look up or update maps, rewrite packet headers, redirect packets to another interface, emit trace output, or retrieve a stack trace. Each program type exposes only the helpers appropriate to its context, which is part of the safety model: a socket filter cannot do what a traffic-control program can do, and neither can call arbitrary kernel functions. Together, maps and helpers turn eBPF from a filter into a platform, because programs can maintain state across invocations, coordinate with user space, and act on what they observe rather than merely reporting it.
+
+<Callout title="Maps are the contract with user space" tone="green">
+Almost every real eBPF system is split in two: a small program in the kernel that observes or decides at high speed, and a user-space program that configures maps, reads results, and handles everything slow or complex. When designing with eBPF, design the map layout first — it is the interface between the fast path and the control plane.
+</Callout>
+
+## Program types and attach points: where eBPF hooks in
+
+eBPF is not one hook but a family of them, organised by program type. XDP, the eXpress Data Path, attaches at the earliest point in the network driver, before the kernel allocates a socket buffer, which makes it ideal for high-rate packet filtering, load balancing, and denial-of-service mitigation; an XDP program can drop, pass, redirect, or transmit a packet in a few dozen instructions. Traffic-control and socket-level programs attach later in the networking stack, where more context is available. Kprobes and uprobes attach to kernel and user-space functions respectively, fentry and fexit attach efficiently to kernel function entry and return, and tracepoints and raw tracepoints expose stable, predefined instrumentation points. LSM programs attach to Linux Security Module hooks and can make access-control decisions, while cgroup programs enforce policy per container or service, and scheduler extensions, a newer frontier, let eBPF implement parts of CPU scheduling policy.
+
+## Observability: seeing the kernel without stopping it
+
+Observability is where many engineers first meet eBPF, through tools such as bpftrace, BCC, and the libbpf-based tools in the bpftool and Inspektor Gadget families. The pattern is powerful because it is dynamic. Instead of guessing which metrics to collect in advance, you attach a program to the exact function, tracepoint, or user-space probe that answers your question, aggregate in a map inside the kernel so only summaries cross to user space, and remove the program when you are done. Questions that once required a kernel rebuild or a reboot become one-liners: which processes are opening which files, why is this service's latency spiking, which kernel function is consuming CPU, who is sending TCP resets.
+
+A small bpftrace program illustrates the flavour. It counts system calls by process name using a tracepoint, aggregating in a map so the overhead stays low even on a busy machine.
+
+```bash
+# Count read system calls by process name for ten seconds
+sudo bpftrace -e '
+tracepoint:syscalls:sys_enter_read
+{
+    @reads[comm] = count();
+}
+interval:s:10
+{
+    print(@reads);
+    exit();
+}'
+```
+
+Production observability systems build on the same primitives at larger scale. Continuous profilers sample stack traces from eBPF programs to build flame graphs of entire fleets. Network observability tools such as Hubble, built on Cilium, report per-flow verdicts and drops with Kubernetes identity attached. Security tools such as Falco and Tetragon use eBPF to watch process execution, file access, and network activity for runtime threat detection, and can in some configurations enforce policy by killing or blocking a process from the same hook that observed it. The common thread is that eBPF collapses the distance between observing a system and acting on it, while the verifier keeps that power from becoming a stability risk.
+
+## Networking and security: decisions at line rate
+
+In networking, eBPF has quietly replaced or augmented several older subsystems. Load balancers such as Katran at Meta and Cilium's kube-proxy replacement use XDP and traffic-control programs with maps holding backend tables, forwarding packets at rates that would be impractical if every packet climbed the full networking stack. Firewalls express rules as eBPF programs and map lookups rather than long chains of iptables rules, which scales better and updates atomically. Service meshes increasingly use eBPF for socket-level redirection and observability, avoiding the overhead of sidecar proxies for simple policy. On the security side, LSM BPF lets administrators write access-control policy as eBPF programs, seccomp filtering is BPF by another name, and Android and ChromeOS rely on eBPF for per-application network accounting and restrictions.
+
+<Callout title="The verifier log is a feature, not an obstacle" tone="amber">
+When a program is rejected, the verifier log shows the exact instruction and register state it could not prove safe. Reading it carefully, adding explicit bounds checks, and simplifying control flow fixes most rejections. Fighting the verifier by obscuring code never works; writing code whose safety is obvious is the intended style.
+</Callout>
+
+## Limits, pitfalls, and when not to use eBPF
+
+eBPF is not a general replacement for kernel modules or user-space programs, and its constraints shape good designs. Programs must be small and finish quickly; they cannot sleep, block, or do floating-point arithmetic in most contexts, and their stack and instruction counts are bounded. They see only the context their attach point provides, so a program that needs rich application state usually belongs in user space, with eBPF feeding it events. Debugging is harder than in user space, because there is no interactive debugger inside the kernel, which makes verifier logs, trace output, and careful testing essential. Portability requires attention to kernel version, architecture, BTF availability, and whether the target environment, such as a managed Kubernetes node or a locked-down appliance, permits loading programs at all.
+
+eBPF endures because it resolved a real tension with unusual elegance. The kernel needed to be programmable at runtime for networking, security, and observability, but programmability without safety had already shown its cost in fragile modules and reboot-bound changes. By combining a restricted virtual machine, a proof-checking verifier, JIT compilation, maps for state, and a rich set of hooks, Linux gained a safe extension mechanism that now shapes how the largest systems on earth are networked, observed, and secured. Learn to think in its terms — hook, program, map, helper, verifier — and a large part of modern infrastructure becomes legible.
+
+## Frequently asked questions
+
+### Is eBPF the same thing as BPF?
+
+eBPF is the modern, extended form, and in everyday usage BPF now usually means eBPF. Classic BPF was a small packet-filter machine with two registers; eBPF has eleven 64-bit registers, maps, helpers, a verifier, and JIT compilation, and it attaches to far more than packets. The bpf system call and much of the tooling kept the original name.
+
+### Can an eBPF program crash the kernel?
+
+A verified program is designed not to: the verifier proves memory safety and termination before loading, and programs can only call approved helpers. Crashes and security issues have historically come from bugs in the verifier, JIT, or helpers themselves, which is why kernels are patched promptly and unprivileged loading is often disabled. In normal operation, loading and removing eBPF programs on a live system is routine.
+
+### Do I need to write eBPF programs in C?
+
+C compiled with Clang is the most common route, because the toolchain and libraries are mature, but it is not the only one. Rust frameworks such as Aya, Go libraries such as cilium/ebpf, and high-level tracing languages such as bpftrace all generate eBPF bytecode. For quick observability questions, bpftrace is usually the fastest path; for production networking or security, C with libbpf or a Rust or Go framework is typical.
+
+### What is the difference between XDP and a normal firewall?
+
+XDP runs at the earliest point in the network driver, before the kernel builds a socket buffer, so it can drop or redirect packets with very little work per packet. A conventional firewall such as nftables runs later in the stack, with more parsed context and richer matching, at higher per-packet cost. High-rate mitigation and load balancing favour XDP; expressive policy often lives in traffic-control programs or nftables, and many systems combine them.
+
+### Why was my eBPF program rejected by the verifier?
+
+Usually because the verifier could not prove a memory access was in bounds, a loop would terminate, or a helper argument had the right type. Common fixes are explicit length checks before reading packet data, simple bounded loops, and avoiding clever pointer arithmetic. The verifier log, available through libbpf and bpftool, identifies the instruction it objected to and the register state at that point.
+
+## Try these free tools
+
+Working with Linux systems means constant small configuration tasks around the kernel work itself, and these free MeridianParagon tools handle several of them quickly:
+
+- [Chmod Calculator](https://meridianparagon.com/chmod-calculator) — convert between symbolic and numeric file permissions when setting access on scripts and configuration files.
+- [Gitignore Generator](https://meridianparagon.com/gitignore-generator) — build a clean ignore file for a repository so build artefacts and editor files stay out of version control.
+- [Code Beautifier](https://meridianparagon.com/code-beautifier) — tidy indentation and formatting in code snippets before sharing or committing them.
+- [Cron Expression Explainer](https://meridianparagon.com/cron-expression-explainer) — translate a cron schedule into plain language and check that a job runs when you think it does.
+- [Htaccess Generator](https://meridianparagon.com/htaccess-generator) — create Apache configuration rules for redirects, access control, and caching without memorising the syntax.
+
+eBPF changed what it means to program Linux. Instead of choosing between a risky kernel module and the limited view from user space, engineers can now attach small, verified programs to precise hooks, keep state in maps, and act at kernel speed with user-space deployment agility. Whether the goal is tracing a latency spike, balancing traffic at line rate, or enforcing security policy, the same building blocks apply, and understanding them is increasingly part of understanding modern infrastructure itself.

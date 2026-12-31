@@ -1,0 +1,123 @@
+import { Callout } from '@/components/Callout';
+
+Every time your browser shows a padlock, it has made a judgement that would have seemed impossible in the early days of the internet: it has decided that the server on the other side of the connection really is your bank, your email provider, or the shop you intended to visit, even though the two of you have never met and the network between you is full of strangers. That judgement rests on public key infrastructure, universally shortened to PKI. PKI is the system of certificate authorities, digital certificates, chains of trust, and revocation mechanisms that binds public keys to real-world identities. It secures HTTPS websites, code signing, email encryption, VPNs, and much of the software update machinery that keeps devices safe. Yet it is also widely misunderstood: people talk about SSL certificates as if the certificate itself encrypts traffic, when its real job is authentication. This guide explains how certificates are issued, how browsers verify them, what happens when a certificate must be revoked, and where the whole edifice can crack.
+
+![Illustration of a chain of trust from a root certificate authority through an intermediate authority to a website certificate, with a browser verifying the chain and a padlock](/images/how-public-key-infrastructure-works.jpg)
+
+## The problem PKI solves: keys without names
+
+Public key cryptography gives us a remarkable tool. A server can generate a key pair, keep the private key secret, and publish the public key to the world. Anyone can encrypt a message to the public key, or verify a signature made with the private key, and thereby be confident they are dealing with whoever holds that private key. But cryptography alone cannot tell you whose key it is. If an attacker intercepts your connection and presents their own public key while claiming to be your bank, the mathematics works perfectly and you are still talking to the wrong party. Encryption without authentication merely gives you a private conversation with a possible impostor.
+
+PKI solves the naming problem by introducing trusted third parties. A certificate authority, or CA, checks that an applicant controls a domain or represents an organisation, and then signs a digital certificate stating that a particular public key belongs to that identity. Your browser ships with a list of root CAs it trusts, so when a server presents a certificate signed by one of them, directly or through intermediaries, the browser can accept the binding between the domain name and the public key. The encryption that follows, usually TLS, then protects the conversation with a party whose identity has been vouched for. PKI is therefore less a cryptographic invention than an institutional one: the mathematics of signatures is simple, and the hard part is deciding who is allowed to vouch for whom.
+
+<Callout title="The certificate authenticates; TLS encrypts" tone="blue">
+A common misconception is that a certificate encrypts your traffic. In reality, the certificate proves the server's identity and carries its public key. The actual session encryption uses fresh symmetric keys negotiated during the TLS handshake, which is faster and provides forward secrecy. PKI answers the question of who you are talking to; TLS keeps the conversation private.
+</Callout>
+
+## Anatomy of a digital certificate
+
+A modern certificate follows the X.509 standard, and its important fields are easy to recognise once you know what to look for. The subject identifies who the certificate is for, and for websites the decisive field is the Subject Alternative Name list, which enumerates the domain names the certificate covers, such as example.com and www.example.com. The issuer names the CA that signed it. The validity period gives the not-before and not-after dates; public TLS certificates are now short-lived, typically around ninety days, which limits the damage if a key is compromised and forces automation. The public key itself is included, along with the signature algorithm and the CA's signature over the whole document, so any tampering with the contents invalidates the signature.
+
+Extensions add the fine print. Key usage fields state what the key may be used for, such as digital signatures or key encipherment. Extended key usage narrows that further, for example to server authentication only. Basic constraints mark whether the certificate belongs to a CA that may sign other certificates, and path length limits how deep a chain below it may go. Authority Information Access points tell clients where to check revocation status, and Certificate Transparency extensions embed proof that the certificate has been logged publicly. When a browser rejects a certificate, it is almost always because one of these fields failed a check: the name does not match, the dates have expired, the chain does not lead to a trusted root, or the usage does not permit the purpose at hand.
+
+## Certificate authorities and levels of validation
+
+Certificate authorities sell, or give away, one thing: a signature that browsers trust. Before signing, a CA must validate the applicant, and the rigour of that validation defines the product tiers. Domain Validation, or DV, proves only that the applicant controls the domain, usually by placing a token in DNS or on the website; it can be fully automated, which is how free CAs such as Let's Encrypt issue certificates at enormous scale. Organisation Validation adds checks that a real organisation exists and requested the certificate. Extended Validation applies the strictest identity checks, although browsers no longer display EV certificates with special prominence, so the practical difference for ordinary web browsing has largely faded. For the encryption and the padlock, all three produce the same result; they differ in how much identity assurance stands behind the name.
+
+Behind the scenes, a CA's signing keys are among the most sensitive assets on the internet. Root CA keys are kept offline in hardware security modules, in guarded facilities, and used only rarely to sign intermediate CA certificates. Intermediates do the day-to-day issuing, so if an intermediate is compromised it can be revoked without destroying the root. Browser and operating system vendors maintain root programmes with strict requirements for audits, incident reporting, and security practices, and they have removed CAs that failed to meet them. Trust, in other words, is continuously earned and can be withdrawn, which is exactly what keeps the system honest.
+
+## Chains of trust: from root to website
+
+When you visit a website, the server typically presents not one certificate but a chain. At the bottom is the leaf or end-entity certificate for the domain itself. Above it sits one or more intermediate CA certificates, each signed by the one above. At the top is a root CA certificate, which is self-signed and, crucially, already present in your browser or operating system's trust store. Verification walks the chain upward: the browser checks that the leaf was signed by the intermediate, that the intermediate was signed by its parent, and so on until it reaches a root it trusts. It also checks names, dates, usages, and constraints at every link. If every check passes, the leaf's public key is accepted as belonging to the domain, and the TLS handshake proceeds.
+
+This design balances security and practicality. Roots stay offline and rarely sign directly, intermediates can be rotated or revoked, and websites install only their leaf plus intermediates. A missing intermediate is a common cause of certificate errors, because the browser cannot build a path to a trusted root even though the leaf is valid.
+
+| Element | Role in PKI | Typical lifetime |
+| --- | --- | --- |
+| Root CA certificate | Trust anchor shipped with browsers and operating systems | Years to decades |
+| Intermediate CA certificate | Signs leaf certificates; can be revoked if compromised | Months to years |
+| Leaf certificate | Binds a domain name to a public key | Around 90 days for public TLS |
+| Certificate Transparency log | Public record of issued certificates for auditing | Append-only, permanent |
+| OCSP responder | Answers whether a certificate has been revoked | Real-time responses |
+| CRL | Signed list of revoked certificate serial numbers | Republished periodically |
+
+## Revocation: when trust must be withdrawn early
+
+Certificates are issued for a fixed period, but sometimes trust must end sooner: a private key is stolen, a domain changes hands, or a CA discovers it issued a certificate to the wrong party. Revocation is the mechanism for withdrawing a certificate before it expires, and it has historically been PKI's weakest point. The oldest method is the Certificate Revocation List, a signed list of revoked serial numbers published by the CA. Clients download the list and check whether the presented certificate appears on it. CRLs are simple but can grow large and may be stale between publications.
+
+The Online Certificate Status Protocol, or OCSP, was designed to give fresher answers. The client asks the CA's responder about a specific certificate and receives a signed response stating whether it is good, revoked, or unknown. In practice, live OCSP queries from browsers raised privacy and performance problems, since the CA could observe which sites a user visited, and a slow responder could delay page loads. The modern solution is OCSP stapling: the server periodically obtains a signed, timestamped OCSP response from its CA and attaches, or staples, it to the TLS handshake. The browser gets fresh revocation evidence without contacting the CA itself. Short certificate lifetimes complement all of this: a ninety-day certificate limits how long a compromised key remains useful even if revocation checking fails, which is one reason the industry has steadily shortened validity periods and pushed automation.
+
+<Callout title="Revocation is only useful if clients check" tone="amber">
+A revoked certificate protects nobody if browsers ignore the revocation because the status check timed out. Historically many clients soft-failed, accepting the certificate when revocation status could not be obtained, to avoid breaking the web. Stapling, short lifetimes, and browser-maintained blocklists of revoked certificates exist to close that gap.
+</Callout>
+
+## Certificate Transparency: watching the watchers
+
+The system's deepest risk is a CA, through compromise or coercion, issuing a certificate for a domain to someone who does not own it. Such a certificate would be perfectly valid and could enable undetectable impersonation. Certificate Transparency, or CT, addresses this by requiring CAs to publish every issued certificate to public, append-only logs. Domain owners and security researchers monitor the logs for certificates they did not request, turning silent misissuance into a detectable event. Browsers require proof that a certificate appears in qualified CT logs before trusting it, typically delivered as signed certificate timestamps embedded in the certificate or stapled during the handshake.
+
+CT does not prevent misissuance, but it changes the incentives completely. A rogue certificate becomes evidence, visible to the whole world, and the CA responsible faces removal from root programmes. Several real incidents were discovered and acted upon precisely because the certificates were visible in CT logs. Combined with CAA records, which let domain owners specify in DNS which CAs are permitted to issue for their domains, the ecosystem has moved from blind trust in each CA to verifiable accountability for all of them.
+
+## PKI beyond the web
+
+Although HTTPS is the most visible use, the same machinery appears wherever identity must be bound to a key. Code signing certificates let operating systems verify that software genuinely came from its publisher and has not been altered since signing, and timestamping services prove the signature was made while the certificate was valid. S/MIME certificates sign and encrypt email within organisations. Enterprises run private PKIs to issue certificates to employees, devices, and internal services, enabling mutual TLS where both client and server authenticate with certificates, a pattern now common in service meshes and zero-trust architectures. Document signing, smart cards, and e-passports all rely on certificate chains rooted in authorities that verifiers have agreed to trust. The pattern is constant: a hierarchy of signatures, a trust store, validity periods, and a revocation story.
+
+Operating a private PKI well is mostly lifecycle discipline: generate keys where they will be used, automate issuance and renewal, and track every certificate, owner, and expiry. Manual management guarantees expired certificates and outages.
+
+```bash
+# Inspect a certificate chain with OpenSSL
+openssl s_client -connect example.com:443 -servername example.com -showcerts
+
+# Read the details of a certificate file
+openssl x509 -in certificate.pem -noout -subject -issuer -dates -ext subjectAltName
+
+# Check revocation status via OCSP
+openssl ocsp -issuer intermediate.pem -cert certificate.pem \
+  -url http://ocsp.example-ca.com -resp_text
+
+# Verify a chain against the system trust store
+openssl verify -CAfile chain.pem certificate.pem
+```
+
+## Where PKI fails, and how it is improving
+
+PKI failures fall into a few recurring categories. Operational failures, such as expired certificates or incomplete chains, cause outages but not breaches. Validation failures, where a CA issues to the wrong party, undermine the identity guarantee and are addressed by CT monitoring, CAA records, and stricter baseline requirements. Key compromise, whether of a leaf, an intermediate, or in the worst case a root, demands rapid revocation and, for CAs, possible distrust by browser vendors. Algorithm ageing is slower but relentless: hash functions and key sizes that were adequate decades ago, such as SHA-1 and 1024-bit RSA, have been retired, and the transition to post-quantum signature algorithms is now being planned, with hybrid certificates as a likely bridge.
+
+The trajectory is encouraging: shorter-lived automatically renewed certificates, publicly logged issuance, stapled revocation evidence, and stricter browser rules. PKI depends on audits, transparency, and root programmes willing to remove misbehaving authorities.
+
+<Callout title="The padlock is a statement about identity" tone="green">
+When you see the padlock, the browser is saying it verified a chain of signatures from a trusted root to this exact domain, that the certificate is in date and covers the name you typed, and that it has not been revoked. That is a statement about identity first; the encryption that follows depends on it.
+</Callout>
+
+## Frequently asked questions
+
+### What is the difference between a root CA and an intermediate CA?
+
+A root CA certificate is the trust anchor stored in browsers and operating systems, and its key is kept offline and used rarely. An intermediate CA is signed by the root, or by another intermediate, and does the everyday work of issuing website certificates. If an intermediate is compromised, it can be revoked without replacing the root in every trust store.
+
+### Why do certificates expire so quickly now?
+
+Short lifetimes limit the damage from a stolen private key, reduce reliance on imperfect revocation checking, and force operators to automate renewal, which eliminates a whole class of manual errors. Ninety-day certificates renewed automatically are safer in practice than multi-year certificates renewed by hand, even though expiry sounds like an inconvenience.
+
+### What does OCSP stapling actually do?
+
+The server obtains a signed, timestamped statement from its CA confirming the certificate has not been revoked, and attaches that statement to the TLS handshake. The browser can verify revocation status immediately, without contacting the CA, which improves both speed and privacy compared with the browser querying the CA for every site visited.
+
+### Can a certificate authority read my encrypted traffic?
+
+No. A CA signs certificates; it never sees your session keys or your traffic, and modern TLS uses ephemeral key exchange so even the server's long-term private key cannot decrypt recorded sessions. The risk from a dishonest CA is different: it could issue a fraudulent certificate enabling impersonation, which is why Certificate Transparency logs exist.
+
+### What happens if a root CA is removed from browsers?
+
+Certificates chaining to that root stop being trusted, so websites using them show security warnings until they obtain certificates from another CA. Root programmes have taken this step against authorities that repeatedly broke the rules, and the credible threat of removal is a central part of what keeps CAs careful.
+
+## Try these free tools
+
+These free MeridianParagon tools help you inspect certificates, headers, and domains, and to experiment with the authentication mechanisms PKI supports:
+
+- [SSL Checker](https://meridianparagon.com/ssl-checker) — inspect a site's TLS certificate, issuer, validity dates, and chain configuration.
+- [Basic Auth Header Generator](https://meridianparagon.com/basic-auth-header-generator) — build HTTP Basic authentication headers and compare password-based login with certificate-based identity.
+- [HMAC Generator](https://meridianparagon.com/hmac-generator) — compute keyed message authentication codes and explore how signatures protect integrity.
+- [Redirect Header Checker](https://meridianparagon.com/redirect-header-checker) — trace HTTP redirects and response headers when moving a site to HTTPS.
+- [Domain Age Checker](https://meridianparagon.com/domain-age-checker) — check how long a domain has been registered, a useful signal when assessing a site's trustworthiness.
+
+Public key infrastructure is the quiet agreement that makes secure communication between strangers possible. Certificate authorities vouch for identities, chains of signatures carry that trust from offline roots to individual websites, revocation and transparency mechanisms withdraw or expose trust that has been abused, and browsers enforce the rules at the moment of connection. Understanding those pieces turns the padlock into a specific, checkable claim about who you are talking to.

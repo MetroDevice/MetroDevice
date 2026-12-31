@@ -1,0 +1,116 @@
+import { Callout } from '@/components/Callout';
+
+Plug a laptop into a monitor or a console into a television and, within a second, the two devices have negotiated resolution, refresh rate, colour depth, audio format, copy protection, and sometimes variable refresh and low-latency gaming modes — all over a single cable that also carries sound and control signals. That quiet negotiation is the work of HDMI and DisplayPort, the two dominant display interfaces of the last two decades. They look like simple cables, but each is a small communications system with its own signalling, encoding, bandwidth budget, and feature set, and the differences explain why one port drives a 4K 240 hertz gaming monitor while another tops out far lower, why some cables work at three metres and fail at ten, and why a black screen with sound is a classic symptom of a copy-protection handshake gone wrong. This guide explains how both interfaces work, how their bandwidth numbers are calculated, what DSC compression and HDCP actually do, and how to choose cables and ports that will not limit your display.
+
+![Illustration of HDMI and DisplayPort cables connecting a computer and console to a high-refresh monitor and television, with bandwidth, audio, and copy-protection signals flowing through each link](/images/how-hdmi-and-displayport-work.jpg)
+
+## Two standards, two histories
+
+HDMI, the High-Definition Multimedia Interface, arrived in 2002 from a consortium of consumer-electronics companies. It was designed for living rooms: one cable replacing the tangle of component video and separate audio leads between a DVD player, a receiver, and a television. It inherited much of its electrical design and timing model from DVI, the earlier computer interface, and added embedded audio, consumer control features, and mandatory copy protection for commercial content. Its licensing model includes royalties, and its connector became ubiquitous on televisions, consoles, cameras, and set-top boxes.
+
+DisplayPort came a few years later, in 2006, from VESA, the computer-display standards body. It was designed for computing: higher bandwidth, support for multiple monitors from one port, and a packet-based architecture borrowed from networking rather than a fixed television-style signal. It is royalty-free, dominates on desktop monitors and graphics cards, and its miniaturised form lives inside laptops driving their internal panels as embedded DisplayPort. In practice the two now overlap heavily — most graphics cards offer both, televisions favour HDMI, monitors favour DisplayPort — but their design philosophies still show in their features and limits.
+
+<Callout title="The port version matters more than the cable label" tone="blue">
+A display chain runs at the speed of its weakest link: source port, cable, any adapter or receiver in between, and display port. An HDMI 2.1 television connected to an HDMI 1.4 laptop is an HDMI 1.4 chain no matter how expensive the cable is. Always check the version of both ports before blaming or upgrading the cable.
+</Callout>
+
+## Bandwidth: the number that decides everything
+
+Every display mode is, at heart, a data-rate problem. A 3840 by 2160 image at 60 frames per second, with 8 bits per colour channel, needs roughly 12 gigabits per second of raw pixel data once blanking intervals and encoding overhead are included. Raise the refresh rate to 120 hertz and the requirement doubles. Add 10-bit colour for HDR and it grows again. Each interface version defines a maximum link rate, and that ceiling decides which combinations of resolution, refresh rate, and colour depth are possible.
+
+| Interface version | Maximum bandwidth | Typical ceiling without compression |
+| --- | --- | --- |
+| HDMI 1.4 | 10.2 Gbps | 4K at 30 Hz, or 1080p at 120 Hz |
+| HDMI 2.0 | 18 Gbps | 4K at 60 Hz with 8-bit colour |
+| HDMI 2.1 | 48 Gbps | 4K at 120 Hz, 8K at 60 Hz, variable refresh |
+| DisplayPort 1.2 | 21.6 Gbps | 4K at 60 Hz, multi-monitor daisy chains |
+| DisplayPort 1.4 | 32.4 Gbps | 4K at 120 Hz with DSC, 8K at 30 Hz |
+| DisplayPort 2.1 | 80 Gbps | 4K at 240 Hz, 8K at 120 Hz with DSC |
+
+The headline bandwidth is not all usable for pixels. Signalling encoding consumes a share: HDMI 2.0 and earlier use TMDS encoding that turns every 8 bits into 10, a 20 percent overhead, while HDMI 2.1 moved to Fixed Rate Link with a more efficient 16b/18b code. DisplayPort 1.4 uses 8b/10b encoding, and DisplayPort 2.x moved to 128b/132b, recovering most of that overhead. Colour format is the other lever. Full RGB or 4:4:4 chroma sends complete colour for every pixel, which text rendering needs. Subsampled formats such as 4:2:2 and 4:2:0 share colour information between neighbouring pixels, halving the colour data — a trade that video tolerates well, since human vision is far more sensitive to brightness than colour detail, but that makes coloured text on a desktop look fuzzy. When a display mysteriously drops to 4:2:0 or a lower refresh rate, it is almost always the bandwidth budget forcing a compromise.
+
+## How the signal is carried
+
+Under the hood the two interfaces signal very differently. HDMI up to 2.0 uses TMDS, transition-minimised differential signalling: three data channels carry red, green, and blue pixel data in lockstep with a separate clock channel, streaming continuously in the rhythm of the video timings, including blanking periods inherited from cathode-ray television. HDMI 2.1 kept the connector but replaced the signalling with Fixed Rate Link, which packetises data across up to four lanes at fixed rates up to 12 gigabits per second each, allowing the link to train at the speed the cable can actually sustain.
+
+DisplayPort was packet-based from the start. It uses one, two, or four high-speed lanes, and the source and display perform link training at connection time: they probe how fast each lane can run reliably and settle on the highest stable rate, a process called the handshake you see as a brief black screen when you plug in. Video, audio, and auxiliary data travel as packets with timestamps, so the link does not need to mimic television timings. That architecture enables Multi-Stream Transport, where one DisplayPort output carries several independent display streams that a hub or daisy-chained monitor splits apart — something HDMI fundamentally cannot do. Both interfaces also carry a low-speed side channel: HDMI uses DDC, an I2C bus, and DisplayPort uses its AUX channel. Over that channel the display sends its EDID, a data block describing every resolution, refresh rate, and audio format it supports, which is how your computer knows what modes to offer.
+
+## DSC: visually lossless compression
+
+As resolutions and refresh rates outran cable bandwidth, the industry turned to compression. Display Stream Compression, or DSC, standardised by VESA and adopted by both DisplayPort 1.4 and HDMI 2.1, is a visually lossless codec designed specifically for display links. It compresses each frame in small slices, typically at ratios up to 3 to 1, with extremely low latency — a few lines of pixels rather than whole frames — so gaming responsiveness is unaffected. Visually lossless means the compression is engineered so that trained observers cannot distinguish the result from the original under test conditions; it is not mathematically lossless, but in practice the difference is undetectable on real content.
+
+DSC is what makes modern headline modes possible: 4K at 240 hertz over DisplayPort, 8K televisions over HDMI 2.1, and high-refresh laptop panels over a single USB-C cable. It is negotiated automatically when both ends support it, and it usually just works. The complications arise at the edges: older capture cards, switches, and adapters may not pass DSC, some multi-monitor configurations exhaust the display controller resources DSC needs, and a source may silently fall back to chroma subsampling or a lower refresh rate if DSC negotiation fails. If a monitor advertises a mode that requires DSC and you cannot select it, every device in the chain needs DSC support, not just the endpoints.
+
+<Callout title="DSC is not the same as chroma subsampling" tone="green">
+Chroma subsampling permanently discards colour resolution and visibly softens text. DSC compresses the full RGB image intelligently and preserves text sharpness. Given a choice in your graphics settings between 4:2:0 without DSC and 4:4:4 with DSC, choose DSC — it is the higher-quality option despite the word compression.
+</Callout>
+
+## HDCP: copy protection and the black screen
+
+HDCP, High-bandwidth Digital Content Protection, is the encryption layer that commercial video sources require before they will send protected content such as Blu-ray discs and streaming services. When a source connects, it authenticates the display: the two exchange certificates and keys, verify that the display is a licensed receiver and not on a revocation list, and then encrypt the video stream with a session key so it cannot be intercepted and recorded from the cable. Repeaters such as AV receivers and splitters must authenticate both upstream and downstream and re-encrypt for each output.
+
+HDCP versions matter. HDCP 1.x, used with early HDMI and DisplayPort, has known cryptographic weaknesses and a limit on how many devices can sit in a chain. HDCP 2.2 and later, required for 4K commercial content, strengthened the cryptography and changed the authentication flow. A mismatch — a 4K streaming box demanding HDCP 2.2 connected through an older receiver or capture device that only supports 1.x — produces the classic symptoms: a black screen, a brief flash of picture, audio without video, or content that plays only at reduced resolution. Because authentication repeats whenever the chain changes, flaky cables and marginal signal quality can also trigger repeated re-authentication, seen as periodic dropouts. When troubleshooting, simplifying the chain to a direct connection is the fastest way to separate an HDCP problem from a bandwidth problem.
+
+## Audio, control, and gaming features
+
+Both interfaces embed audio in the video stream, but HDMI built a living-room feature set around it. ARC, the Audio Return Channel, lets a television send sound back down the same HDMI cable to a soundbar or receiver, and eARC in HDMI 2.1 raised that return bandwidth enough for uncompressed multichannel audio and formats such as Dolby TrueHD. CEC, Consumer Electronics Control, lets devices command each other over the cable — turning on a console wakes the television and switches its input — although implementations vary enough between brands that it is famously temperamental. DisplayPort carries audio too and is common for monitor speakers, but it has no equivalent return-channel or control ecosystem.
+
+Gaming features arrived from both directions. Variable refresh rate lets the display match its refresh to the frame rate the source is actually producing, eliminating tearing without the latency of traditional vertical sync: DisplayPort standardised this as Adaptive-Sync, marketed by AMD as FreeSync, while HDMI 2.1 added its own VRR, and Nvidia G-Sync works over both in compatible forms. HDMI 2.1 also added ALLM, which signals a television to switch into its low-latency game mode automatically, and QFT, quick frame transport, which delivers each frame faster to reduce input lag. On the computer side, DisplayPort has long led on raw refresh rates, which is why competitive gaming monitors adopted it first.
+
+## Cables: why they matter and when they do not
+
+A passive copper cable is an analogue component carrying a very fast digital signal, and its job gets harder with length and speed. Higher frequencies attenuate faster, so a cable that carries 1080p flawlessly may fail at 4K 120 hertz, producing sparkles, dropouts, or a link that trains at a lower rate. HDMI cables are certified by category — High Speed for 18 gigabits, Ultra High Speed for the full 48 of HDMI 2.1 — and DisplayPort cables by tiers such as DP40 and DP80 for DisplayPort 2.1 rates. Certification testing matters because the failure mode is marginal: an uncertified cable may work until temperature, bend radius, or a different display pushes it over the edge.
+
+Length limits follow from physics. Passive HDMI cables are reliable to about 3 metres at full 48-gigabit rates and perhaps 5 metres at lower rates; passive DisplayPort is similar, around 2 to 3 metres at its highest speeds. Beyond that, active cables with signal-conditioning electronics, or fibre-optic cables that convert the signal to light, extend reach to tens of metres — with the caveats that active cables are directional, fibre cables usually cannot carry the side-channel features perfectly, and both cost more. Adapters deserve suspicion too: a USB-C to HDMI adapter contains a converter chip with its own version limits, and a cheap one may cap you at HDMI 1.4 rates or lack HDCP 2.2. The practical rule is to buy certified cables of the length you need, no longer, and to suspect the adapter before the display.
+
+You can estimate whether a mode fits a link before buying anything. The calculation multiplies pixels per frame by frames per second and bits per pixel, then adds encoding overhead:
+
+```python
+def required_gbps(width, height, refresh, bits_per_channel=8, channels=3):
+    pixels_per_second = width * height * refresh
+    bits_per_pixel = bits_per_channel * channels
+    raw = pixels_per_second * bits_per_pixel / 1e9
+    # add roughly 15 percent for blanking and encoding overhead
+    return raw * 1.15
+
+print(required_gbps(3840, 2160, 60))    # about 13.7 Gbps: fits HDMI 2.0
+print(required_gbps(3840, 2160, 120))   # about 27.5 Gbps: needs HDMI 2.1 or DP 1.4 with DSC
+print(required_gbps(2560, 1440, 240))   # about 27.2 Gbps: high-refresh gaming territory
+print(required_gbps(7680, 4320, 60))    # about 55 Gbps: beyond HDMI 2.1 without DSC
+```
+
+Real timings vary with blanking standards, which is why reduced-blanking timings exist for computer monitors, but this estimate is close enough to tell you which interface version a mode demands and whether DSC will be involved.
+
+## Frequently asked questions
+
+### Which is better, HDMI or DisplayPort?
+
+Neither is universally better; they are optimised for different worlds. DisplayPort offers higher bandwidth at the top end, multi-monitor daisy chaining, and the highest refresh rates, making it the default for desktop computing. HDMI is universal on televisions and consoles and carries living-room features such as eARC and CEC. For a given display, use whichever port supports the mode you want at full quality.
+
+### Why does my 4K display only offer 30 hertz?
+
+Almost always a bandwidth limit somewhere in the chain: an HDMI 1.4 port, an old cable, a USB-C adapter with a low-rate converter chip, or a receiver in between. Check the version of both ports, try a certified cable connected directly, and confirm the adapter, if any, explicitly supports 4K at 60 hertz or higher.
+
+### Do expensive cables improve picture quality?
+
+No — a digital link either delivers the bits correctly or visibly fails with sparkles and dropouts; there is no gradual quality improvement. What money should buy is certification for the rate you need, sensible length, and decent connectors. Beyond that, a certified cable and a luxury cable produce identical pictures.
+
+### What causes a black screen with sound still playing?
+
+That pattern often points to HDCP authentication failing while audio continues, or to a mode the display accepts for audio but not video. Simplify the chain to a direct connection, check HDCP 2.2 support on every device for 4K content, and try a shorter certified cable, since marginal signals trigger repeated re-authentication.
+
+### Can I run multiple monitors from one DisplayPort output?
+
+Yes, through Multi-Stream Transport: a hub or daisy-chained monitors split one DisplayPort connection into several independent displays, sharing the total bandwidth. The host computer, hub, and monitors must all support MST, and the combined resolution and refresh rates must fit the link budget. HDMI has no equivalent feature.
+
+## Try these free tools
+
+Once your display chain is sorted, these free MeridianParagon tools help you inspect and prepare the video you send through it:
+
+- [Video Info](https://meridianparagon.com/video-info) — check a video file's resolution, frame rate, and codec before matching it to your display's capabilities.
+- [Video Metadata](https://meridianparagon.com/video-metadata) — read the embedded metadata of a video to confirm its dimensions, duration, and encoding details.
+- [Video Resizer](https://meridianparagon.com/video-resizer) — resize video to the exact resolution your monitor or television handles best.
+- [Screen Recorder](https://meridianparagon.com/screen-recorder) — record your screen to capture display behaviour, refresh problems, or dropout symptoms.
+- [Dead Pixel Test](https://meridianparagon.com/dead-pixel-test) — check a new monitor or television panel for dead or stuck pixels across solid colours.
+
+HDMI and DisplayPort reward a little understanding: match the port versions to the mode you want, respect the bandwidth budget, let DSC do its invisible work, keep the HDCP chain clean, and buy certified cables no longer than you need. Do that, and the cable disappears — which is exactly what a display interface is for.
