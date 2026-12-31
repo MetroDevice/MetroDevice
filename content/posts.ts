@@ -159,6 +159,14 @@ import HowGrpcProtobufWork from './posts/how-grpc-and-protobuf-work.mdx';
 import HowLlmTokenizersWork from './posts/how-llm-tokenizers-work-bpe.mdx';
 import HowUefiBootWorks from './posts/how-uefi-boot-process-works.mdx';
 import HowAbTestingWorks from './posts/how-ab-testing-works.mdx';
+import HowServiceMeshesWork from './posts/how-service-meshes-work-istio-envoy.mdx';
+import HowDatabaseShardingWorks from './posts/how-database-sharding-works.mdx';
+import HowFederatedLearningWorks from './posts/how-federated-learning-works.mdx';
+import HowPublicKeyInfrastructureWorks from './posts/how-public-key-infrastructure-works.mdx';
+import HowInvertedIndexesWork from './posts/how-inverted-indexes-work-search.mdx';
+import HowHdmiDisplayPortWork from './posts/how-hdmi-and-displayport-work.mdx';
+import HowSmartphoneSensorsWork from './posts/how-smartphone-sensors-work-imu.mdx';
+import HowEbpfWorks from './posts/how-ebpf-works-linux-kernel.mdx';
 
 export type Category =
   | 'Artificial Intelligence'
@@ -1468,6 +1476,70 @@ export const posts: Post[] = [
     description: 'Randomization, power and MDE, p-values, sequential testing and CUPED: how A/B tests separate real effects from noise.',
     category: 'Web Development', date: '2026-12-31', readTime: 14, author: AUTHOR,
     authorInitials: INITIALS, image: '/images/how-ab-testing-works.jpg', popular: 92, Content: HowAbTestingWorks,
+  },
+  {
+    slug: 'how-service-meshes-work-istio-envoy',
+    tags: ['service mesh','Istio','Envoy','mTLS','microservices'],
+    title: 'How Service Meshes Work: Sidecar Proxies, mTLS, Traffic Splitting and Observability Explained',
+    description: 'Sidecar proxies, Envoy and xDS, mutual TLS workload identity, canary traffic splitting and telemetry: what a service mesh does and what it costs.',
+    category: 'Web Development', date: '2026-12-31', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-service-meshes-work-istio-envoy.jpg', popular: 94, Content: HowServiceMeshesWork,
+  },
+  {
+    slug: 'how-database-sharding-works',
+    tags: ['sharding','shard key','partitioning','scaling','databases'],
+    title: 'How Database Sharding Works: Shard Keys, Hot Partitions, Resharding and Cross-Shard Queries Explained',
+    description: 'Shard key choice, range vs hash vs directory routing, hot partitions, resharding and cross-shard joins: how databases scale horizontally by splitting data.',
+    category: 'Data & Databases', date: '2026-12-31', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-database-sharding-works.jpg', popular: 93, Content: HowDatabaseShardingWorks,
+  },
+  {
+    slug: 'how-federated-learning-works',
+    tags: ['federated learning','on-device AI','privacy','FedAvg'],
+    title: 'How Federated Learning Works: Training AI on Devices Without Collecting Your Data Explained',
+    description: 'FedAvg rounds, secure aggregation, differential privacy and non-IID data: how models learn from phones without raw data ever leaving the device.',
+    category: 'Artificial Intelligence', date: '2026-12-31', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-federated-learning-works.jpg', popular: 95, Content: HowFederatedLearningWorks,
+  },
+  {
+    slug: 'how-public-key-infrastructure-works',
+    tags: ['PKI','certificate authority','OCSP','revocation','TLS'],
+    title: 'How Public Key Infrastructure Works: Certificate Authorities, Chains of Trust, OCSP and Revocation Explained',
+    description: 'Root and intermediate CAs, chain building, CRLs, OCSP stapling, CT logs and automated issuance: the trust system behind every HTTPS padlock.',
+    category: 'Cybersecurity', date: '2026-12-31', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-public-key-infrastructure-works.jpg', popular: 94, Content: HowPublicKeyInfrastructureWorks,
+  },
+  {
+    slug: 'how-inverted-indexes-work-search',
+    tags: ['inverted index','BM25','TF-IDF','search','postings'],
+    title: 'How Inverted Indexes Work: Postings Lists, TF-IDF, BM25 and the Engine Inside Every Search Box Explained',
+    description: 'Analysis, postings lists, compression, skip pointers and BM25 ranking: the data structure that makes full-text search feel instant.',
+    category: 'Data & Databases', date: '2026-12-31', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-inverted-indexes-work-search.jpg', popular: 92, Content: HowInvertedIndexesWork,
+  },
+  {
+    slug: 'how-hdmi-and-displayport-work',
+    tags: ['HDMI','DisplayPort','DSC','HDCP','bandwidth'],
+    title: 'How HDMI and DisplayPort Work: Bandwidth, DSC Compression, HDCP and Why Cables Matter Explained',
+    description: 'TMDS vs FRL, packetised DisplayPort, EDID handshakes, DSC compression, HDCP and cable certification: why the same port can behave so differently.',
+    category: 'Systems & Hardware', date: '2026-12-31', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-hdmi-and-displayport-work.jpg', popular: 91, Content: HowHdmiDisplayPortWork,
+  },
+  {
+    slug: 'how-smartphone-sensors-work-imu',
+    tags: ['accelerometer','gyroscope','magnetometer','sensor fusion','IMU'],
+    title: 'How Smartphone Sensors Work: Accelerometers, Gyroscopes, Magnetometers and Sensor Fusion Explained',
+    description: 'MEMS accelerometers and gyroscopes, magnetometer calibration, Kalman filtering and step counting: how your phone knows how it is moving.',
+    category: 'Systems & Hardware', date: '2026-12-31', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-smartphone-sensors-work-imu.jpg', popular: 93, Content: HowSmartphoneSensorsWork,
+  },
+  {
+    slug: 'how-ebpf-works-linux-kernel',
+    tags: ['eBPF','Linux kernel','verifier','observability','bpftrace'],
+    title: 'How eBPF Works: Programmable Kernel Hooks, Verifier Safety, Maps and Observability Explained',
+    description: 'Verifier proofs, JIT compilation, maps, kprobes, tracepoints and XDP: running safe sandboxed programs inside the Linux kernel.',
+    category: 'Programming', date: '2026-12-31', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-ebpf-works-linux-kernel.jpg', popular: 94, Content: HowEbpfWorks,
   },
 ];
 
