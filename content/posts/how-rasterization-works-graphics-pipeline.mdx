@@ -1,0 +1,160 @@
+import { Callout } from '@/components/Callout';
+
+Every game, map, design tool, and 3D viewer on your screen is drawing the same basic trick tens of times per second: turning a scene described as points, triangles, textures, and lights into a grid of colored pixels. The dominant method for doing this, used by virtually every GPU in phones, laptops, consoles, and workstations, is rasterization. It is fast, it is predictable, and it is the reason real-time 3D graphics exists at all. Yet rasterization is also widely misunderstood, partly because modern graphics APIs hide it behind shaders and partly because ray tracing gets most of the publicity. This guide explains how rasterization works end to end: how scene geometry becomes vertices, what vertex shaders do, how clipping and the perspective divide place triangles on screen, how the rasterizer decides which pixels a triangle covers, how barycentric interpolation carries color and texture coordinates across a surface, what fragment shaders compute, how the depth buffer resolves visibility, how blending and anti-aliasing clean up edges, and how forward and deferred rendering organize the whole process. By the end, the path from a triangle in a model file to a pixel in the framebuffer should feel like a pipeline you can reason about, debug, and optimize.
+
+![Diagram of triangles being rasterized into pixels through a graphics pipeline](/images/how-rasterization-works-graphics-pipeline.jpg)
+
+## The scene: geometry made of triangles
+
+A 3D scene is, at bottom, a collection of surfaces, and graphics hardware represents surfaces as meshes of triangles. Triangles are the universal primitive for good reasons. Three points always lie in a single plane, so a triangle is always flat. A triangle is always convex, so testing whether a point is inside it is simple and fast. Any polygon can be split into triangles, and curved surfaces can be approximated by many small triangles, an approximation that gets better as meshes get denser. Characters, buildings, terrain, and vehicles in a game are all triangle meshes, sometimes with millions of triangles per frame, each defined by three vertices.
+
+A vertex is more than a position. Alongside its coordinates in model space, a vertex typically carries a normal vector describing which way the surface faces, texture coordinates called UVs that say where it sits in a texture image, sometimes a color, and in skinned animation, bone weights that say how joints pull it. These attributes are the raw material the pipeline interpolates across each triangle. Meshes are stored in buffers on the GPU, and an index buffer lists vertices in groups of three to form triangles, allowing shared vertices to be stored once. Everything that follows is about transforming these vertices into screen space and then filling the pixels between them.
+
+## Coordinate spaces and the vertex shader
+
+Before anything can be drawn, positions must travel through a series of coordinate spaces. A model is authored in its own local space. A model matrix places it in the world, applying translation, rotation, and scale. A view matrix re-expresses the world relative to the camera, so the camera sits at the origin looking down an axis. A projection matrix then encodes the camera lens: for perspective projection, it sets up the frustum, the truncated pyramid of visible space, and prepares coordinates so that distant objects will appear smaller. Multiplying these matrices together gives a single transform from model space to clip space, and applying it to every vertex is the first programmable stage of the pipeline.
+
+That stage is the vertex shader, a small program that runs once per vertex on the GPU, massively in parallel. Its mandatory job is to output the vertex position in clip space. Its optional jobs are everything else per-vertex: passing normals, UVs, and colors onward, computing lighting approximations, displacing vertices for waves or cloth, blending bones for animation, and generating data the fragment stage will need. Vertex shaders cannot create or destroy vertices in the basic pipeline, and each invocation sees only one vertex, which makes them fast but also means per-vertex work is a poor place for effects that vary across a surface. Lighting computed per vertex and interpolated, the classic Gouraud shading, looks faceted on large triangles precisely because the interior never gets its own calculation. Modern pipelines therefore push most visual work to the fragment stage and keep vertex shaders lean.
+
+<Callout title="Why triangles, always" tone="blue">
+Triangles are flat, convex, and easy to test points against, and any surface can be approximated by enough of them. GPUs are essentially machines for processing triangles at extraordinary speed, and every stage of the pipeline is shaped by that choice.
+</Callout>
+
+## Clipping, perspective divide, and the viewport
+
+Clip space is a homogeneous coordinate system with four components, usually written x, y, z, and w. The w component carries the perspective information. Before dividing by w, the hardware clips triangles against the frustum boundaries: geometry behind the camera or far outside the view is cut away, and triangles that straddle a boundary are sliced into smaller triangles that lie inside. Clipping prevents a classic disaster where a vertex behind the camera, after division, wraps around and smears a huge triangle across the screen. It also guarantees that the rasterizer only ever sees triangles that are at least partly visible, although fine-grained culling earlier in the pipeline, such as frustum culling of whole objects and backface culling of triangles facing away, usually removes most invisible work before it reaches this point.
+
+After clipping comes the perspective divide: x, y, and z are each divided by w, producing normalized device coordinates, a cube where visible x and y run from negative one to positive one and depth runs across a standard range. This division is where perspective foreshortening actually happens, because w grows with distance, so distant vertices are pulled toward the center of the screen and objects shrink with depth. Finally, the viewport transform maps normalized coordinates to actual pixel coordinates in the framebuffer, scaling by the render target size and flipping the y axis if the API requires it. At this point each triangle is a set of three points in pixel space with a depth at each corner, plus interpolated attributes waiting to be carried across. The 3D problem has become a 2D problem, and that is exactly where rasterization begins.
+
+## Triangle setup and the rasterizer
+
+Rasterization proper is the conversion of a continuous geometric shape into discrete samples. For each triangle, the hardware performs triangle setup, computing the equations of the three edges. A common formulation uses edge functions: for each edge, a linear function of pixel position that is positive on one side of the edge, negative on the other, and zero exactly on the line. A pixel center is inside the triangle when all three edge functions agree in sign. This test is beautifully suited to hardware because edge functions change by a constant amount from one pixel to the next, so coverage for a whole block of pixels can be evaluated with incremental arithmetic, and modern GPUs process pixels in tiles and quads, rejecting empty regions quickly with hierarchical tests before testing individual pixels.
+
+The rasterizer walks the triangle's bounding box, or the tiles it overlaps, and emits a fragment for every covered sample. A fragment is best understood as a candidate pixel: it has a screen position, an interpolated depth, and interpolated attributes, but it is not yet a pixel in the framebuffer, because it still must pass depth and stencil tests and be shaded. Distinguishing fragments from pixels matters for performance reasoning. A scene can generate far more fragments than there are pixels, when many triangles overlap on screen, a condition called overdraw, and every one of those fragments may run an expensive shader before being discarded. Much of real-time graphics optimization, from front-to-back sorting to depth prepasses, is about reducing wasted fragments.
+
+Coverage rules decide the fiddly cases: pixels exactly on an edge, shared edges between adjacent triangles, and the top-left rule that APIs use to guarantee each shared-edge pixel is covered exactly once, avoiding both cracks and double-drawn seams. These details sound pedantic until you see a one-pixel gap between two triangles that were supposed to share an edge, at which point they become the whole job. The rasterizer also handles conservative rasterization modes used by some algorithms, where any pixel touched by a triangle counts as covered, and variable rate shading, where one fragment shades a block of pixels to save work in areas where detail is low.
+
+## Barycentric interpolation: carrying attributes across a triangle
+
+Knowing which pixels a triangle covers is only half the job. Each fragment also needs values for the attributes that were defined at the vertices: texture coordinates, normals, colors, world position, and anything else the vertex shader passed along. The tool for this is barycentric coordinates. Any point inside a triangle can be expressed as a weighted blend of the three corners, with weights that sum to one and grow as the point approaches each corner. The edge functions from the rasterizer naturally produce these weights, and interpolating an attribute is then just the weighted sum of its vertex values.
+
+There is a catch, and it is one of the most important details in the pipeline: interpolation must be perspective-correct. Attributes vary linearly across the surface in 3D, but after the perspective divide, screen-space positions are a nonlinear projection of that surface, so naively blending attributes by screen-space weights makes textures swim and warp, an artifact painfully visible in early 3D games. The fix is to interpolate attributes divided by w, interpolate one over w separately, and divide at each fragment, which recovers the correct value on the original surface. GPUs do this automatically for varyings, which is why texture mapping looks stable as you move. The same machinery interpolates depth, although depth after projection has special properties that let hardware interpolate it directly and test it early, a fact the depth buffer section will use.
+
+## The fragment shader: where pixels get their color
+
+Each fragment that survives early tests runs the fragment shader, also called the pixel shader, a program executed once per fragment, again massively in parallel. This is where most of the visual richness is decided. A typical fragment shader samples textures using the interpolated UVs, reads a normal map to perturb the surface direction, evaluates a lighting model with the interpolated normal, view direction, and light positions, applies shadows, fog, and tone mapping inputs, and outputs a color. Physically based rendering workflows pack material properties such as base color, roughness, and metalness into textures and evaluate a microfacet BRDF, a function describing how the surface reflects light, for each light affecting the fragment.
+
+Texture sampling deserves a note because it interacts with rasterization directly. To choose the right mip level, the prefiltered smaller versions of a texture, the hardware needs to know how fast UV coordinates change between neighboring pixels. GPUs therefore run fragment shaders in two-by-two quads and compute derivatives of interpolated values across the quad. This is why fragment shaders effectively execute for groups of four even at triangle edges, why derivative instructions exist in shader languages, and why discarding fragments or using dynamic branching can have surprising performance and correctness effects on texture filtering. Anisotropic filtering further improves textures viewed at grazing angles, sampling along the elongated footprint a pixel covers on the surface.
+
+A simplified fragment shader in GLSL shows the shape of the stage: interpolated inputs arrive as varyings, textures are sampled, a diffuse lighting term is computed, and a color is written out.
+
+```glsl
+// Vertex shader output, interpolated across the triangle
+in vec2 vUv;
+in vec3 vNormal;
+in vec3 vWorldPos;
+
+uniform sampler2D uAlbedo;
+uniform vec3 uLightDir;
+uniform vec3 uLightColor;
+
+out vec4 fragColor;
+
+void main() {
+    vec3 albedo = texture(uAlbedo, vUv).rgb;
+    vec3 n = normalize(vNormal);
+    float diffuse = max(dot(n, normalize(uLightDir)), 0.0);
+    vec3 color = albedo * uLightColor * diffuse;
+    fragColor = vec4(color, 1.0);
+}
+```
+
+## The depth buffer and visibility
+
+Rasterization draws triangles in whatever order the application submits them, so something must ensure nearer surfaces win over farther ones. That something is the depth buffer, also called the z-buffer: a per-pixel store of the closest depth seen so far. When a fragment arrives, its interpolated depth is compared with the stored value. If it is closer, it passes, its color is written, and the buffer updates to its depth. If it is farther, it is discarded. This simple mechanism, invented in the 1970s, is what makes rasterization practical, because it resolves visibility per pixel without sorting geometry, at the cost of storing one depth value per pixel and testing every fragment.
+
+Depth precision is the perennial gotcha. After perspective projection, depth values are distributed nonlinearly, with far more precision near the camera than far away, which is usually desirable but means distant overlapping surfaces can fight for the same depth value, flickering as the camera moves. This artifact is z-fighting, familiar from decals on walls and overlapping road markings in games. Remedies include tightening the near and far planes to the scene, using a 24-bit or 32-bit floating point depth buffer, offsetting decal depth with polygon offset, and using reversed depth, where the mapping is flipped so floating point precision is spent where it helps most. Modern engines treat reversed depth as standard practice.
+
+Hardware also performs early depth testing, checking depth before running the fragment shader when the shader does not modify depth or discard fragments, so occluded fragments never pay shading cost. Drawing opaque objects roughly front to back maximizes these rejections. A depth prepass, rendering depth only first and then shading with an equality test, trades extra vertex work for guaranteed minimal fragment shading, which pays off when fragment shaders are expensive and overdraw is high. The stencil buffer, a small per-pixel integer store tested and updated alongside depth, supports effects such as shadow volumes, portals, outlines, and masked reflections.
+
+## Blending, transparency, and output
+
+Not every fragment simply replaces the pixel. With blending enabled, the fragment color is combined with the existing framebuffer color using configurable factors, which is how transparency, particles, glows, and user interface elements composite over the scene. Alpha blending mixes foreground and background by the fragment's opacity. Additive blending adds light, suiting fire and energy effects. The catch is ordering: blending is not commutative, so transparent objects must be drawn back to front for correct results, and they generally do not write depth, or they would incorrectly occlude each other. Sorting transparent objects per object rather than per triangle causes artifacts when transparent surfaces intersect, which is why games often avoid large intersecting transparent geometry or use order-independent transparency techniques.
+
+The final steps write color into the render target, possibly in high dynamic range for later tone mapping, and the completed frame is presented to the display. Double and triple buffering hide the drawing process so the viewer never sees a half-finished frame, at the cost of a little latency. Everything in this pipeline, from vertex transform to presented pixel, happens in a few milliseconds on modern hardware, repeated sixty or more times per second, which remains one of the quiet marvels of computing.
+
+<Callout title="Fragments are not pixels" tone="amber">
+The rasterizer emits fragments, candidate pixels that still face depth tests and shading. Overlapping geometry creates overdraw, where many fragments compete for one pixel. Reducing overdraw, through sorting, culling, and depth prepasses, is often the fastest performance win in a rasterized scene.
+</Callout>
+
+## Anti-aliasing: MSAA and friends
+
+Rasterization samples geometry at pixel centers, and sampling a hard edge at discrete points produces aliasing: jagged stair-steps on diagonal edges, shimmering on thin geometry, and moiré patterns on detailed textures. Anti-aliasing techniques fight these artifacts in different ways. Supersampling renders at a higher resolution and downsamples, which is simple and effective but multiplies cost. Multisample anti-aliasing, MSAA, is the rasterizer's own answer: coverage and depth are tested at several sample points within each pixel, while the fragment shader still runs once per pixel, and the samples are averaged at resolve time. MSAA smooths geometry edges efficiently, which is why it dominated for years, but it does not anti-alias shading detail inside triangles, such as specular sparkle, and it interacts awkwardly with deferred rendering, where resolving sample data is expensive.
+
+Modern real-time rendering often uses temporal anti-aliasing, TAA, which jitters the camera by subpixel amounts each frame and accumulates history from previous frames, reprojected using motion vectors. TAA smooths edges and shading alike at low cost, but can ghost or blur when history is wrong, and its quality depends heavily on careful implementation. Post-process methods such as FXAA blur edges detected in the final image, cheap but soft. Upscaling techniques, including temporal upscalers that render at lower resolution and reconstruct detail using history and depth, blur the line between anti-aliasing and resolution itself. The common thread is that aliasing is a sampling problem, and every technique is a strategy for getting more or better samples per pixel within a frame budget.
+
+| Technique | What it samples | Strengths | Weaknesses |
+| --- | --- | --- | --- |
+| Supersampling | Everything, at higher resolution | Simple, fixes all aliasing | Very expensive |
+| MSAA | Coverage and depth at multiple points | Efficient edge smoothing | No shading anti-aliasing, costly with deferred |
+| FXAA | Final image edges | Cheap, works anywhere | Blurs detail |
+| TAA | History across jittered frames | Smooths edges and shading | Ghosting, needs motion vectors |
+| Temporal upscaling | Lower resolution plus history | Big performance gains | Reconstruction artifacts |
+
+## Forward versus deferred rendering
+
+The pipeline described so far shades each fragment as its triangle is drawn. That organization is forward rendering: for each object, for each light, shade. Forward rendering handles transparency, MSAA, and varied materials naturally, and it is what most mobile and stylized renderers use. Its weakness is light count. If a scene has hundreds of lights, forward shading either evaluates all of them for every fragment, most contributing nothing, or restricts each object to a few lights, which artists feel immediately.
+
+Deferred rendering splits the work. First, geometry is rasterized into a set of buffers collectively called the G-buffer, storing per-pixel surface properties: albedo, normal, roughness, depth, and material identifiers. Then a lighting pass runs as a full-screen operation, reading the G-buffer and computing lighting once per visible pixel, regardless of how much overdraw the geometry pass had. Lights become cheap to add, because each light can be drawn as a volume affecting only the pixels it covers. The costs are memory bandwidth for the G-buffer, difficulty with MSAA and transparency, which usually fall back to a forward pass, and a single material model that must fit in the buffer layout. Many engines use hybrid or clustered approaches: clustered forward and Forward Plus divide the screen and depth into clusters, assign lights to clusters, and shade in a forward pass with short per-cluster light lists, getting most of deferred's light scalability with forward's flexibility.
+
+| Approach | When lighting is computed | Light scalability | Transparency and MSAA | Main cost |
+| --- | --- | --- | --- | --- |
+| Forward | During geometry drawing | Poor without clustering | Natural | Shading occluded fragments |
+| Deferred | After geometry, from G-buffer | Excellent | Awkward, needs extra passes | G-buffer memory bandwidth |
+| Clustered forward | During drawing, per cluster light list | Very good | Natural | Cluster building complexity |
+
+## Rasterization versus ray tracing
+
+Ray tracing takes the opposite approach to visibility: instead of projecting triangles onto pixels, it casts rays from the camera through pixels into the scene and finds what they hit, then spawns further rays for shadows, reflections, and refraction. This models light transport far more directly, so reflections, soft shadows, and global illumination emerge from the algorithm rather than being faked with maps and probes. The cost is that finding ray-triangle intersections for millions of rays requires acceleration structures, typically bounding volume hierarchies, and even with dedicated hardware, fully ray-traced rendering at high frame rates remains demanding. Rasterization, by contrast, exploits coherence: neighboring pixels usually belong to the same triangle, attributes interpolate cheaply, and the depth buffer resolves visibility without searching the scene.
+
+In practice, modern rendering is hybrid. Rasterization draws the primary view, because it is unbeatable at turning triangles into visible surfaces, while ray tracing handles selected effects such as reflections, shadows, or ambient occlusion where its quality justifies the cost, often at reduced resolution with denoising. Understanding rasterization is therefore not a historical exercise. It is the foundation every frame still stands on, and the vocabulary of vertices, fragments, depth, and blending remains the language in which graphics programmers think, whether or not rays join the frame.
+
+<Callout title="The pipeline in one breath" tone="green">
+Vertices are transformed by the vertex shader, clipped, divided by w, and mapped to pixels. The rasterizer finds covered samples and interpolates attributes with barycentric weights. Fragment shaders color the survivors, the depth buffer keeps the nearest, blending composites transparency, and anti-aliasing cleans up the sampling. Every stage exists to turn triangles into pixels as fast as possible.
+</Callout>
+
+## Frequently asked questions
+
+### What is the difference between a fragment and a pixel?
+
+A fragment is a candidate produced by the rasterizer for a covered sample, carrying position, depth, and interpolated attributes. It becomes part of the final pixel only if it passes depth and stencil tests and its shaded color is written or blended into the framebuffer. Overlapping triangles generate many fragments per pixel, which is why overdraw is a central performance concern.
+
+### Why does everything become triangles?
+
+Triangles are always flat and convex, so coverage tests are simple, interpolation is well defined, and hardware can process them extremely fast. Any polygon can be triangulated, and curved surfaces are approximated by dense triangle meshes. Other primitives such as lines and points exist, but triangles carry essentially all real-time 3D rendering.
+
+### What causes z-fighting and how is it fixed?
+
+Z-fighting happens when two surfaces are so close in depth that the depth buffer cannot reliably tell which is nearer, so pixels flicker between them as the camera moves. Fixes include moving the near plane farther out, tightening the far plane, using floating point depth with reversed depth mapping, and applying polygon offset to decals. The root cause is limited depth precision, concentrated near the camera by perspective projection.
+
+### Why do textures warp without perspective-correct interpolation?
+
+Because screen space is a nonlinear projection of the 3D surface. Blending texture coordinates by screen-space barycentric weights assumes linear variation across the projected triangle, which is false under perspective, so textures appear to swim. Interpolating attributes divided by w and dividing per fragment restores the correct values, and GPUs do this automatically for varyings.
+
+### What is the difference between forward and deferred rendering?
+
+Forward rendering shades fragments as geometry is drawn, which handles transparency and MSAA naturally but scales poorly with many lights. Deferred rendering first stores surface properties in a G-buffer, then lights each visible pixel once, making many lights cheap at the cost of memory bandwidth and awkward transparency. Clustered forward combines ideas from both and is common in modern engines.
+
+### Is ray tracing replacing rasterization?
+
+Not in real-time graphics. Ray tracing models reflections, shadows, and global illumination more directly, but it is far more expensive per pixel. Current hardware and engines use hybrid rendering: rasterization for the primary view and ray tracing for selected effects, usually with denoising. Rasterization remains the foundation of every frame.
+
+## Try these free tools
+
+- [Gradient Maker](https://meridianparagon.com/gradient-maker) — blend colors smoothly across a surface, a small taste of the interpolation rasterizers do per pixel.
+- [Box Shadow Generator](https://meridianparagon.com/box-shadow-generator) — design soft shadows in CSS and see how blurred edges change perceived depth.
+- [CSS Animation Generator](https://meridianparagon.com/css-animation-generator) — build keyframe animations and watch geometry move through the same pipeline every frame.
+- [SVG Optimizer](https://meridianparagon.com/svg-optimizer) — shrink vector artwork made of shapes and paths before it is rasterized for display.
+- [Color Converter](https://meridianparagon.com/color-converter) — convert between color formats, useful when moving shader output values into web design.
+
+Rasterization endures because it matches the hardware and the problem: triangles in, pixels out, with coherence exploited at every step. Once you see the pipeline clearly, graphics stops being magic. A faceted highlight means lighting was computed per vertex. A flickering decal means depth precision ran out. A shimmering fence means aliasing needs more samples. Each artifact points back to a stage, and each stage can be reasoned about, measured, and tuned. That is the real value of learning how rasterization works: not memorizing API calls, but understanding the machine that turns geometry into light on a screen, sixty times a second, without ever breaking a sweat.

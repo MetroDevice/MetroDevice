@@ -1,0 +1,161 @@
+import { Callout } from '@/components/Callout';
+
+In the mid 1990s, JavaScript was a toy language for making buttons change color, and Java applets were mocked for being slow. Today, the same languages run spreadsheet engines, video editors, three dimensional games, and server workloads that handle millions of requests, often within a small factor of hand written C. The transformation did not come from faster hardware alone, and it did not come from programmers suddenly writing better code. It came from just in time compilation, usually shortened to JIT compilation: a technique where a program starts running in a simple, slow form, watches itself execute, discovers which parts actually matter, and then compiles those hot parts into highly optimized machine code while the program is still running. A JIT compiler is therefore both a compiler and a profiler, and its defining trick is speculation. It bets on how your program will behave in the future based on how it has behaved so far, generates code that is fast if the bet is right, and keeps a safety net ready for the moment the bet turns out wrong. This guide explains how JIT compilation works from first principles: interpreters, bytecode, and ahead of time compilation, hot spot detection, tiered compilation in engines such as V8 and the Java Virtual Machine, speculative optimization and inline caches, deoptimization when assumptions break, warmup behavior, code caches, platform restrictions such as those on iOS, and how WebAssembly offers a contrasting answer to the same problem.
+
+![Diagram of a JIT compiler turning hot bytecode paths into optimized machine code](/images/how-jit-compilation-works.jpg)
+
+## Three ways to run a program: interpret, compile ahead of time, or compile just in time
+
+Every programming language implementation must somehow turn source code into actions the processor can perform. The oldest approach is interpretation. An interpreter reads the program, or a compact intermediate form of it, and performs each operation step by step: load this value, add those numbers, call that function, jump back to the top of the loop. Interpretation starts instantly, uses little memory, and is relatively simple to build correctly, which is why almost every language runtime contains an interpreter. Its weakness is overhead. For every tiny operation the program performs, the interpreter must fetch the instruction, decode what it means, dispatch to the right handler, and update its own bookkeeping. That dispatch cost can easily exceed the cost of the operation itself, so interpreted code often runs ten to one hundred times slower than native code for computation heavy loops.
+
+The second approach is ahead of time compilation, shortened to AOT. A compiler translates the whole program into machine code before it ever runs, as with C, C plus plus, Rust, and Go. The result starts fast, runs at full speed from the first instruction, and can be analyzed as a whole. The costs are paid elsewhere: compilation can be slow, the binary is tied to one processor architecture and operating system, and the compiler must make decisions without knowing how the program will actually be used. For a dynamically typed language such as JavaScript or Python, ahead of time compilation faces a deeper problem. When the compiler sees an expression that adds two values, it cannot know whether those values will be integers, floating point numbers, strings, or objects with custom behavior, because the language allows any of them and the answer depends on data that only exists at runtime. An ahead of time compiler must therefore emit cautious, general code that checks types constantly, surrendering much of the speed that native code promised.
+
+JIT compilation is the third path, and it tries to keep the strengths of both. The program begins in an interpreter or a lightly compiled form, so startup is fast and every language feature works. While it runs, the runtime gathers evidence about real behavior: which functions execute constantly, what types flow through each operation, which branches are taken, and which objects share the same shape. When a piece of code proves hot, meaning it runs often enough that optimizing it will pay for the cost of compilation, a JIT compiler translates it into machine code specialized for the behavior observed so far. Because the compiler sees actual types and actual call targets, it can generate code far more aggressive than an ahead of time compiler safely could. The price is complexity, memory for generated code, a warmup period before peak speed, and the need to recover gracefully when the future stops resembling the past.
+
+| Approach | Startup | Peak speed | Memory use | Knows runtime types |
+| --- | --- | --- | --- | --- |
+| Interpreter | Immediate | Slow | Low | Yes, but pays per operation |
+| Ahead of time compiler | Immediate | Fast, general code | Binary on disk | No, must guess or check |
+| JIT compiler | Fast, then warms up | Fastest for dynamic code | Higher, code cache | Yes, from profiling |
+
+## Bytecode: the compact middle ground
+
+Most JIT systems do not interpret or compile source text directly. Source code is first translated into bytecode, a compact sequence of instructions for an imaginary stack or register machine. Bytecode is easier and faster to execute than parsing source repeatedly, it is portable across processors, and it preserves the structure of the program in a form compilers can analyze. Java compiles source to JVM bytecode stored in class files. Python compiles modules to bytecode cached in pyc files. JavaScript engines parse source and generate bytecode in memory when a script loads. In each case, bytecode instructions are simple and generic: load a variable, store a property, add two values, call a function, return. The generic nature is deliberate. A single add instruction must handle integers, floats, strings, and objects, because the language semantics demand it.
+
+Executing bytecode in an interpreter is already a large improvement over walking a syntax tree, but the fundamental overhead remains. Modern interpreters reduce that overhead with clever dispatch techniques, such as threaded code, where each bytecode handler jumps directly to the next handler, and with specialized instruction variants. V8, the JavaScript engine in Chrome and Node.js, uses an interpreter called Ignition that executes register based bytecode, and Python 3.11 and later use an adaptive specializing interpreter that rewrites instructions into faster specialized forms as it learns the types involved. Even so, interpretation is the floor, not the ceiling. Its real job in a JIT system is twofold: run code correctly from the first moment, and collect the profiling data that will let the compiler do something smarter later.
+
+<Callout title="Why dynamic languages need speculation" tone="blue">
+A static compiler must prove things about your program before it runs. A JIT compiler instead observes what actually happens, assumes it will keep happening, and generates fast code guarded by cheap checks. Speculation is what lets a dynamic language approach native speed without giving up its flexibility.
+</Callout>
+
+## Profiling and hot spots: finding the code that matters
+
+Compiling everything to optimized machine code would waste time and memory, because most code in a typical program runs rarely or never. Error handling paths, initialization code, and rarely used features do not deserve expensive optimization. JIT runtimes therefore profile execution and optimize selectively, a strategy often summarized by the observation that programs spend most of their time in a small fraction of their code. The mechanisms vary. Method invocation counters count how many times a function is called. Back edge counters count how many times a loop jumps back to its start, catching long running loops inside functions that were only called once. Sampling profilers periodically interrupt the program and record where it is executing. Type feedback vectors record, for each operation site, what types and object shapes have been seen there.
+
+When a counter crosses a threshold, the runtime schedules compilation, often on a background thread so the program keeps running in the interpreter or in a lower tier while optimized code is prepared. Thresholds are tuned carefully. Compile too eagerly and startup suffers, memory bloats, and the compiler optimizes based on too little evidence, leading to wrong guesses and expensive deoptimizations later. Compile too late and the program spends its life in slow code. Server workloads that run for hours favor patient, aggressive optimization, while short lived command line tools and web pages that must feel instant favor quick, cheap compilation. This tension explains why the same engine can be tuned very differently for a browser tab and for a long running Node.js service.
+
+## Tiered compilation: baseline first, optimizing later
+
+Modern engines rarely have a single JIT compiler. They have tiers, like gears in a car, and code moves up through them as it gets hotter. V8 illustrates the pattern clearly. Ignition interprets bytecode and collects feedback. Sparkplug is a baseline compiler that translates bytecode to machine code almost mechanically, with minimal analysis, producing code that is faster than interpretation mainly because it removes dispatch overhead. Maglev is a mid tier optimizing compiler that uses feedback to generate better code quickly. TurboFan is the top tier optimizing compiler, performing deep analysis, inlining, and advanced optimizations for the hottest code, at the highest compile time cost. A function might start in Ignition, move to Sparkplug after a few calls, reach Maglev when it proves warm, and finally be compiled by TurboFan when it dominates execution.
+
+The Java Virtual Machine uses a similar design called tiered compilation. The HotSpot virtual machine has two JIT compilers: C1, a fast client compiler that produces decent code quickly and gathers profiling data, and C2, a slower server compiler that performs aggressive optimizations for peak throughput. Code typically progresses from interpretation through C1 tiers with increasing profiling, then to C2 for the final optimized form. .NET, PyPy, LuaJIT, and the JavaScriptCore engine in Safari all implement variations on the same theme. Tiering exists because no single compiler can be both fast to run and brilliant in its output. Cheap tiers cover the broad middle of warm code and buy time and data; expensive tiers spend that time where it matters most.
+
+| Engine | Interpreter | Baseline or mid tier | Top optimizing tier |
+| --- | --- | --- | --- |
+| V8 (Chrome, Node.js) | Ignition | Sparkplug, then Maglev | TurboFan |
+| JVM HotSpot | Template interpreter | C1 client compiler | C2 server compiler |
+| JavaScriptCore (Safari) | LLInt | Baseline JIT, then DFG | FTL |
+| PyPy | Interpreter with tracing | Tracing JIT | Same tracing JIT, optimized traces |
+
+Two families of JIT design hide inside these tiers. Method based JITs, used by the JVM and V8, compile whole functions at a time. Tracing JITs, pioneered by LuaJIT and PyPy, record the actual path taken through loops, including branches, and compile that linear trace, which naturally specializes for the common path and exits to the interpreter when reality diverges. Both approaches rely on the same core bargain: observe, speculate, guard, and recover.
+
+
+## Speculative optimization: betting on observed behavior
+
+The heart of a modern JIT is speculative optimization. Suppose profiling shows that a particular add operation has only ever seen small integers. The optimizing compiler can emit a single machine instruction that adds two integers, preceded by a cheap guard check that both operands really are small integers. If the guard passes, which it almost always will, execution is as fast as compiled C. If a string or a large float arrives, the guard fails and control transfers to a fallback path. The same idea applies everywhere. A property access that always sees objects with the same hidden shape can become a load from a fixed memory offset. A function call that always targets the same function can be inlined, its body copied into the caller, eliminating call overhead and exposing further optimizations. A branch that has never been taken can be treated as unlikely or even assumed impossible, with a guard to catch surprises. Virtual method calls in Java can be devirtualized when profiling shows only one implementation is ever used, turning an indirect call into a direct one that can then be inlined.
+
+Inlining deserves emphasis because it enables so many other optimizations. Small functions are everywhere in modern code, and call overhead, argument shuffling, and lost optimization opportunities across function boundaries add up quickly. When a JIT inlines a hot callee, constants can propagate, redundant checks can be eliminated, allocations can sometimes vanish entirely through escape analysis, and loops can be unrolled or vectorized. Escape analysis is a particularly elegant JVM and V8 optimization: if an object is created inside a function and never escapes to the heap in any observable way, the compiler may allocate its fields in registers or on the stack, or eliminate the allocation altogether. None of this would be safe for an ahead of time compiler that cannot know which function will be called or whether a subclass will override a method tomorrow. The JIT can do it because it watches, and because it can undo it.
+
+## Inline caches: remembering where things live
+
+Dynamic property access is the classic bottleneck in languages like JavaScript, where objects are conceptually dictionaries and every property read might require a hash table lookup. Inline caches solve this by remembering the answer at each access site. The first time code reads a property from an object, the runtime performs the slow lookup, learns the object shape, often called a hidden class or map, and records in a small cache attached to that instruction that objects with this shape store the property at a particular offset. The next time, the code checks the shape with a single comparison and loads directly from the offset. If a different shape arrives, the cache can grow to remember a few shapes, becoming polymorphic, and if too many shapes appear it gives up and falls back to a general lookup, becoming megamorphic, which is noticeably slower.
+
+Inline caches are a microcosm of the whole JIT philosophy: pay a tiny check to avoid a large cost, specialize for the common case, and degrade gracefully. They also explain a famous performance rule for JavaScript and similar languages: keep object shapes consistent. If you create objects with properties in different orders, or add properties later in some cases but not others, you create many shapes, inline caches miss, and optimized code that assumed one shape must deoptimize. The same logic applies to keeping array element types consistent and avoiding mixing integers, floats, and objects in one array. Programmers who understand inline caches write code that the JIT can keep fast, not by micro optimizing blindly, but by giving the profiler a stable story to learn.
+
+## Deoptimization: when the bet fails
+
+Every speculation needs an exit strategy, and that strategy is deoptimization, often called a bailout. When a guard fails, for example because a variable that was always an integer suddenly holds a string, or a new class is loaded that overrides a method the compiler assumed was final in practice, the runtime must abandon the optimized machine code and resume execution in the interpreter or a lower tier, with exactly correct program state. This is harder than it sounds. Optimized code may have reordered operations, kept values in registers, eliminated objects, and inlined several functions into one frame. To deoptimize, the compiler records metadata mapping points in the machine code back to bytecode positions and variable values, so the runtime can reconstruct interpreter frames as if the optimized code had never run. Done well, deoptimization is invisible except for a brief slowdown, and the code may later be recompiled with broader assumptions that include the new behavior.
+
+Occasional deoptimization is normal and healthy; it is the system learning. Repeated deoptimization is a performance pathology. If code oscillates between assumptions, or a polymorphic call site keeps invalidating compiled code, the runtime may compile, deoptimize, recompile, and deoptimize again, burning CPU and never settling into fast code. Mature engines defend against this with deoptimization counters: code that bails out too often is marked as not worth optimizing, or is recompiled with more conservative assumptions. Developers debugging mysterious slowness in Node.js or Java often discover deoptimization at the root, caused by changing object shapes, mixing types in arrays, using debugger features that force deoptimization, or passing unexpected values such as undefined where numbers were assumed. Understanding deoptimization turns JIT performance from magic into engineering: fast paths are bets, and bets should be stable.
+
+<Callout title="Warmup is real, and it shapes benchmarks" tone="amber">
+A JIT compiled program is slowest at the beginning, when it interprets, profiles, and compiles, and fastest after warmup, when hot code is fully optimized. Benchmarks that measure only the first run, and serverless functions that start cold, feel the interpreter and baseline tiers, not the peak. Always measure steady state separately from startup.
+</Callout>
+
+## Warmup, code cache, and the costs of compiling at runtime
+
+JIT compilation is not free. Compiling hot code consumes CPU cycles that compete with the program itself, which is why engines compile on background threads and tier their efforts. Generated machine code must live somewhere: a code cache, a region of executable memory that can grow to tens or hundreds of megabytes in large applications. When the code cache fills, the runtime must flush or evict compiled code, sometimes causing sudden slowdowns in long running Java services, which is why code cache sizing is a standard JVM tuning knob. Profiling data, feedback vectors, and deoptimization metadata also consume memory. On memory constrained devices, these costs argue for smaller tiers, stricter thresholds, or even disabling the top tier, trading peak speed for footprint.
+
+Warmup behavior follows from all of this. A Java server may take seconds or minutes to reach peak throughput as classes load, profiles accumulate, and C2 compiles the hot paths, which is why load balancers and deployment systems often warm up instances before sending real traffic. A web page, by contrast, may live for seconds, so V8 invests heavily in fast parsing, bytecode, and baseline compilation, and only spends TurboFan effort on code that clearly dominates. Short lived scripts, command line tools, and serverless functions face the cold start problem in its purest form: they may finish before optimization pays off, so ahead of time compilation, snapshotting, and caching compiled code to disk become attractive. Modern runtimes increasingly blend strategies, caching bytecode and even optimized code between runs, so the second launch starts closer to where the first one ended.
+
+## Where JIT is banned, and what happens instead
+
+JIT compilation requires generating machine code at runtime and executing it, which means memory must be both writable and executable, at least briefly. That capability is powerful for attackers as well as compilers, so some platforms restrict it. The best known example is iOS, where Apple historically prohibited JIT compilation for third party apps, requiring browsers to use the system WebKit engine and preventing apps from generating executable code. The reasons given include security, battery life, and consistency of review, since code generated at runtime cannot be reviewed in advance. The practical consequence is that JavaScript on iOS runs in JavaScriptCore with its JIT available to the system browser engine under special entitlements, while other browser engines and many embedded runtimes must run interpreters only, or use ahead of time compilation, and are correspondingly slower for compute heavy work. Similar restrictions appear in some game consoles, locked down enterprise environments, and security hardened server configurations that forbid writable executable memory.
+
+Where JIT is unavailable, the fallbacks are instructive. Interpreters get faster through specialization, as in CPython. Languages compile ahead of time to native code, accepting larger binaries and less dynamic behavior, as with ahead of time compiled Java through GraalVM native image, which trades peak JIT throughput and some reflection features for instant startup and low memory. Or code is compiled to a portable format designed for fast ahead of time translation, which leads directly to WebAssembly.
+
+## WebAssembly: the contrasting answer
+
+WebAssembly, often shortened to Wasm, is a binary instruction format designed to be decoded and compiled to native code quickly and safely, with static types and structured control flow. A browser receiving a WebAssembly module does not need to profile or speculate about types, because the types are declared and validated up front. Compilation can begin immediately, in parallel, streaming as bytes arrive, and the resulting code runs at predictable near native speed without a warmup cliff. This makes WebAssembly ideal for workloads ported from C, C plus plus, and Rust, such as image editors, games, CAD tools, and codecs, and increasingly for server side and edge computing where cold starts matter.
+
+The contrast clarifies what JIT is for. WebAssembly achieves speed through static guarantees given to the compiler in advance. JIT achieves speed through dynamic evidence gathered while running, which suits languages where those guarantees do not exist in the source. The two now coexist in every browser, and proposals such as WebAssembly garbage collection and just in time compilation of dynamic languages to WebAssembly blur the boundary further. Neither approach is universally better; they are answers to different questions about when knowledge about the program becomes available.
+
+Here is a small JavaScript example that shows the effect of stable types and shapes, the kind of pattern a JIT rewards, followed by the pattern that punishes it.
+
+```js
+// Stable shapes and types: inline caches hit, code optimizes well.
+function totalPrice(items) {
+  let total = 0;
+  for (let i = 0; i < items.length; i++) {
+    total += items[i].price * items[i].quantity;
+  }
+  return total;
+}
+
+const cart = [];
+for (let i = 0; i < 10000; i++) {
+  cart.push({ price: 9.99, quantity: 2 });
+}
+console.log(totalPrice(cart)); // warmup, then optimized
+
+// Unstable shapes: property order differs, caches go megamorphic.
+const messy = [];
+for (let i = 0; i < 10000; i++) {
+  if (i % 2 === 0) messy.push({ price: 9.99, quantity: 2 });
+  else messy.push({ quantity: 2, price: 9.99, note: "gift" });
+}
+console.log(totalPrice(messy)); // slower, may deoptimize
+```
+
+## Practical lessons for programmers
+
+You do not need to tune a JIT daily, but a few habits reliably help. Keep object shapes and array element types consistent. Write hot functions so they are monomorphic, called with the same kinds of arguments. Avoid changing the type of a variable over its lifetime in performance critical code. Prefer straightforward loops and let the engine inline small helpers rather than manually unrolling everything. Measure with realistic data and after warmup, because microbenchmarks that run a function three times mostly measure the interpreter. On the JVM, watch code cache and compilation logs when throughput mysteriously drops; in Node.js, the deoptimization tracing flags can reveal bailouts. Above all, remember that the JIT is an adaptive system: code that presents a stable, predictable story gets compiled into something excellent, while code that keeps changing the story forces the runtime to keep starting over.
+
+
+## Frequently asked questions
+
+### What does JIT compilation mean in simple terms?
+
+It means compiling code to machine code during execution, just in time for it to be used, rather than before the program starts or never. The runtime begins by interpreting, observes which code is hot and how it behaves, then compiles that code with optimizations specialized for the observed behavior, guarded by checks that trigger deoptimization if behavior changes.
+
+### Why is JavaScript fast now when it used to be slow?
+
+Because modern engines such as V8 combine fast bytecode interpretation, inline caches, tiered JIT compilation, speculative optimization, and deoptimization. In the 1990s JavaScript was mostly interpreted with dictionary style property lookups. Today hot JavaScript is compiled to machine code specialized for the actual types and object shapes in use, approaching native speed for many workloads.
+
+### What is the difference between JIT and ahead of time compilation?
+
+Ahead of time compilation translates the whole program before it runs, giving instant startup and predictable performance but no knowledge of runtime behavior. JIT compilation translates hot parts during execution using profiling data, giving better specialization for dynamic languages at the cost of warmup time, extra memory for the code cache, and complexity around deoptimization.
+
+### What is deoptimization and why does it happen?
+
+Deoptimization is abandoning optimized machine code and returning to the interpreter or a lower tier when a speculative assumption turns out false, such as a variable changing type or a new subclass overriding a method. The runtime reconstructs the correct program state from metadata recorded during compilation. Occasional deoptimization is normal learning; repeated deoptimization signals unstable types or shapes.
+
+### Why can JIT not be used on iOS for most apps?
+
+Because generating and executing code at runtime requires writable executable memory, which Apple restricts for security, battery, and review reasons. Third party apps and non system browser engines on iOS generally cannot use a JIT, so they rely on interpreters or ahead of time compilation, while the system WebKit engine operates under special entitlements.
+
+### Is WebAssembly faster than JIT compiled JavaScript?
+
+For compute heavy, statically typed workloads, WebAssembly usually reaches near native speed immediately without warmup, while JIT compiled JavaScript needs profiling time and can deoptimize. For typical application logic, well optimized JavaScript is competitive. They solve different problems and are often used together in the same page.
+
+## Try these free tools
+
+Working with compilers and runtimes often means formatting code, generating test patterns, and comparing outputs between versions. These free MeridianParagon tools run in your browser:
+
+- [Code Beautifier](https://meridianparagon.com/code-beautifier) — format and tidy source code so hot functions and control flow are easy to read.
+- [Lorem Code Generator](https://meridianparagon.com/lorem-code-generator) — generate placeholder code snippets for documentation, mockups, and teaching examples.
+- [Regex Generator](https://meridianparagon.com/regex-generator) — build regular expressions for parsing logs, compiler output, and profiling traces.
+- [String Escape Unescape](https://meridianparagon.com/string-escape-unescape) — escape and unescape strings when embedding code samples in JSON, HTML, or configuration files.
+- [Text Diff](https://meridianparagon.com/text-diff) — compare two versions of code or compiler output side by side to spot changes quickly.
+
+Interpret first, watch honestly, speculate boldly, and keep a way back: that loop is the essence of JIT compilation, and it is why dynamic languages grew from scripting toys into engines that power browsers, servers, and much of the modern software world.

@@ -1,0 +1,145 @@
+import { Callout } from '@/components/Callout';
+
+The internet ran out of addresses. IPv4, designed in the early 1980s when a few hundred million endpoints seemed generous, provides about 4.3 billion addresses, and the world's registries exhausted their unallocated pools in the 2010s. Network address translation stretched those addresses far beyond their intended life by letting whole households and companies share a single public address, but it also broke the original end-to-end model of the internet, complicated peer-to-peer applications, and turned address space into a scarce commodity that is bought, sold, and hoarded. IPv6 is the long-planned answer: a successor protocol with 128-bit addresses, enough for roughly 340 undecillion endpoints, a cleaner header, built-in address autoconfiguration, and a neighbor discovery mechanism that replaces several IPv4-era protocols at once. It is already carrying a large and growing share of global traffic, especially on mobile networks, yet many engineers still meet it only as a string of hexadecimal groups they half recognize. This guide explains how IPv6 works in practical depth: address format and compression, address types, SLAAC and DHCPv6, Neighbor Discovery, ICMPv6, header design, extension headers, dual stack, NAT64 and 464XLAT transition, security notes, and how to read any IPv6 address you encounter with confidence.
+
+![Diagram of an IPv6 network showing 128-bit addresses and router advertisements](/images/how-ipv6-works.jpg)
+
+## Why IPv4 ran out
+
+IPv4 addresses are 32 bits long, giving 2 to the power of 32, or about 4.29 billion, possible addresses, and many of those are reserved for special purposes such as multicast, loopback, and private networks. When the protocol was designed, that seemed ample for a research network, but the web, broadband, smartphones, and cloud computing changed the arithmetic completely. Regional internet registries began exhausting their free pools in 2011, and the last blocks were allocated through the decade that followed. Providers responded with carrier-grade NAT, placing thousands of subscribers behind shared public addresses, and with address markets where IPv4 blocks trade at significant prices. These measures kept the internet growing, but at real cost: incoming connections become difficult, logging and abuse attribution become ambiguous when many users share one address, protocols that embed addresses in payloads break, and every layer of translation adds state and failure modes. IPv6 removes the scarcity itself rather than managing it, restoring the idea that every device can hold globally unique addresses, often several at once, without asking permission from a translation table.
+
+## The 128-bit address format
+
+An IPv6 address is 128 bits, written as eight groups of four hexadecimal digits separated by colons, for example 2001:0db8:85a3:0000:0000:8a2e:0370:7334. Each group represents 16 bits, sometimes called a hextet. Writing all eight groups is unambiguous but tedious, so two compression rules apply. First, leading zeros within a group may be omitted, so 0db8 becomes db8 and 0000 becomes 0. Second, one run of consecutive all-zero groups may be replaced by a double colon, so the example above becomes 2001:db8:85a3::8a2e:370:7334. The double colon may appear at most once in an address, because using it twice would make the number of missing groups ambiguous. When you see a double colon, count the written groups and fill the gap with zero groups to reach eight. The loopback address, all zeros except a final one, compresses to ::1, and the unspecified address, all zeros, is simply ::. Canonical text representation rules, documented in RFC 5952, also say to use lowercase hexadecimal, to compress the longest run of zero groups, to prefer the first run when tied, and never to use the double colon for a single zero group, which keeps addresses consistent across logs, tools, and documentation.
+
+Unlike IPv4, there is no dotted decimal form and no classful structure. Addresses are allocated hierarchically: global routing prefixes are assigned to registries, then to providers, then to customers, and the final 64 bits are conventionally the interface identifier chosen within the local network. That convention, a 64-bit network prefix plus a 64-bit host part, is fundamental to how autoconfiguration works, and it means a typical home or office network receives a prefix such as a /56 or /48 and can number many subnets, each with an astronomically large host space. Subnetting in IPv6 is therefore about organizing networks, not rationing addresses, and practices carried over from IPv4 scarcity, such as tiny subnets to conserve space, are usually counterproductive. URLs containing IPv6 literals wrap the address in square brackets, as in http://[2001:db8::1]/, so that the colons are not confused with the port separator, a detail that matters when configuring proxies, allowlists, and monitoring checks.
+
+<Callout title="The one-sentence summary" tone="blue">
+IPv6 replaces 32-bit IPv4 addresses with 128-bit addresses written in hexadecimal, restores abundant globally unique addressing, and pairs it with autoconfiguration and Neighbor Discovery so devices can join a network and find routers and peers without manual setup.
+</Callout>
+
+## Address types: global, link-local, multicast, and loopback
+
+IPv6 addresses come in several types distinguished by their leading bits. Global unicast addresses, currently allocated from the 2000::/3 range, are the public, internet-routable addresses analogous to public IPv4 addresses. Link-local addresses begin with fe80::/10, in practice fe80::/64 on a link, and are valid only on the directly attached network segment; every IPv6 interface automatically has one, routers never forward traffic addressed to them, and they are used for neighbor discovery, router communication, and other on-link control traffic. Because the same link-local address can exist on different interfaces, operating systems append a zone identifier such as %eth0 when you need to specify which link you mean. Unique local addresses, in fc00::/7 and practically fd00::/8, are the rough analogue of IPv4 private addresses, intended for internal use without global routing, though abundant global space means they are needed far less often than RFC 1918 space was.
+
+Multicast replaces broadcast entirely. IPv6 has no broadcast address; instead, multicast addresses beginning with ff serve groups, with well-known groups such as ff02::1 for all nodes on the link, ff02::2 for all routers, and solicited-node multicast groups derived from each unicast address for efficient neighbor resolution. The loopback address ::1 plays the role of 127.0.0.1, and the unspecified address :: is used as a source before an interface has an address, or as a wildcard in configuration. Documentation and examples use 2001:db8::/32, a prefix reserved so that example addresses never collide with real allocations, which is why you see it throughout this guide and in standards documents. Understanding the type from the prefix is the fastest way to read an unfamiliar address: 2001 or 2600 suggests global unicast, fe80 means link-local, ff means multicast, and ::1 is loopback.
+
+| Prefix | Type | Scope and use |
+| --- | --- | --- |
+| 2000::/3 | Global unicast | Internet-routable public addresses |
+| fe80::/10 | Link-local unicast | Single link only, automatic on every interface |
+| fc00::/7 | Unique local unicast | Private internal addressing, not routed globally |
+| ff00::/8 | Multicast | One-to-many group delivery, replaces broadcast |
+| ::1/128 | Loopback | The local host itself |
+| ::/128 | Unspecified | No address yet, or wildcard |
+| 2001:db8::/32 | Documentation | Reserved for examples, never routed |
+
+## SLAAC: stateless address autoconfiguration
+
+One of IPv6's most elegant features is that a host can configure itself without a server. In Stateless Address Autoconfiguration, known as SLAAC, a router periodically multicasts Router Advertisement messages announcing the network prefix, the default router, lifetimes, and options such as DNS servers. A host receiving an advertisement combines the advertised 64-bit prefix with a 64-bit interface identifier it generates itself, checks that the resulting address is not already in use through Duplicate Address Detection, and begins using it. The interface identifier was originally derived from the hardware MAC address using the modified EUI-64 method, but that leaked a stable hardware identifier into every network a device joined, so modern systems generate randomized or stable-but-opaque identifiers per network, and also create temporary privacy addresses that rotate over time for outgoing connections. A single interface therefore commonly holds several global addresses at once: a stable address for incoming connections and temporary addresses for browsing, all valid simultaneously.
+
+SLAAC's statelessness is operationally attractive: no server to fail, no lease database, and instant configuration on any link with a router. Its limitations are equally clear. The network operator gets no central record of which host took which address, address assignment cannot easily encode policy, and some enterprise environments want the auditability and control of a managed protocol. Router Advertisements also carry flags that tell hosts whether to use DHCPv6 for addresses, for other configuration, or not at all, so the two mechanisms are coordinated rather than competing blindly. Security-wise, a rogue Router Advertisement can redirect traffic or announce bogus prefixes, which is why managed switches offer RA Guard features that drop advertisements from ports where no router should exist, and why hosts and operators should treat unexpected advertisements as a serious signal.
+
+## DHCPv6 and how it differs from DHCP for IPv4
+
+DHCPv6 provides stateful assignment: a server leases specific addresses to clients, records the bindings, and supplies options such as DNS servers, search domains, and NTP servers. It runs over UDP ports 546 and 547, uses multicast to find servers or relays, and identifies clients by a DHCP Unique Identifier rather than solely by MAC address. Notably, DHCPv6 does not provide a default gateway; that information always comes from Router Advertisements, a design decision that surprises engineers arriving from IPv4, where DHCP supplies everything. In practice many networks run SLAAC for addresses plus stateless DHCPv6, or Router Advertisement DNS options, for configuration, while others run fully stateful DHCPv6 for managed fleets. Android famously does not support DHCPv6 for address assignment and relies on SLAAC, which is one reason SLAAC support is effectively mandatory on networks serving general devices. Prefix delegation is DHCPv6's other major role: a provider delegates a whole prefix, such as a /56, to a customer's router, which then subdivides it for internal networks, a clean hierarchical model with no IPv4 equivalent in common use.
+
+<Callout title="SLAAC versus DHCPv6 in practice" tone="green">
+Choose SLAAC when you want zero-touch configuration that works for every device, and add DHCPv6 when you need central records, policy, or prefix delegation. Remember that the default gateway always comes from Router Advertisements, never from DHCPv6, so router configuration remains essential either way.
+</Callout>
+
+## Neighbor Discovery replaces ARP
+
+IPv4 used the Address Resolution Protocol to map IP addresses to link-layer MAC addresses, broadcasting requests to every host on the segment. IPv6 folds this function, and several others, into Neighbor Discovery Protocol, part of ICMPv6. To resolve an address, a host sends a Neighbor Solicitation to the solicited-node multicast group derived from the target address, so only hosts that might own that address are disturbed, and the owner replies with a Neighbor Advertisement containing its link-layer address. Neighbor Discovery also handles router discovery through Router Solicitation and Advertisement messages, prefix discovery, parameter discovery such as MTU, address autoconfiguration support, Duplicate Address Detection, and Neighbor Unreachability Detection, which verifies that a neighbor is still reachable rather than assuming a cached entry is valid forever. Redirect messages let routers inform hosts of a better first hop on the same link. The result is one coherent protocol suite where IPv4 had ARP, ICMP router discovery, and assorted broadcast mechanisms, and it works over links that have no broadcast at all.
+
+## ICMPv6 is not optional
+
+In IPv4 networks, ICMP is often treated as a diagnostic extra and filtered aggressively, sometimes breaking path MTU discovery in the process. In IPv6, ICMPv6 is load-bearing: Neighbor Discovery, Router Advertisements, multicast listener management, and error reporting all depend on it. Packet Too Big messages are especially critical because IPv6 routers do not fragment packets in transit; only the sending host may fragment, so a sender must learn the path MTU from ICMPv6 feedback or its large packets will silently vanish into a black hole. Firewalls must therefore allow essential ICMPv6 types, including Packet Too Big, Time Exceeded, Parameter Problem, and the neighbor and router discovery messages on local links, while still filtering what policy requires. Blocking all ICMPv6 is one of the most common ways to break an IPv6 deployment in confusing, intermittent ways that look like application bugs. Echo request and reply, the familiar ping, remain available for diagnostics, and traceroute works through Time Exceeded messages much as in IPv4.
+
+## A simpler header and extension headers
+
+The IPv6 base header is fixed at 40 bytes with only eight fields, compared with IPv4's variable header with options and a checksum. It carries a version, traffic class for quality-of-service marking, a flow label that can identify packet flows for load balancing and quality handling, payload length, a next header field identifying what follows, a hop limit analogous to TTL, and the 128-bit source and destination addresses. There is no header checksum, because link layers and upper-layer protocols already protect data, and removing it speeds router processing. There is no fragmentation field either, because routers never fragment; fragmentation, when needed, is performed by the source using a Fragment extension header, and in practice path MTU discovery aims to avoid it.
+
+Optional features move into extension headers chained after the base header, each identified by the previous header's next header value. Hop-by-Hop Options are examined by every router, Destination Options only by the final destination, Routing headers can direct a packet through specified waypoints, the Fragment header supports source fragmentation, and Authentication and Encapsulating Security Payload headers provide IPsec services. This chain design keeps the common case fast while allowing extensibility, although in the real internet many middleboxes drop packets with unfamiliar extension headers, so their use beyond a few well-understood types is limited. The minimum link MTU for IPv6 is 1280 bytes, and hosts are expected to handle that size without fragmentation, which gives applications a safe baseline packet size across any conforming path.
+
+```text
+IPv6 base header, 40 bytes:
+  version (4 bits) = 6
+  traffic class (8 bits), flow label (20 bits)
+  payload length (16 bits)
+  next header (8 bits), hop limit (8 bits)
+  source address (128 bits)
+  destination address (128 bits)
+
+Address compression examples:
+  2001:0db8:0000:0000:0000:ff00:0042:8329
+  becomes 2001:db8::ff00:42:8329
+
+  fe80:0000:0000:0000:0202:b3ff:fe1e:8329
+  becomes fe80::202:b3ff:fe1e:8329
+
+  0000:0000:0000:0000:0000:0000:0000:0001
+  becomes ::1
+```
+
+## Dual stack and transition mechanisms
+
+Almost no network flips from IPv4 to IPv6 overnight, so transition mechanisms matter. Dual stack runs both protocols on the same devices and links: hosts hold IPv4 and IPv6 addresses, DNS returns A and AAAA records, and applications prefer IPv6 when available, often using Happy Eyeballs logic that races both families and uses whichever connects first. Dual stack is the most common enterprise and provider approach because it is conceptually simple and each family works natively, though it means operating, securing, and monitoring two protocols with equal care; an IPv6 path left unfiltered beside a hardened IPv4 path is a classic audit finding. Tunneling mechanisms that carried IPv6 over IPv4, such as 6to4 and Teredo, served early adopters but are largely deprecated in favor of native deployment.
+
+For networks that want to go IPv6-only internally while still reaching the IPv4 internet, translation fills the gap. NAT64 translates IPv6 packets to IPv4 and back, paired with DNS64, which synthesizes AAAA records from A records so IPv6-only clients can reach IPv4-only servers. The well-known NAT64 prefix 64:ff9b::/96 embeds an IPv4 address in the last 32 bits. 464XLAT combines this with a client-side translator, CLAT, on the device, so applications that insist on IPv4 sockets still work over an IPv6-only access network; this design is widely deployed by mobile carriers, whose networks are often IPv6-only in the core. The direction of travel is clear: IPv6 as the native protocol, IPv4 reached through translation where still needed, and eventually IPv4 as the legacy compatibility layer rather than the default.
+
+## Security notes for IPv6 networks
+
+Abundant addresses change some security assumptions without magically making networks safe. Scanning an entire /64 subnet host by host is infeasible, which blunts the simplest reconnaissance, but attackers find live addresses through DNS, logs, certificates, and traffic observation instead, so unguessability is a speed bump, not a firewall. Because global addresses are end-to-end reachable by design, host and border firewalls remain essential; the absence of NAT removes an accidental barrier that many IPv4 networks unconsciously relied on, and stateful firewalling must be configured deliberately for IPv6 just as for IPv4. Privacy extensions and temporary addresses reduce long-term tracking of a device across networks, an important improvement over MAC-derived identifiers, but the network prefix still reveals the provider and often the site, so address privacy is partial by nature.
+
+Protocol-specific attacks deserve attention. Rogue Router Advertisements can hijack default routes or DNS settings, mitigated by RA Guard on switches and by monitoring for unexpected advertisers. Neighbor Discovery spoofing mirrors ARP spoofing, with Secure Neighbor Discovery available in principle but rarely deployed, so link-layer protections and segmentation carry the load in practice. Extension headers have been abused to evade inspection, leading many operators to drop certain types at borders. Dual stack doubles the surface: every ACL, firewall rule, and monitoring check must exist for both families, and shadow IPv6, where hosts autoconfigure global addresses on a network whose operators believe they run IPv4 only, is a recurring incident pattern. The remedy is inventory and intent: know where IPv6 is enabled, configure it deliberately, and filter ICMPv6 intelligently rather than wholesale.
+
+<Callout title="Do not block ICMPv6 wholesale" tone="amber">
+Neighbor Discovery, Router Advertisements, and Packet Too Big messages all ride on ICMPv6. Filtering it entirely breaks address resolution and path MTU discovery in ways that look like random application failures. Allow the essential types and filter by policy, not by reflex.
+</Callout>
+
+## How to read an IPv6 address
+
+Reading an address confidently takes three habits. First, identify the type from the prefix: fe80 means link-local and needs a zone identifier to be useful in commands, ff means multicast, 2001:db8 is documentation, and most other addresses starting with 2 or 3 are global unicast. Second, expand the double colon mentally by counting groups: an address written with five groups and a double colon is missing three zero groups, wherever the double colon sits. Third, separate prefix from interface identifier at the subnet boundary, usually after the first 64 bits, so in 2001:db8:abcd:12::1 with a /64 prefix, the network portion is 2001:db8:abcd:12 and the host portion is the final 64 bits ending in 1. Prefix lengths work as in IPv4 CIDR notation: a /48 allocation contains 65536 possible /64 subnets, which illustrates how generous normal allocations are. When comparing addresses in logs, normalize them first, because 2001:0DB8:0000:0000:0000:0000:0000:0001 and 2001:db8::1 are the same address wearing different formatting, and naive string matching will miss the equivalence. Tools that parse, expand, and compress addresses correctly are worth using rather than eyeballing long hexadecimal strings under time pressure.
+
+## Where IPv6 stands today
+
+IPv6 deployment has passed the point of no return. Major content providers serve the majority of their traffic over IPv6 in many countries, mobile networks run IPv6-first or IPv6-only cores with translation for legacy destinations, cloud platforms offer IPv6 natively, and operating systems have preferred IPv6 by default for well over a decade. The remaining friction is concentrated in enterprise networks with legacy equipment, in applications that hard-code IPv4 assumptions, and in operational tooling that still treats addresses as 32-bit integers. For engineers, the practical stance is straightforward: design new systems to be address-family agnostic, test with IPv6 enabled rather than as an afterthought, store addresses in fields wide enough for 128 bits, and treat dual stack as the baseline until translation lets you retire IPv4 deliberately. The protocol that was meant to replace IPv4 has become simply how the internet works, one 128-bit address at a time.
+
+## Frequently asked questions
+
+### Why are IPv6 addresses so long?
+
+Because 128 bits provide about 340 undecillion addresses, enough to give every device multiple globally unique addresses and to allocate hierarchically by registry, provider, customer, and subnet without scarcity. The length is what allows the 64-bit prefix plus 64-bit interface identifier convention that autoconfiguration depends on.
+
+### What does the double colon in an IPv6 address mean?
+
+It replaces one run of consecutive all-zero groups. For example, 2001:db8:0:0:0:0:2:1 compresses to 2001:db8::2:1. It may appear at most once per address, and you expand it by counting the written groups and filling the gap with zero groups to reach eight.
+
+### What is the difference between SLAAC and DHCPv6?
+
+SLAAC lets hosts build their own addresses from a router-advertised prefix without a server or lease records. DHCPv6 assigns addresses statefully from a server with central records and options, and also handles prefix delegation. The default gateway always comes from Router Advertisements in both cases.
+
+### Does IPv6 need NAT?
+
+No. Address abundance removes the need for translation to share scarce addresses, restoring end-to-end connectivity. Translation still appears at boundaries through NAT64 and 464XLAT, but only to let IPv6-only networks reach remaining IPv4-only destinations, not as a permanent addressing strategy.
+
+### Why does blocking ICMPv6 break IPv6?
+
+Because Neighbor Discovery, Router Advertisements, Duplicate Address Detection, and Packet Too Big signaling for path MTU discovery are all ICMPv6 functions. Blocking the protocol wholesale prevents hosts from finding routers and neighbors and causes large packets to vanish silently. Firewalls should allow essential ICMPv6 types.
+
+### Can IPv4 and IPv6 devices talk to each other directly?
+
+Not natively, since the packet formats differ. Communication happens through dual stack, where devices run both protocols, or through translation such as NAT64 with DNS64 and 464XLAT, which converts between families so an IPv6-only client can reach an IPv4-only server.
+
+## Try these free tools
+
+Working with IPv6 means checking prefixes, converting between bases, and parsing addresses in URLs. These free MeridianParagon tools run in your browser:
+
+- [CIDR Calculator](https://meridianparagon.com/cidr-calculator) — calculate network ranges, prefix boundaries, and subnet sizes for address planning.
+- [ASN Lookup](https://meridianparagon.com/asn-lookup) — look up autonomous system information to see which network announces a given prefix.
+- [Number Base Converter](https://meridianparagon.com/number-base-converter) — convert between hexadecimal, decimal, and binary when reading address groups and masks.
+- [Binary Hex Text Converter](https://meridianparagon.com/binary-hex-text-converter) — translate between binary, hexadecimal, and text representations of raw address bytes.
+- [URL Parser](https://meridianparagon.com/url-parser) — break URLs into scheme, host, port, and path, including bracketed IPv6 literal hosts.
+
+IPv6 is not merely IPv4 with longer addresses; it is a cleaner protocol with autoconfiguration, integrated neighbor discovery, and room for every device to be a first-class citizen of the network, and learning to read and operate it is now a core networking skill rather than a future concern.

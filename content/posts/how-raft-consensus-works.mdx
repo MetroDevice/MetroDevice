@@ -1,0 +1,176 @@
+import { Callout } from '@/components/Callout';
+
+Every reliable distributed system eventually faces the same uncomfortable question: if several machines hold copies of the same data, and some of them crash, lose power, or get cut off by a network partition, how do the survivors agree on what happened and in what order? A single server is easy to reason about but is a single point of failure. Replicating data across servers removes that weakness, yet introduces a harder one, because now the replicas must stay consistent even when messages are delayed, duplicated, or lost, and even when the machines themselves disagree about who is in charge. Consensus algorithms are the family of protocols that solve this problem, and Raft is the member of that family designed from the start to be understandable. Published by Diego Ongaro and John Ousterhout in 2014 under the title "In Search of an Understandable Consensus Algorithm", Raft powers etcd, Consul, CockroachDB, TiKV, and countless other systems that need a small group of servers to behave like one dependable machine. This guide explains how Raft works from first principles: replicated state machines, leader election, terms, log replication, commit rules, safety proofs in plain language, membership changes, snapshots, and how Raft compares with Paxos, so that you can reason about failure scenarios instead of merely hoping they never happen.
+
+![Diagram of a Raft cluster with one leader replicating log entries to follower servers](/images/how-raft-consensus-works.jpg)
+
+## Why consensus is hard, and what it promises
+
+Consensus means that a group of servers agrees on a single value, or, more usefully, on a single sequence of values, despite failures. The difficulty is not agreement when everything works; any naive primary-backup scheme achieves that. The difficulty is agreement when things break in awkward combinations: a leader that crashes halfway through telling followers about a write, a network partition that splits a five-server cluster into groups of two and three, a slow server that looks dead but is merely delayed, or a client that retries a request and must not apply it twice. In all of these situations the system must preserve one crucial property above all: once a client has been told that an operation succeeded, that operation must never be lost or contradicted later, no matter which servers subsequently fail, as long as a majority of the cluster survives.
+
+Raft makes this promise under a specific, realistic failure model. Servers may crash and later recover with their persistent storage intact, messages may be lost, delayed, duplicated, or reordered, and the network may partition, but servers do not lie or behave maliciously. This is called a crash fault model, as opposed to Byzantine fault tolerance, which handles actively dishonest participants and is far more expensive. Raft also assumes that a majority of servers are available; a cluster of five tolerates two failures, a cluster of three tolerates one, and a cluster of two tolerates none, which is why production Raft clusters almost always use odd numbers of three, five, or seven members. Availability during a partition follows the same arithmetic: only the side holding a majority can make progress, and the minority side must refuse writes rather than risk divergence. That refusal is not a bug. It is the price of never having two conflicting histories, and it is exactly the trade that systems like etcd and Consul want for configuration data, locks, and coordination metadata.
+
+## Replicated state machines and the log
+
+Raft is built on the replicated state machine approach. Imagine a deterministic program, the state machine, whose behavior depends only on its current state and the next command it receives: apply "set x to 5", then "increment x", and every copy that applies the same commands in the same order reaches the same state. If all replicas start in the same state and execute the same sequence of commands, they remain identical forever. The consensus problem therefore reduces to agreeing on that sequence, which Raft represents as a log: an ordered list of entries, each entry holding a command, an index giving its position in the log, and a term number explained below. Clients send commands to the cluster, Raft appends them to the replicated log, and once an entry is committed, meaning guaranteed to survive, each server applies it to its local state machine in index order.
+
+This separation is powerful because the state machine can be almost anything: a key-value store, a configuration database, a lock manager, or the metadata layer of a distributed database. Raft itself knows nothing about the meaning of commands; it only guarantees that every server's log contains the same committed prefix. Two properties make the log approach workable. First, logs are compared easily: if two logs contain an entry with the same index and term, the entries are identical and all preceding entries are identical too, a property called Log Matching. Second, committed entries never change. A leader may overwrite uncommitted entries on a follower, but once an entry is committed, no future leader will ever remove it. Everything else in the protocol, elections, replication, and the safety rules, exists to protect those two properties.
+
+<Callout title="The one-sentence summary" tone="blue">
+Raft keeps a group of servers consistent by electing a single leader that accepts client commands, appends them to a replicated log, and only considers them committed once a majority of servers store them, so committed work survives any minority of failures.
+</Callout>
+
+## The three roles: follower, candidate, and leader
+
+At any moment each Raft server is in exactly one of three roles. Followers are passive: they respond to requests from leaders and candidates, replicate log entries they are given, and never initiate anything on their own. The leader is the active coordinator for a period of time called a term: it receives client requests, appends them to its log, replicates them to followers, decides when entries are committed, and sends regular heartbeat messages to assert its authority and prevent new elections. Candidates are servers in the middle of trying to become leader after noticing that the previous leader seems to have vanished. Normal operation is deliberately boring: one stable leader, everyone else a follower, heartbeats flowing, entries replicating. All the interesting machinery exists for the transitions, especially the moment a leader fails and the cluster must choose a replacement without losing committed data.
+
+Clients normally talk only to the leader. If a client contacts a follower, the follower redirects it to the current leader if it knows one, or the client retries another server. This leader-centric design is a major reason Raft is easier to understand than leaderless consensus: at any time there is at most one server entitled to append new entries, so the log grows in one place and flows outward, rather than being negotiated among equals on every write. The cost is that write throughput is bounded by what one leader and the replication round trips can sustain, which is why systems such as CockroachDB run many independent Raft groups, one per data range, spreading leadership across machines instead of forcing all writes through a single group.
+
+## Terms: Raft's logical clock
+
+Time in Raft is divided into terms, numbered with monotonically increasing integers. Each term begins with an election, in which at most one leader can be chosen, and continues until the next election, which may occur because the leader crashed or because a partition isolated it. Some terms have no leader at all, if an election fails to produce a winner, and that is acceptable; the next term simply tries again. Every server stores its current term persistently, and every message carries the sender's term. This turns terms into a logical clock that lets servers detect stale information: if a server receives a message with a smaller term than its own, it rejects it as coming from an outdated leader or candidate; if it receives a message with a larger term, it immediately updates its own term and reverts to follower, because a newer election has superseded whatever it believed.
+
+Terms also stamp log entries. Each entry records the term of the leader that created it, and this pairing of index and term uniquely identifies an entry across the whole cluster. When a new leader takes over, its term is higher than any entry already in the log, so its new entries are distinguishable from leftovers of previous leaders. Much of Raft's safety argument rests on comparing these term stamps, particularly the rule that a candidate whose log is behind another server's log cannot win an election, which we will reach shortly.
+
+## Leader election and election timeouts
+
+Elections are triggered by silence. Each follower runs an election timer, reset whenever it receives a valid heartbeat or replication message from the current leader, or grants a vote to a candidate. If the timer expires, the follower concludes the leader is probably dead, increments its current term, transitions to candidate, votes for itself, and sends RequestVote messages to every other server. A candidate that receives votes from a majority becomes leader for that term, immediately sends heartbeats to establish authority, and begins accepting client work. A candidate that discovers a leader with a term at least as large as its own steps back down to follower. A candidate that neither wins nor discovers a leader, because votes were split or messages were lost, waits for a fresh election timeout and starts another election in a higher term.
+
+The subtle genius of Raft elections is randomized election timeouts. If every follower used the same timeout, they would all become candidates simultaneously after a leader failure, split the vote, and repeat forever. Instead, each server picks a random timeout, commonly somewhere in a range such as 150 to 300 milliseconds in the original paper, while leaders send heartbeats much more frequently, such as every 50 milliseconds. Randomization makes it overwhelmingly likely that one follower times out first, requests votes, and wins before others start competing elections. Split votes can still happen, especially in larger clusters or under heavy packet loss, but they resolve quickly because the next round of randomized timeouts again favors a single candidate. Voting rules complete the picture: each server votes at most once per term, on a first-come basis, and only for a candidate whose log is at least as up to date as its own. That last condition, the Election Restriction, is the linchpin of safety.
+
+| Concept | Meaning | Why it matters |
+| --- | --- | --- |
+| Term | Monotonic logical clock, one election per term | Detects stale leaders and candidates |
+| Election timeout | Randomized silence interval before candidacy | Avoids split votes, detects leader failure |
+| Heartbeat | Periodic empty AppendEntries from leader | Suppresses elections, asserts authority |
+| Majority quorum | More than half of servers | Guarantees any two quorums overlap |
+| Commit index | Highest log index known committed | Marks entries that can never be lost |
+| Last applied | Highest index applied to state machine | Drives client-visible state |
+
+## RequestVote in detail
+
+A RequestVote message contains the candidate's term, its identity, and the index and term of the last entry in its log. The receiving server rejects the request if the candidate's term is smaller than its own. Otherwise it considers whether it has already voted in this term for someone else, and whether the candidate's log is at least as up to date as its own log, where up-to-dateness is judged first by the term of the last entry and then by log length. Only if both conditions allow does it grant its vote, recording that vote persistently before replying, so that a crash and restart cannot cause it to vote twice in the same term and elect two leaders. Persistent storage of current term and vote is not an implementation detail; it is part of the protocol's correctness, and implementations that keep these only in memory have real bugs waiting for a well-timed crash.
+
+Notice what the Election Restriction accomplishes. A committed entry is stored on a majority of servers. Any candidate needs votes from a majority to win. Two majorities of the same cluster always overlap in at least one server, so at least one voter holds every committed entry, and that voter will refuse to vote for a candidate whose log lacks those entries or is otherwise behind. Therefore every elected leader already contains all committed entries in its log. This single argument is the heart of Raft's safety: leaders never need to fetch missing committed data from followers after election, because the voting rule guarantees they start complete. Paxos, by contrast, allows a new leader to discover and adopt previously chosen values during its initial phase, which is more flexible but noticeably harder to reason about.
+
+## Log replication with AppendEntries
+
+Once elected, the leader replicates its log using AppendEntries messages, the same message type that carries heartbeats when there are no new entries. Each AppendEntries includes the leader's term, the index and term of the log entry immediately preceding the new entries, the entries themselves, and the leader's commit index. This preceding-entry information is a consistency check: a follower accepts the entries only if its log contains an entry at that index with that term. If it does not, it rejects the message, and the leader backs up, retrying with an earlier preceding entry, until the logs agree at some point, after which the follower deletes any conflicting entries beyond that point and appends the leader's entries. In this way the leader forces followers' logs to match its own, overwriting uncommitted leftovers from previous leaders while never touching committed entries, which, by the Election Restriction, the leader already holds.
+
+Replication proceeds in parallel to all followers, and the leader does not wait for slow or dead servers. For each follower the leader tracks a next index, its guess of where that follower's log needs to be synchronized, and a match index, the highest entry known to be replicated there. When a majority of servers, including the leader itself, store an entry from the leader's current term, the leader advances the commit index to that entry, applies it to its state machine, responds to the client, and informs followers of the new commit index in subsequent messages so they can apply entries too. Followers apply entries in order up to the smaller of the leader's commit index and their own last log index. The rule that a leader only directly commits entries from its own term, committing earlier entries indirectly as a side effect, sounds fussy but prevents a subtle scenario in which an old entry stored on a majority could still be overwritten by a future leader; the original paper's Figure 8 walks through this case, and every serious implementation respects it.
+
+<Callout title="Why majorities make Raft safe" tone="green">
+Any two majorities of a cluster overlap in at least one server. That overlap is the whole trick: a committed entry lives on a majority, a winning candidate needs votes from a majority, so the two groups share a server that can refuse to elect a leader missing committed data.
+</Callout>
+
+## A small pseudocode sketch
+
+The core loop of a Raft server fits in a page of pseudocode. Real implementations add persistence, batching, pipelining, and careful concurrency control, but the skeleton below captures the state transitions every implementation shares.
+
+```text
+state: role = follower, currentTerm = 0, votedFor = none
+       log = [], commitIndex = 0, lastApplied = 0
+
+on election timeout (as follower or candidate):
+    role = candidate
+    currentTerm += 1
+    votedFor = self
+    votes = 1
+    send RequestVote(currentTerm, lastLogIndex, lastLogTerm) to all peers
+    restart election timer with a new random timeout
+
+on RequestVote(term, candidateId, lastLogIndex, lastLogTerm):
+    if term is less than currentTerm: reply no
+    if term is greater than currentTerm:
+        currentTerm = term; role = follower; votedFor = none
+    logOk = candidate log is at least as up to date as mine
+    if (votedFor is none or votedFor is candidateId) and logOk:
+        votedFor = candidateId; persist term and vote; reply yes
+    else reply no
+
+on receiving majority of yes votes (as candidate):
+    role = leader
+    initialize nextIndex for each follower to lastLogIndex + 1
+    send heartbeats immediately
+
+on AppendEntries(term, prevIndex, prevTerm, entries, leaderCommit):
+    if term is less than currentTerm: reply failure
+    role = follower; currentTerm = term; reset election timer
+    if log has no entry at prevIndex with term prevTerm: reply failure
+    delete conflicting entries after prevIndex; append entries
+    commitIndex = min(leaderCommit, last log index)
+    apply committed entries to state machine; reply success
+
+leader replication loop:
+    for each follower: send AppendEntries from its nextIndex
+    on success: update matchIndex; on failure: decrement nextIndex, retry
+    if a majority store entry N from current term: commitIndex = N
+```
+
+## Safety properties, stated plainly
+
+Raft's correctness rests on five properties. Election Safety: at most one leader can be elected in a given term, because winning requires a majority of votes and each server votes once per term. Leader Append-Only: a leader never overwrites or deletes entries in its own log, only appends. Log Matching: if two logs share an entry with the same index and term, all entries up to that point are identical, enforced by the AppendEntries consistency check. Leader Completeness: if an entry is committed in a given term, it will be present in the logs of leaders for all higher terms, which follows from the Election Restriction and quorum overlap. State Machine Safety: if a server has applied an entry at some index, no other server will ever apply a different entry at that index, which follows from Leader Completeness plus the commit rules. Together these guarantee that committed work is durable and that all state machines execute the same commands in the same order, which is precisely the replicated state machine promise.
+
+It is worth pausing on what safety does not cover. Raft guarantees consistency, not availability under all conditions: a minority partition cannot commit writes, and a cluster that loses its majority is unavailable for writes until enough servers return. Raft also does not protect against disk corruption that silently alters persistent state, against operators deleting data directories, or against clock and configuration mistakes outside the protocol. Production systems layer checksums, backups, monitoring, and careful membership procedures on top. Understanding the boundary of the guarantee is part of operating Raft well, because most real incidents come from the layers around the protocol rather than from the protocol itself.
+
+## Membership changes without downtime
+
+Clusters cannot stay frozen forever: servers are replaced, data centers are added, and capacity needs change. Changing membership naively is dangerous, because during the transition different servers might hold different views of who the members are, allowing two disjoint majorities to elect two leaders. Raft's original solution uses joint consensus, a transitional configuration in which decisions require majorities of both the old and the new membership, so no two conflicting majorities can form. The dissertation later describes a simpler single-server change approach, adding or removing one server at a time, which is what most modern implementations use: because consecutive configurations overlap heavily, any majority of one intersects any majority of the next, preserving safety while keeping the mechanism small. New servers typically join as non-voting learners first, catching up on the log without affecting quorum arithmetic, and are promoted to voters only once their logs are nearly current, avoiding a window where a far-behind member weakens availability.
+
+## Snapshots and log compaction
+
+A log that only grows will eventually exhaust disk and make restart recovery painfully slow, since a recovering server would replay every command since the beginning of time. Raft therefore supports snapshotting: a server periodically captures its state machine state up to some log index, along with metadata such as the last included index and term and the current membership configuration, then discards log entries up to that point. Followers that fall too far behind to be repaired by ordinary replication, because the leader no longer retains the entries they need, receive the snapshot itself through an InstallSnapshot message and resume replication from there. Snapshotting is independent per server, happens without stopping the cluster, and must be done carefully so that a crash mid-snapshot cannot corrupt the state; writing to a temporary file and atomically renaming is the usual pattern. Tuning snapshot frequency is an operational balance between disk usage, recovery time, and the I/O cost of writing snapshots under load.
+
+<Callout title="Reads need care too" tone="amber">
+Serving reads from a possibly stale leader or follower can return outdated data. Linearizable reads in Raft require confirming leadership with a heartbeat round, using a lease based on timing assumptions, or reading through the log itself. Choose deliberately rather than assuming any replica is current.
+</Callout>
+
+## Raft versus Paxos
+
+Paxos, Leslie Lamport's earlier consensus protocol, is the foundation on which Raft's ideas rest, and the two are equivalent in power. The difference is presentation and structure. Paxos is usually described as agreeing on a single value, with Multi-Paxos extending it to a log through optimizations that were historically left as exercises, leading to many subtly different implementations. Raft instead specifies the complete log replication protocol directly, decomposes the problem into leader election, log replication, and safety, and constrains the design, for example by requiring leaders to hold all committed entries and logs to have no gaps, in ways that make the state space smaller and the reasoning easier. In practice, teams choosing today rarely implement either from scratch; they adopt etcd's Raft library, HashiCorp's Raft, or a database with consensus built in. The enduring contribution of Raft is that a competent engineer can read the paper, implement the protocol, and test it against the stated properties, which was emphatically not the common experience with Paxos.
+
+## Raft in real systems
+
+etcd, the coordination store beneath Kubernetes, uses Raft to replicate cluster state such as service definitions and configuration, which is why Kubernetes control planes are typically deployed as three or five etcd members. HashiCorp Consul uses Raft for its catalog and key-value store, electing a leader among server agents. CockroachDB and TiKV shard data into ranges and run an independent Raft group per range, so thousands of groups replicate in parallel and leadership is spread across nodes; this multi-Raft design is how Raft-based systems scale beyond a single leader's throughput. MongoDB's replica set elections and newer versions of several databases borrow heavily from Raft's ideas even where the implementation is not a literal port. In each case the pattern repeats: consensus guards the metadata or the shard, majorities decide, and the operational rules, odd cluster sizes, persistent storage on fast disks, low-latency networking between members, and careful membership changes, matter as much as the algorithm.
+
+## Failure scenarios worth rehearsing
+
+Consider a five-server cluster whose leader crashes after replicating a new entry to only one follower and before committing it. The remaining four servers elect a new leader among themselves; the uncommitted entry may or may not be present on the new leader. If it is absent, it is simply overwritten later, and the client, which never received success, retries safely. If it is present, it may become committed as a side effect of later entries. Either outcome is acceptable because the client was never promised success, and well-designed clients use idempotency keys or unique request identifiers so retries do not double-apply. Now consider a partition splitting five servers into three and two. The side of three elects a leader and continues committing; the side of two cannot reach a majority, its would-be leader cannot commit anything, and clients connected there see timeouts until the partition heals, at which point the minority servers discover the higher term, step down, and have their uncommitted entries overwritten. Finally, consider a slow follower with a failing disk: replication to it lags, but the leader commits using the other followers, and when the slow server recovers it is repaired through AppendEntries backtracking or a snapshot. In every scenario the invariant holds: committed entries survive, uncommitted entries may vanish, and no two histories ever both become committed.
+
+## Frequently asked questions
+
+### How many servers should a Raft cluster have?
+
+Three or five for most deployments. Three tolerates one failure, five tolerates two, and seven tolerates three at the cost of slower elections and more replication traffic. Even numbers add cost without adding fault tolerance, since a cluster of four still needs three for a majority and tolerates only one failure, so odd sizes are the standard choice.
+
+### What happens if the leader is partitioned away from the majority?
+
+The isolated leader cannot commit new entries because it cannot reach a majority, although it may keep accepting requests it cannot complete until it notices. The majority side elects a new leader in a higher term and continues. When the partition heals, the old leader sees the higher term, steps down to follower, and its uncommitted entries are overwritten.
+
+### Can Raft lose committed data?
+
+Not under its failure model, as long as a majority of servers retain their persistent storage. Committed entries exist on a majority, and the Election Restriction ensures every future leader contains them. Data loss in practice comes from outside the model: destroyed disks on a majority, deleted data directories, or bugs in persistence, which is why backups still matter.
+
+### Why must votes and terms be stored on disk?
+
+Because a server that crashes and restarts must not vote twice in the same term or forget that a newer term exists. Voting twice could elect two leaders in one term, breaking Election Safety. Implementations persist current term, vote, and log entries before acknowledging the messages that depend on them, typically with an fsync or equivalent durability guarantee.
+
+### Is Raft suitable for high-throughput data paths?
+
+A single Raft group is bounded by one leader and majority replication latency, which suits metadata and coordination but not unlimited write volume. Systems needing more throughput run many Raft groups in parallel, one per shard or range, or use Raft only for control-plane data while the data plane uses other replication strategies.
+
+### How does Raft handle clients that retry requests?
+
+The protocol itself replicates commands; deduplication is usually handled by attaching a unique client identifier and sequence number to each request, with the state machine remembering the last applied sequence per client. This turns at-least-once delivery into effectively-once execution, so a retry after a leader crash does not apply the same operation twice.
+
+## Try these free tools
+
+Working with distributed systems means generating identifiers, inspecting payloads, and testing endpoints. These free MeridianParagon tools run in your browser:
+
+- [ULID/NanoID Generator](https://meridianparagon.com/ulid-nanoid-generator) — generate sortable unique identifiers for requests, log entries, and idempotency keys.
+- [Webhook Tester](https://meridianparagon.com/webhook-tester) — inspect incoming webhook payloads and headers while debugging event delivery between services.
+- [JSON Diff](https://meridianparagon.com/json-diff) — compare two JSON documents side by side to spot configuration or state drift between replicas.
+- [Unix Timestamp Converter](https://meridianparagon.com/unix-timestamp-converter) — convert epoch timestamps to readable dates when correlating logs across cluster members.
+- [Fake Data Generator](https://meridianparagon.com/fake-data-generator) — create realistic sample records for load testing state machines and replication paths.
+
+Raft's achievement is not a new theoretical result but a protocol that ordinary engineering teams can implement, test, and operate with confidence: one leader, one log, majority agreement, and safety rules simple enough to explain on a whiteboard yet strong enough to run the control planes of modern infrastructure.

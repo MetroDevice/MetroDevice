@@ -1,0 +1,159 @@
+import { Callout } from '@/components/Callout';
+
+Every public API, login form, and website eventually meets the same problem: someone, or something, asks for far more than the system can or should provide. It might be an attacker guessing passwords, a scraper harvesting your catalog, a buggy client retrying in a tight loop, or simply your most enthusiastic customer whose traffic would starve everyone else. Rate limiting is the discipline of deciding how much is enough, enforcing that decision fairly, and telling rejected clients how to behave better. Done well, it protects availability, controls cost, and keeps one tenant from ruining the service for the rest. Done badly, it blocks legitimate users, melts under its own bookkeeping, or gives attackers a new lever to pull. This guide explains how rate limiting works from first principles: why limits exist, the classic algorithms from fixed windows to token buckets and the generic cell rate algorithm, how distributed systems enforce limits across many servers, what the 429 response and rate limit headers should contain, how clients should back off with jitter, and how to choose limits that match real usage instead of guesswork.
+
+![Diagram of a token bucket rate limiter refilling tokens while requests pass through a gate](/images/how-rate-limiting-works-token-bucket.jpg)
+
+## Why rate limit at all
+
+Rate limiting serves several distinct goals, and confusing them leads to limits that satisfy none of them. The first is protection against abuse: credential stuffing against login endpoints, spam and fake account creation, scraping, enumeration of identifiers, and denial-of-service attacks all depend on volume, and a limit raises the cost of each. The second is fairness in multi-tenant systems, where one customer's batch job should not consume the database capacity that fifty other customers are paying for. The third is cost control, because every request may trigger paid downstream calls, model inference, email sends, or bandwidth, and an unbounded client can turn a pricing mistake into a five-figure bill overnight. The fourth is stability: systems fail nonlinearly under overload, with queues, retries, and timeouts amplifying load until a struggling service collapses completely, and shedding excess load early keeps the remaining traffic healthy. A good limit is therefore not a punishment. It is a contract that says how much capacity a client may use, how bursts are handled, and what happens beyond that point.
+
+It helps to distinguish rate limiting from its neighbors. Quotas cap total usage over a long period, such as requests per month on a pricing plan. Concurrency limits cap how many requests may be in flight at once, which matters when each request is expensive or long-lived. Throttling sometimes means slowing responses rather than rejecting them, and load shedding means dropping work when the system itself is saturated, regardless of who sent it. Real systems combine all four, but the algorithms below focus on the classic question: given a stream of requests from an identified client, which ones do we admit right now?
+
+## Fixed window counters and the boundary problem
+
+The simplest algorithm divides time into fixed windows, for example one minute, and counts requests per client in the current window. If the count is below the limit, admit and increment; otherwise reject until the next window begins. Implementation is trivial: a counter keyed by client and window, incremented atomically, expiring at the window's end. Memory use is tiny and the logic is easy to explain to customers, which is why fixed windows remain common in simple APIs and in web server modules.
+
+The flaw is the boundary problem. Suppose the limit is 100 requests per minute. A client can send 100 requests in the last second of one window and another 100 in the first second of the next, delivering 200 requests in two seconds while never violating the rule. For abuse prevention and capacity protection, that double burst is exactly what you wanted to prevent, and an attacker who learns the window alignment can exploit it deliberately. Fixed windows also create a thundering herd at window boundaries, as rejected clients all retry the moment the counter resets. The algorithm is not useless, especially for coarse quotas, but any system that cares about smooth load needs something better.
+
+## Sliding window log and sliding window counter
+
+The sliding window log fixes the boundary problem exactly. For each client, store the timestamp of every admitted request in the last window period. On a new request, discard timestamps older than the window, count what remains, and admit if the count is below the limit. This gives a precise rolling limit: at no moment can a client exceed the limit within any window-length interval. The cost is memory and computation, because storing and scanning a timestamp per request is expensive at high volume, and in a distributed store each check may move a list across the network. For low limits, such as five login attempts per fifteen minutes, the log is perfect. For a million requests per hour, it is not.
+
+The sliding window counter is the popular compromise. Keep counters for the current and previous fixed windows, and estimate the rolling count as the previous window's count weighted by how much of it still overlaps the sliding window, plus the current window's count. If you are thirty percent through the current minute, the estimate is seventy percent of last minute's count plus all of this minute's count. The estimate assumes requests were spread evenly through the previous window, which is usually close enough, and it needs only two counters per client. Cloudflare and many API gateways use this approach because it removes the worst boundary bursts at almost no extra cost. The table below compares the main algorithms before we turn to the two bucket designs that dominate serious implementations.
+
+| Algorithm | Memory per client | Burst behavior | Accuracy | Typical use |
+| --- | --- | --- | --- | --- |
+| Fixed window | One counter | Double burst at boundaries | Coarse | Simple quotas, coarse limits |
+| Sliding window log | One timestamp per request | Smooth, exact | Exact | Login attempts, low limits |
+| Sliding window counter | Two counters | Mostly smooth | Approximate | API gateways at scale |
+| Token bucket | Tokens plus timestamp | Controlled bursts allowed | Exact for its model | APIs, network traffic shaping |
+| Leaky bucket | Queue or level plus timestamp | Output smoothed to constant rate | Exact for its model | Traffic shaping, queues |
+| GCRA | One timestamp | Controlled bursts allowed | Exact for its model | Telecom, high-performance limiters |
+
+## Token bucket: bursts with a budget
+
+The token bucket is the most widely used rate limiting algorithm in APIs, and its mental model is beautifully concrete. Imagine a bucket that holds up to a maximum number of tokens, its capacity. Tokens drip in at a steady refill rate, for example ten tokens per second, and any tokens that would overflow the bucket are discarded. Each request must spend a token to proceed; if the bucket is empty, the request is rejected or must wait. A client that has been idle accumulates a full bucket and may burst, spending many tokens at once, while a client that sustains maximum load is held to the refill rate once the initial burst is spent. Capacity therefore controls burst size, refill rate controls sustained throughput, and the two can be tuned independently, which matches how real traffic behaves: mostly steady, occasionally spiky, never legitimately infinite.
+
+The mathematics is simple enough to implement in a few lines and cheap enough to run on every request. Rather than a background process dripping tokens, implementations compute lazily: store the current token count and the time of the last update, and on each request add elapsed time multiplied by the refill rate, capped at capacity, then try to spend. The following Python implementation shows the core logic, including support for requests that cost more than one token, which is how expensive endpoints can be charged more than cheap ones.
+
+```python
+import time
+
+
+class TokenBucket:
+    def __init__(self, capacity, refill_per_second):
+        self.capacity = capacity
+        self.refill_per_second = refill_per_second
+        self.tokens = capacity
+        self.updated_at = time.monotonic()
+
+    def allow(self, cost=1):
+        now = time.monotonic()
+        elapsed = now - self.updated_at
+        self.tokens = min(
+            self.capacity,
+            self.tokens + elapsed * self.refill_per_second,
+        )
+        self.updated_at = now
+        if self.tokens >= cost:
+            self.tokens -= cost
+            return True, 0.0
+        deficit = cost - self.tokens
+        retry_after = deficit / self.refill_per_second
+        return False, retry_after
+
+
+bucket = TokenBucket(capacity=20, refill_per_second=10)
+for i in range(25):
+    allowed, wait = bucket.allow()
+    print(i, allowed, round(wait, 3))
+```
+
+The first twenty requests pass instantly, spending the burst budget, and the remaining five are told to wait, with the wait time computed from the token deficit divided by the refill rate. That retry-after value is not a nicety; it is what lets well-behaved clients schedule their next attempt instead of hammering. Token bucket also generalizes gracefully: different endpoints can charge different costs, premium tiers get larger buckets and faster refills, and a hierarchy of buckets, per user, per API key, and global, can each veto a request. Its one conceptual requirement is choosing capacity and refill rate honestly. A huge capacity with a slow refill permits enormous bursts that can still flatten a backend, while a tiny capacity makes the limiter feel like a fixed rate with no tolerance for natural jitter in client timing.
+
+<Callout title="Capacity is burst, refill is sustained rate" tone="blue">
+A token bucket separates two questions that fixed windows blur together: how large a burst may a client send at once, answered by the bucket capacity, and how fast may it go forever, answered by the refill rate. Tune both, because either one alone leaves a hole.
+</Callout>
+
+## Leaky bucket and smoothing output
+
+The leaky bucket is the token bucket's close relative with the opposite emphasis. Requests enter a bucket, conceptually a queue, and leak out at a constant rate for processing. If the bucket is full when a request arrives, the request is rejected or dropped. Where the token bucket permits bursts to pass through immediately as long as tokens are available, the leaky bucket smooths everything: output proceeds at the leak rate no matter how bursty the input, as long as the queue does not overflow. This is ideal for shaping traffic into a downstream system that wants a steady stream, such as a payment processor, a legacy service, or a network link, and it is the classic algorithm in network traffic management.
+
+Two implementations share the name. The queue version literally holds requests and processes them at intervals, which adds latency but guarantees spacing. The meter version, sometimes called leaky bucket as a meter, tracks a water level that rises with each admitted request and drains at the leak rate, admitting only if the level stays within capacity; it makes an immediate admit or reject decision without queueing, and mathematically it resembles a token bucket with the variables inverted. Choosing between them is choosing whether excess work should wait in line or be refused at the door. For public APIs, refusal with a clear retry signal is usually kinder than silent queueing, because the client can decide whether the work is still worth doing. For internal pipelines, queueing and smoothing often win.
+
+## GCRA: one timestamp, exact behavior
+
+The generic cell rate algorithm, GCRA, comes from telecommunications, where it policed traffic on ATM networks, and it has been rediscovered by API engineers because it delivers token-bucket-like behavior with a single stored timestamp per client. GCRA is defined by an emission interval, the reciprocal of the sustained rate, and a tolerance that permits bursting. Each client has a theoretical arrival time, TAT. A request arriving at time t is admitted if it is not too early relative to the TAT and tolerance; on admission, the TAT advances by the emission interval, or to t plus the emission interval if that is later. Intuitively, the TAT is when the client's budget will have fully recovered, and the tolerance is how far ahead of schedule the client may run, which corresponds to bucket capacity.
+
+GCRA's appeal is efficiency and precision. One timestamp per key means tiny storage, one atomic update per request, and no floating-point token arithmetic, which makes it attractive in Redis scripts and in high-throughput proxies. Libraries and papers often present it as equivalent to a token bucket with specific parameters, and for practical purposes you can treat it that way: pick a rate and a burst tolerance, and GCRA enforces both exactly. Its downside is explainability. Token buckets can be explained to customers and support teams in a sentence; theoretical arrival times cannot. Many teams therefore design and document in token bucket terms and implement whichever variant their infrastructure makes cheapest.
+
+## Distributed rate limiting
+
+Everything above assumes one process holding the counters. Real services run many instances behind a load balancer, and a per-instance limit of 100 requests per minute becomes 1,000 across ten instances, with the effective limit depending on how traffic happens to distribute. The standard answer is a shared store, most often Redis, holding counters or bucket state per client, updated with atomic operations or small Lua scripts so that concurrent requests cannot race past the limit. Redis is fast enough for most APIs, its key expiry cleans up idle clients automatically, and its data structures fit counters, sorted sets for sliding logs, and hashes for bucket state.
+
+Centralizing has costs that must be engineered around. Every request now pays a network round trip to the limiter, adding latency and a dependency: if Redis is down, do you fail open and admit everything, risking overload, or fail closed and reject everything, causing an outage of your own making? Most systems fail open for general API traffic and fail closed only for sensitive endpoints such as login or password reset, and they cache or batch decisions where possible. Hot keys are another hazard, because a single popular client or a global limit concentrates updates on one Redis shard. Mitigations include approximate local counting with periodic synchronization, token leasing, where each instance borrows a chunk of tokens from the central bucket and spends locally, and sharding limits by client so load spreads naturally. Clock behavior matters too: use monotonic time within a process, beware clock skew between instances when timestamps are compared, and prefer letting the store's own time or atomic script define now. The goal is a limiter that is accurate enough to protect the system and cheap enough never to become the bottleneck it was meant to prevent.
+
+<Callout title="Decide your failure mode before Redis decides for you" tone="amber">
+A distributed limiter is a dependency on the request path. Choose in advance whether each endpoint fails open or fails closed when the store is unreachable, test that behavior, and make sure the limiter's own latency and hot keys cannot take down the service it protects.
+</Callout>
+
+## The 429 response and rate limit headers
+
+When a request is rejected for exceeding a limit, HTTP provides a dedicated status code: 429 Too Many Requests, standardized in RFC 6585. A good 429 response is a piece of API design, not an afterthought. It should carry a Retry-After header stating how many seconds the client should wait, or an HTTP date at which to retry, computed from the algorithm's state rather than a constant. It should include rate limit headers so clients can pace themselves before hitting the wall. The IETF has been standardizing these as RateLimit-Limit, RateLimit-Remaining, and RateLimit-Reset, with a newer structured RateLimit header and RateLimit-Policy describing the quota, while many existing APIs use X-RateLimit-Limit, X-RateLimit-Remaining, and X-RateLimit-Reset variants. Whichever dialect you choose, document it, send it on successful responses as well as rejections, and make the reset value unambiguous, because seconds-from-now and Unix timestamps are both in the wild and confusing them breaks clients.
+
+The response body should be machine-readable and human-helpful: an error code, a message naming the limit that was hit, and ideally a link to documentation about quotas and how to request an increase. For browser-facing endpoints, a friendly page beats raw JSON. Two subtleties matter. First, do not leak information that helps attackers calibrate, such as exactly how many password attempts remain before lockout on an account they do not own; generic messages are safer there. Second, consider whether rejected requests should count against the limit. Counting them can keep an abusive client locked out longer, which may be desirable, but it can also punish a client whose retries are merely mistimed and turn a brief excess into a long ban. Token bucket designs naturally avoid the question, because rejected requests spend nothing and recovery depends only on time.
+
+## How clients should back off: exponential delay with jitter
+
+Rate limiting only works as a system if clients respond to 429s sensibly. The canonical client behavior is exponential backoff with jitter: wait a short base delay, double it after each failure up to a cap, and randomize the actual wait within that window so that many clients rejected at the same moment do not all retry in lockstep and recreate the spike. Full jitter, choosing a uniform random wait between zero and the current cap, is the variant popularized by the AWS Architecture Blog and works well in practice. Honor Retry-After when the server provides it, treating it as a floor rather than a suggestion, and add jitter on top so a fleet of your own workers does not synchronize. Cap total retry time and attempts, because some requests, especially non-idempotent ones, should not be retried blindly at all. Client libraries and SDKs should implement this once, correctly, so application developers inherit good behavior; an API whose official client retries instantly in a loop is an API that will be rate limited by its own ecosystem. Server operators, for their part, should remember that a 429 without Retry-After is an invitation to guess, and clients guess badly.
+
+## Who gets limited: IP, user, API key, and beyond
+
+A limiter needs an identity to count against, and each choice has failure modes. IP address is available before authentication and is the natural key for login and signup protection, but it punishes shared addresses: corporate NATs, universities, mobile carrier gateways, and VPN exits can put thousands of legitimate users behind one address, while an attacker with a botnet or a pool of IPv6 addresses can rotate identities cheaply. Authenticated user ID is precise and fair for logged-in traffic but useless against pre-auth abuse. API keys are the standard for developer platforms, letting limits map to pricing tiers and letting you revoke or upgrade a single customer, though a leaked key inherits the victim's quota until rotated. Mature systems layer identities: a generous per-IP limit to blunt floods, a per-account or per-key limit for fairness and billing, stricter per-endpoint limits for expensive or sensitive operations, and a global limit or load shedder as the last line of defense. Costs can differ by endpoint too, charging a search or report generation many tokens while a health check or a cached read costs a fraction of one, which aligns the limit with actual resource consumption instead of raw request count.
+
+Special care applies to authentication endpoints. Limiting login attempts per account slows credential stuffing but enables denial of service against a victim if lockout is absolute, so progressive delays, CAPTCHAs after a threshold, and limits keyed by account plus IP are preferred over hard lockouts. Password reset and email-sending endpoints need limits to prevent inbox flooding and to control sending costs, keyed by destination as well as source. One-time code verification must be limited tightly, because a six-digit code has only a million possibilities and unlimited guesses will eventually succeed. In each case the limit is a security control, and its parameters should be reviewed with the same rigor as the authentication logic itself.
+
+## Choosing limits that match reality
+
+The hardest part of rate limiting is not the algorithm; it is the numbers. Limits set by intuition are usually wrong in both directions, strangling legitimate batch jobs while permitting abuse that stays politely under the ceiling. Start from measurement: log per-client request rates at fine granularity, look at percentiles rather than averages, and identify what your best customers actually do at their busiest, including seasonal peaks and retry storms after incidents. Set the sustained rate comfortably above legitimate p99 behavior, set burst capacity to absorb normal spikiness such as a client syncing after downtime, and reserve hard rejections for behavior clearly outside the envelope. Roll out in observe-only mode first, recording which requests would have been rejected, and review that list for false positives before enforcing. Provide a path to higher limits, whether self-service tiers or a support request, because a limit with no appeal process becomes a reason to churn. Finally, revisit limits as the product and infrastructure change; a ceiling chosen when the database was small becomes an artificial bottleneck after you scale, and a limit that was safe before an expensive endpoint launched may be far too generous after.
+
+Communicate limits as part of the product. Document them where developers will actually read them, return headers on every response, warn customers approaching their ceilings through dashboards or email, and make error messages actionable. Rate limiting done transparently builds trust: clients can design around known constraints, capacity planning becomes a conversation instead of a surprise, and the limiter fades into the background where infrastructure belongs. The alternative, silent and arbitrary rejection, teaches clients to retry aggressively, shard accounts, and distrust your platform, which makes every problem in this article worse.
+
+## Frequently asked questions
+
+### What is the difference between a token bucket and a leaky bucket?
+
+A token bucket lets bursts pass immediately if tokens have accumulated, then enforces the refill rate once the burst budget is spent. A leaky bucket smooths output to a constant rate, queueing or rejecting excess input so downstream systems see a steady stream. Choose token bucket for APIs that tolerate bursts, leaky bucket for shaping traffic into a steady flow.
+
+### Why do fixed window limits allow double bursts?
+
+Because counters reset at window boundaries. A client can spend its full allowance at the end of one window and again at the start of the next, sending twice the limit in a short span without breaking the rule. Sliding window counters and token buckets exist largely to remove this boundary effect.
+
+### What should a 429 response contain?
+
+The 429 status code, a Retry-After header with the wait time computed from the limiter's state, rate limit headers showing the limit, remaining allowance, and reset time, and a machine-readable body naming the limit hit with a link to documentation. Send the headers on successful responses too so clients can pace themselves.
+
+### How should clients handle rate limiting?
+
+Honor Retry-After, then retry with exponential backoff and full jitter, capping attempts and total wait time. Jitter is essential so many rejected clients do not retry in lockstep and recreate the spike. Official SDKs should implement this behavior by default.
+
+### Should rate limits be per IP address or per API key?
+
+Both, layered. Per-IP limits blunt unauthenticated abuse such as credential stuffing, while per-user or per-API-key limits provide fairness and map to pricing tiers. Per-IP limits alone punish shared NAT addresses and are easily rotated by attackers, so they should be generous and combined with identity-based limits.
+
+### How do distributed systems enforce one limit across many servers?
+
+Usually with a shared store such as Redis holding counters or bucket state, updated atomically or with Lua scripts. Each instance checks the central state per request, or borrows chunks of tokens to reduce round trips. Decide in advance whether endpoints fail open or fail closed if the store is unreachable.
+
+## Try these free tools
+
+Scheduling retries, validating payloads, and configuring servers all touch rate limiting work. These free MeridianParagon tools run in your browser:
+
+- [Cron Expression Explainer](https://meridianparagon.com/cron-expression-explainer) — decode the schedules behind batch jobs and retry timers that must respect rate limits.
+- [Time Calculator](https://meridianparagon.com/time-calculator) — convert between seconds, minutes, and hours when setting windows and refill rates.
+- [JSON Schema Generator](https://meridianparagon.com/json-schema-generator) — generate schemas for the machine-readable error bodies your 429 responses return.
+- [cURL to Code Converter](https://meridianparagon.com/curl-to-code-converter) — turn a test request into client code that handles 429 responses and backoff.
+- [htaccess Generator](https://meridianparagon.com/htaccess-generator) — generate Apache configuration for basic request controls at the server edge.
+
+Rate limiting is a small set of algorithms wrapped in a large set of judgments: whose traffic, how much burst, what to say when refusing, and how to fail when the limiter itself is in trouble. Get the token bucket math right, communicate the contract clearly, and your service stays fast and fair even when someone asks for far too much.
