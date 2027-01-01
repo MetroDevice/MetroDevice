@@ -175,6 +175,14 @@ import HowMqttWorks from './posts/how-mqtt-works-iot-messaging.mdx';
 import HowHdrDisplaysWork from './posts/how-hdr-displays-and-tone-mapping-work.mdx';
 import HowDnsOverHttpsWorks from './posts/how-dns-over-https-and-dns-over-tls-work.mdx';
 import HowErrorCorrectionWorks from './posts/how-error-correction-works-reed-solomon.mdx';
+import HowPhotolithographyWorks from './posts/how-photolithography-works-euv-chip-fabrication.mdx';
+import HowFftWorks from './posts/how-fast-fourier-transform-works-fft.mdx';
+import HowZeroKnowledgeProofsWork from './posts/how-zero-knowledge-proofs-work.mdx';
+import HowVirtualDomWorks from './posts/how-virtual-dom-and-react-reconciliation-work.mdx';
+import HowDataWarehousesWork from './posts/how-data-warehouses-work-columnar-storage-olap.mdx';
+import HowAudioCodecsWork from './posts/how-audio-codecs-work-mp3-aac-opus.mdx';
+import HowMatchingEnginesWork from './posts/how-stock-exchange-matching-engines-work.mdx';
+import HowBrainComputerInterfacesWork from './posts/how-brain-computer-interfaces-work.mdx';
 
 export type Category =
   | 'Artificial Intelligence'
@@ -1612,6 +1620,70 @@ export const posts: Post[] = [
     description: 'Polynomials over finite fields, parity symbols, erasure decoding and interleaving: rebuilding data from damaged pieces.',
     category: 'Programming', date: '2027-01-01', readTime: 14, author: AUTHOR,
     authorInitials: INITIALS, image: '/images/how-error-correction-works-reed-solomon.jpg', popular: 92, Content: HowErrorCorrectionWorks,
+  },
+  {
+    slug: 'how-photolithography-works-euv-chip-fabrication',
+    tags: ['photolithography','EUV','chip fabrication','semiconductors'],
+    title: 'How Photolithography Works: EUV Light, Photomasks, Photoresist and Printing Billion-Transistor Chips Explained',
+    description: 'DUV vs EUV, tin plasma light sources, reflective mirrors, immersion and multi-patterning: how chip patterns are printed at nanometer scale.',
+    category: 'Systems & Hardware', date: '2027-01-01', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-photolithography-works-euv-chip-fabrication.jpg', popular: 93, Content: HowPhotolithographyWorks,
+  },
+  {
+    slug: 'how-fast-fourier-transform-works-fft',
+    tags: ['FFT','Fourier transform','signal processing','algorithms'],
+    title: 'How the Fast Fourier Transform Works: DFT, Butterflies, Twiddle Factors and Why FFT Powers Audio, Images and Wireless Explained',
+    description: 'Cooley-Tukey divide and conquer, butterfly operations, bit reversal and windowing: turning O(n squared) frequency analysis into O(n log n).',
+    category: 'Programming', date: '2027-01-01', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-fast-fourier-transform-works-fft.jpg', popular: 94, Content: HowFftWorks,
+  },
+  {
+    slug: 'how-zero-knowledge-proofs-work',
+    tags: ['zero-knowledge proofs','zk-SNARKs','zk-STARKs','cryptography'],
+    title: 'How Zero-Knowledge Proofs Work: Provers, Verifiers, zk-SNARKs, zk-STARKs and Proving Without Revealing Explained',
+    description: 'Completeness, soundness and zero knowledge, Fiat-Shamir, circuits and trusted setups: proving a statement is true without revealing why.',
+    category: 'Cybersecurity', date: '2027-01-01', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-zero-knowledge-proofs-work.jpg', popular: 95, Content: HowZeroKnowledgeProofsWork,
+  },
+  {
+    slug: 'how-virtual-dom-and-react-reconciliation-work',
+    tags: ['virtual DOM','React','reconciliation','Fiber'],
+    title: 'How the Virtual DOM and React Reconciliation Work: Diffing, Keys, Fiber and Efficient UI Updates Explained',
+    description: 'Render vs commit, O(n) diffing heuristics, keys and state identity, Fiber time slicing, and how signals compare with the virtual DOM.',
+    category: 'Web Development', date: '2027-01-01', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-virtual-dom-and-react-reconciliation-work.jpg', popular: 93, Content: HowVirtualDomWorks,
+  },
+  {
+    slug: 'how-data-warehouses-work-columnar-storage-olap',
+    tags: ['data warehouse','OLAP','columnar storage','analytics'],
+    title: 'How Data Warehouses Work: Columnar Storage, OLAP, Star Schemas and Scanning Billions of Rows Explained',
+    description: 'Row vs column storage, dictionary and run-length encoding, vectorized execution, partition pruning and MPP queries over billions of rows.',
+    category: 'Data & Databases', date: '2027-01-01', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-data-warehouses-work-columnar-storage-olap.jpg', popular: 92, Content: HowDataWarehousesWork,
+  },
+  {
+    slug: 'how-audio-codecs-work-mp3-aac-opus',
+    tags: ['audio codecs','MP3','AAC','Opus'],
+    title: 'How Audio Codecs Work: Psychoacoustics, MDCT, Bitrate and Why MP3, AAC and Opus Sound Different Explained',
+    description: 'Psychoacoustic masking, MDCT filter banks, bit allocation and joint stereo: how lossy codecs shrink music and voice with minimal audible loss.',
+    category: 'Systems & Hardware', date: '2027-01-01', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-audio-codecs-work-mp3-aac-opus.jpg', popular: 91, Content: HowAudioCodecsWork,
+  },
+  {
+    slug: 'how-stock-exchange-matching-engines-work',
+    tags: ['matching engine','order book','price-time priority','latency'],
+    title: 'How Stock Exchange Matching Engines Work: Order Books, Price-Time Priority, Latency and Fairness Explained',
+    description: 'Limit and market orders, bid-ask spreads, deterministic sequencing, colocation and circuit breakers inside an exchange matching engine.',
+    category: 'Programming', date: '2027-01-01', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-stock-exchange-matching-engines-work.jpg', popular: 92, Content: HowMatchingEnginesWork,
+  },
+  {
+    slug: 'how-brain-computer-interfaces-work',
+    tags: ['brain-computer interface','EEG','neural decoding','prosthetics'],
+    title: 'How Brain-Computer Interfaces Work: Neural Signals, Electrodes, Decoding Algorithms and Thought-Controlled Devices Explained',
+    description: 'EEG, ECoG and intracortical arrays, signal chains and machine learning decoders: turning neural activity into cursor movement and speech.',
+    category: 'Artificial Intelligence', date: '2027-01-01', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-brain-computer-interfaces-work.jpg', popular: 94, Content: HowBrainComputerInterfacesWork,
   },
 ];
 
