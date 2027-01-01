@@ -1,0 +1,130 @@
+import { Callout } from '@/components/Callout';
+
+A three-minute song stored as raw digital audio occupies about thirty megabytes, yet the same song streamed to your phone may use less than a tenth of that and still sound, to most ears, like the same recording. That disappearing act is performed by audio codecs, the compression systems behind MP3, AAC, Opus, FLAC, podcasts, voice calls, and every streaming service. The most successful ones exploit the limits of human hearing itself, discarding sounds your ear cannot perceive because louder sounds nearby are masking them, and spending the saved bits where your ear is most sensitive. This guide explains how audio codecs work: raw PCM and its size, lossless versus lossy compression, psychoacoustic masking, the modified discrete cosine transform, bit allocation, joint stereo, and why MP3, AAC, Opus, and FLAC sound different at the same bitrate.
+
+![Illustration of sound waves passing through layered filters and being compressed into a smaller stream of glowing data blocks with headphones nearby](/images/how-audio-codecs-work-mp3-aac-opus.jpg)
+
+## PCM: what raw digital audio actually is
+
+Digital audio begins as pulse-code modulation, or PCM. A microphone produces a continuously varying voltage, and an analogue-to-digital converter samples that voltage thousands of times per second, storing each sample as a number. CD audio samples 44,100 times per second per channel, with 16 bits per sample, in stereo. The arithmetic is unforgiving: 44,100 samples times 16 bits times 2 channels equals about 1.41 million bits per second, roughly 10.6 megabytes per minute. A three-minute song is about 32 megabytes before anyone has done anything clever.
+
+Bit depth and sample rate describe the resolution of that capture. Sixteen bits provide about 96 decibels of theoretical dynamic range, the distance between the quietest representable signal and the loudest. Twenty-four-bit recording, standard in studios, extends that range far beyond what playback equipment and rooms can reproduce, which gives engineers headroom while mixing. Sample rates of 44.1 or 48 kilohertz capture frequencies up to about half the sample rate, comfortably covering the roughly 20 kilohertz limit of human hearing. Higher rates exist for production and archival reasons, but the raw size problem only grows.
+
+## Lossless versus lossy compression
+
+Lossless codecs such as FLAC, ALAC, and WAV files compressed with general tools reconstruct the original PCM exactly, bit for bit. They work by prediction and entropy coding. A predictor guesses each sample from previous samples, and only the error, which is usually small, is stored. Entropy coding then assigns short codes to common error values and longer codes to rare ones. Because music is somewhat predictable, FLAC typically reduces size by thirty to fifty percent. That is impressive and completely insufficient for streaming over constrained connections, because a FLAC song is still several megabytes and needs roughly 700 to 1,000 kilobits per second.
+
+Lossy codecs take the bolder path: they throw information away permanently, choosing what to discard so that the result sounds as close as possible to the original for a given bitrate. MP3, AAC, Vorbis, and Opus are lossy. At generous bitrates their output can be perceptually transparent, meaning listeners cannot reliably distinguish it from the original in controlled tests. At low bitrates the compromises become audible as watery cymbals, smeared transients, warbling sustained notes, and a collapsed stereo image.
+
+<Callout title="Lossy means discarded, not hidden" tone="orange">
+A lossy encoder permanently removes parts of the signal it judges inaudible. Decoding produces an approximation, not the original. Converting that approximation to a lossless format preserves the approximation perfectly and restores nothing. Always keep a lossless master if you may need to re-encode later.
+</Callout>
+
+## Psychoacoustics: exploiting how hearing works
+
+Human hearing is not a microphone with a flat response. Sensitivity varies enormously with frequency: we hear midrange sounds, roughly where speech lives, far more easily than very low or very high ones at the same physical level. More importantly, sounds mask other sounds. A loud tone raises the threshold at which nearby frequencies can be heard, an effect called simultaneous masking. A loud sound also masks quieter sounds just before and after it in time, called temporal masking, with the after-effect lasting much longer than the before-effect.
+
+A psychoacoustic model inside the encoder estimates, moment by moment and frequency band by frequency band, how much noise can be hidden under the signal without being heard. Quantization, the step that actually discards information, introduces noise. If that noise sits below the masking threshold, the listener hears the music and not the error. The encoder's real job is therefore not to reproduce the waveform, but to shape its errors so they fall where the ear cannot detect them. Two files with identical measured error can sound very different depending on where that error was placed.
+
+## From waveform to frequency: filter banks and the MDCT
+
+Masking depends on frequency, so encoders first convert short slices of the waveform into frequency components. MP3 uses a hybrid system: a polyphase filter bank splitting the signal into 32 subbands, followed by a modified discrete cosine transform, or MDCT, within each subband. AAC and Opus use the MDCT more directly, with window sizes that switch between long and short depending on the signal.
+
+The MDCT is well suited to audio because it overlaps consecutive blocks, avoiding the clicks that naive block transforms would create at boundaries, and because it compacts energy: a sustained musical note concentrates into a few large coefficients, while most coefficients are near zero and cheap to encode. The encoder then quantizes those coefficients, rounding them to coarser steps where masking permits, and entropy-codes the result, typically with Huffman coding in MP3 and AAC and arithmetic coding in Opus.
+
+Window switching handles transients such as drum hits and castanets. A long window gives fine frequency resolution, ideal for steady tones, but spreads quantization noise across the whole block in time. If a sharp attack occurs near the end of a long block, noise can appear just before the attack, where temporal masking is weak, producing an audible pre-echo. Short windows sacrifice frequency resolution to confine noise in time. Detecting attacks and switching windows quickly is one of the details that separates a good encoder from a mediocre one, and one reason percussive music is a classic codec stress test.
+
+```text
+Rough sizes for one three-minute stereo song
+
+Raw PCM (CD quality)   about 32 MB    1411 kbps
+FLAC (lossless)        about 18 MB     800 kbps typical
+MP3 at 320 kbps        about 7.2 MB    320 kbps
+AAC at 256 kbps        about 5.8 MB    256 kbps
+Opus at 128 kbps       about 2.9 MB    128 kbps
+Opus at 64 kbps        about 1.4 MB     64 kbps
+
+Bitrate is the budget. The codec decides how to spend it,
+moment by moment, across frequencies and channels.
+```
+
+## Bit allocation, bitrate, and the quality curve
+
+An encoder operating at a fixed bitrate has a strict budget for every second of audio. Bit allocation is the process of deciding which frequency bands get more bits and which get fewer, guided by the psychoacoustic model. Bands where masking hides noise well are quantized coarsely or even zeroed. Exposed bands, where the ear is sensitive and the signal is sparse, receive finer quantization. A bit reservoir lets the encoder save bits during easy passages, such as silence or a solo voice, and spend them on difficult moments such as a full orchestra entering.
+
+Quality rises steeply at first and then flattens. Moving from 64 to 128 kilobits per second transforms muffled, artefact-heavy audio into something clearly musical. Moving from 192 to 320 kilobits per second with a modern codec is subtle, and beyond transparency extra bits buy nothing audible at all, only insurance. Where transparency sits depends on the codec, the listener, the equipment, and the material. Castanets, harpsichord, and dense cymbal work remain hard; solo speech is easy. Any claim that one bitrate is simply CD quality for all listeners and all music should be treated with suspicion.
+
+<Callout title="Bitrate is a budget, not a quality score" tone="green">
+The same bitrate means different quality in different codecs, and even in different encoders of the same format. A well-tuned modern encoder at 128 kilobits per second can outperform an old encoder at 192. Compare codecs by listening tests at matched bitrates, not by the number alone.
+</Callout>
+
+Stereo music contains correlated information: the left and right channels often resemble each other, especially for bass and centred vocals. Joint stereo techniques exploit this. Mid-side coding encodes the sum of the channels, the mid signal, and the difference, the side signal. When the channels are similar, the side signal is small and cheap, freeing bits for the mid. Intensity stereo goes further at high frequencies and low bitrates, sending one combined signal plus directional cues, because human localisation at high frequencies relies more on level differences than on exact waveforms.
+
+## MP3, AAC, Opus, and FLAC compared
+
+MP3, formally MPEG-1 Audio Layer III, was standardised in the early 1990s and changed music distribution forever. Its psychoacoustic model and bit reservoir were remarkable for the era, and its decoder is supported everywhere. By modern standards it is inefficient: it needs roughly 192 to 320 kilobits per second for high quality, handles transients and stereo less gracefully, and is a poor choice below 128 kilobits per second. Its virtue today is compatibility, not efficiency.
+
+AAC, the Advanced Audio Coding format used by Apple Music, YouTube, and many broadcast systems, improved on MP3 with a cleaner MDCT design, better window switching, and more flexible tools. At the same bitrate AAC generally sounds better than MP3, and 256 kilobits per second AAC is transparent for most listeners and material. HE-AAC variants extend AAC down to very low bitrates for speech and radio using spectral band replication.
+
+Opus, standardised by the IETF in 2012 and built from the SILK speech codec and the CELT music codec, is the current efficiency leader for general audio. It scales from tiny speech bitrates to high-quality music, switches strategies depending on content, and typically matches or beats AAC at lower bitrates, with strong performance around 96 to 160 kilobits per second for stereo music. It is the default in WebRTC, which means it powers browser calls and much modern voice chat. FLAC, by contrast, makes no perceptual compromises at all: it is lossless, larger, and ideal for archives and production masters.
+
+| Codec | Type | Typical music bitrate | Strengths | Weaknesses |
+| --- | --- | --- | --- | --- |
+| MP3 | Lossy | 192 to 320 kbps | Universal support, simple | Inefficient, weak at low bitrates |
+| AAC | Lossy | 128 to 256 kbps | Better than MP3, widely supported | Encoder quality varies |
+| Opus | Lossy | 64 to 160 kbps | Most efficient, low latency, speech and music | Less support in older hardware |
+| FLAC | Lossless | 700 to 1000 kbps | Bit-exact, ideal master format | Large files, not for tight bandwidth |
+
+## Latency: why calls choose Opus
+
+MP3 and AAC use relatively long frames and encoder lookahead, adding tens of milliseconds or more, which is fine for files and poor for calls. Opus was designed for interactive use, with frame sizes as short as 2.5 milliseconds and typical algorithmic delay around 20 milliseconds or less in its common modes, while still coding music well. It also adapts bitrate smoothly as network conditions change, conceals lost packets gracefully, and handles speech at bitrates where music codecs collapse. That combination, rather than any single benchmark, is why Opus won the real-time world.
+
+## Transcoding and generation loss
+
+Every lossy encode discards information based on what the encoder believes is inaudible in the signal it received. Transcoding, decoding a lossy file and re-encoding it with another lossy codec or a lower bitrate, compounds the damage. The second encoder analyses a signal that already contains shaped quantization noise and missing components. It may waste bits faithfully preserving artefacts from the first encode, and its own masking decisions, made on the altered signal, can expose noise that was previously hidden. The result is generation loss, analogous to photocopying a photocopy.
+
+Practical consequences follow. Converting MP3 to AAC at the same bitrate makes quality worse, not equal. Uploading a lossy file to a platform that re-encodes it, as most video and social platforms do, stacks two generations of loss, so uploading the highest quality master available genuinely helps. Editing should happen on lossless files, with lossy encoding as the final step, once. And no tool can restore a low-bitrate file to its original quality, because the discarded detail is gone; enhancement tools can guess and polish, but guessing is not recovery.
+
+<Callout title="Encode once, from the best master" tone="blue">
+Keep a lossless master, do all editing and level changes on it, and encode to the delivery format a single time at the end. If a platform will re-encode your upload anyway, give it the cleanest source you have. Every avoidable lossy generation is quality you cannot buy back.
+</Callout>
+
+## Streaming, adaptive bitrate, and choosing settings
+
+Streaming services rarely send one fixed file. They encode each track or programme at several bitrates and codecs, split the result into small segments, and let the player switch quality as network conditions change. This adaptive bitrate approach, familiar from video, means a song may start at a modest bitrate, rise to high quality on a stable connection, and dip rather than stall when the network weakens. The codec choice and bitrate ladder are tuned per device and connection, which is why the same service sounds different on a phone on a train and a desktop on fibre.
+
+For your own files, a few rules cover most cases. Archive in FLAC or another lossless format. For a portable music library, Opus around 128 to 160 kilobits per second or AAC around 192 to 256 gives excellent quality in modest space, with MP3 at 320 reserved for maximum compatibility. For podcasts and speech, mono Opus or AAC at 48 to 96 kilobits per second is usually plenty, and intelligibility benefits more from good recording and level control than from extra bits. For calls and live interaction, Opus is the obvious default. Whatever you choose, encode from the best master, once, and let the psychoacoustic model spend your bits where your ears will actually notice.
+
+## Frequently asked questions
+
+### Is 320 kbps MP3 the same quality as FLAC?
+
+No. A 320 kilobit per second MP3 is a high-quality lossy file that many listeners cannot distinguish from the original on most material, but it is not identical to the source and cannot be converted back. FLAC preserves the original exactly. The practical difference is often inaudible; the archival difference is absolute.
+
+### Why does Opus sound better than MP3 at lower bitrates?
+
+Opus is two decades newer and combines a speech codec, a music codec, better entropy coding, flexible frame sizes, and content-aware bit allocation. It spends bits more intelligently, especially on transients, stereo, and mixed speech and music. MP3 remains valuable for compatibility, but efficiency was never its strongest suit by modern standards.
+
+### What bitrate should I use for podcasts?
+
+Speech is far easier to code than music. Mono Opus or AAC between 48 and 96 kilobits per second usually sounds clean and keeps files small. If the podcast includes music, sound design, or stereo interviews, consider stereo at 96 to 128 kilobits per second. Recording quality and consistent loudness matter more than pushing bitrate higher.
+
+### Does converting MP3 to FLAC improve quality?
+
+No. FLAC will preserve the decoded MP3 signal exactly, including every artefact and missing detail, in a much larger file. Quality cannot increase through conversion. FLAC is the right choice when starting from a lossless source, not as a remedy for a lossy one.
+
+### Why do cymbals and castanets sound bad at low bitrates?
+
+These sounds are dense, noise-like, and full of sharp transients, which are expensive to represent and hard to mask. Encoders run out of bits, smear attacks in time, and produce watery or metallic artefacts. They are classic stress tests precisely because they defeat the assumptions lossy codecs rely on.
+
+## Try these free tools
+
+Converting, trimming, and cleaning audio files are everyday codec tasks, and these free MeridianParagon tools handle them directly in your browser:
+
+- [Audio Converter](https://meridianparagon.com/audio-converter) — convert recordings between common audio formats when a player or platform needs a different codec.
+- [FLAC to MP3](https://meridianparagon.com/flac-to-mp3) — create compact, universally compatible MP3 copies from lossless FLAC masters for portable devices.
+- [OGG to MP3](https://meridianparagon.com/ogg-to-mp3) — turn OGG Vorbis files into MP3 when older players or car stereos refuse to recognise them.
+- [Audio Trimmer](https://meridianparagon.com/audio-trimmer) — cut intros, silences, and unwanted sections from a recording before encoding it for delivery.
+- [Noise Reducer](https://meridianparagon.com/noise-reducer) — reduce background hiss and hum so speech remains clear even at modest bitrates.
+
+Audio codecs are a negotiation between mathematics and perception: transform the signal into frequencies, hide quantization noise beneath masking thresholds, allocate bits where ears are sensitive, and accept that the waveform will change so the experience does not. MP3 proved the idea, AAC refined it, Opus made it efficient and interactive, and FLAC reminds us what exactness costs. Choose the codec for the job, encode once from a clean master, and the compression stays invisible, which is the highest compliment a codec can earn.

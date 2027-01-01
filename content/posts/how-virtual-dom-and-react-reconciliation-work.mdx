@@ -1,0 +1,139 @@
+import { Callout } from '@/components/Callout';
+
+Every interactive web page is a negotiation between what the user sees and what the browser can afford to redraw. Modern interfaces update constantly: counters tick, lists filter as you type, dashboards stream new numbers, and a single keystroke can change a dozen parts of the screen. Updating the browser's Document Object Model directly for every change is possible, but doing it naively leads to tangled code and wasted layout work. React's answer is the virtual DOM, a lightweight description of the interface that the library compares against its previous version to work out the smallest sensible set of real DOM changes. This guide explains how the virtual DOM and React reconciliation work: the render and commit phases, the diffing heuristics, why keys matter so much, how Fiber made rendering interruptible, and when the virtual DOM is not actually the fastest approach.
+
+![Illustration of a layered tree of glowing UI component nodes being compared side by side with differences highlighted before updating a browser window](/images/how-virtual-dom-and-react-reconciliation-work.jpg)
+
+## Why the real DOM is expensive to touch
+
+The DOM is the browser's live tree representation of a page: elements, attributes, text nodes, and their relationships. It is also far more than a data structure. Reading layout properties can force the browser to recalculate styles and geometry synchronously, a behaviour developers call layout thrashing when it happens repeatedly. Writing to the DOM can invalidate cached layout, trigger style recalculation, repaint regions of the screen, and in the worst case reflow much of the document. A single DOM operation is usually cheap; thousands of poorly ordered operations interleaved with layout reads are not.
+
+There is a second, quieter cost: programmer complexity. If application code manually creates, moves, and deletes DOM nodes in response to every state change, the code must know exactly what the screen currently looks like and how each change should transform it. That imperative bookkeeping is where bugs breed, especially when several features update overlapping parts of the interface. Declarative UI flips the model. The developer describes what the interface should look like for a given state, and the framework works out how to get the real DOM from its current state to that description. The virtual DOM is the mechanism React uses to perform that translation efficiently enough to be practical.
+
+<Callout title="Declarative first, performance second" tone="green">
+The virtual DOM exists so developers can describe interfaces as a function of state instead of manually patching the page. Performance comes from batching and minimising real DOM mutations, not from the virtual tree being inherently faster than the DOM it eventually updates.
+</Callout>
+
+## What the virtual DOM actually is
+
+The virtual DOM is a tree of plain JavaScript objects describing elements. When you write JSX, it compiles into function calls that create element objects carrying a type, such as a string for a host element like div or a reference to a component function, plus props and children. These objects are cheap to create compared with real DOM nodes because they involve no layout, no style calculation, and no browser internals. A render pass produces a fresh virtual tree representing the desired interface; React keeps the previous tree so the two can be compared.
+
+Components fit into this picture as functions from props and state to element trees. When state changes, React re-runs the affected component functions to obtain a new description of their output. Nothing on screen has changed yet at this point. The new virtual tree is a proposal. Reconciliation is the process of comparing that proposal with the previous tree and deciding which real DOM nodes to create, update, move, or delete so the page matches the proposal. Only after those decisions are made does React apply them to the browser.
+
+## Render phase versus commit phase
+
+React divides every update into two phases. In the render phase, React calls component functions, builds the new virtual tree, and diffs it against the previous one to compute a list of changes. This phase is pure in principle: it should not cause side effects, because React may start it, pause it, discard it, or run it more than once, especially in development mode checks. In the commit phase, React applies the computed changes to the real DOM, runs layout effects, lets the browser paint, and then runs passive effects such as those registered with useEffect.
+
+The distinction explains several behaviours that puzzle beginners. A component function may run without anything appearing on screen, because its render was interrupted by a more urgent update or abandoned. State updates do not immediately change the DOM; they schedule a render. Effects run after commit precisely because they are allowed to touch the outside world, while render functions are not. Keeping render pure is therefore not a style preference but a correctness requirement that the architecture depends on.
+
+```jsx
+function Counter() {
+  const [count, setCount] = useState(0);
+
+  // Render phase: describe the UI for the current state.
+  // This function must stay pure; React may call it and
+  // discard the result without committing anything.
+  return (
+    <section>
+      <p>You clicked {count} times</p>
+      <button onClick={() => setCount(count + 1)}>
+        Increment
+      </button>
+    </section>
+  );
+}
+
+// Clicking schedules a re-render. React diffs the new tree
+// against the previous one, finds that only the text node
+// changed, and commits a single DOM text update.
+```
+
+## Reconciliation: the diffing heuristics that make it O(n)
+
+Comparing two arbitrary trees to find the minimal edit script is an expensive problem; classic algorithms run in cubic time relative to the number of nodes, which would be far too slow for user interfaces. React's reconciliation avoids that cost with two heuristics that hold for practical interfaces, reducing the diff to linear time in the number of elements. First, elements of different types produce different trees: if a div becomes a span, or one component type replaces another, React tears down the old subtree and builds the new one from scratch, discarding DOM nodes and component state beneath it. Second, developers can mark which children are stable across renders with a key prop, giving lists a notion of identity.
+
+Within those rules, the algorithm is straightforward. When two elements have the same type, React keeps the existing DOM node, updates only the changed attributes and props, and recurses into the children. When the type differs, it unmounts the old subtree, running effect cleanups, and mounts the new one. For children without keys, React matches them by position: the first child of the new list is compared with the first child of the old list, and so on. Positional matching is efficient when items are only appended, but it misattributes state when items are inserted, removed, or reordered, which is exactly the problem keys solve.
+
+<Callout title="Different type means a different tree" tone="orange">
+If the element type at a position changes, React discards the old subtree entirely, including its DOM nodes and component state, and builds the new subtree from scratch. Stable component types and stable tree structure are what allow reconciliation to reuse work instead of starting over.
+</Callout>
+
+## Keys and list identity: the most important prop you do not pass
+
+Keys tell React which list items correspond to each other across renders. When a list reorders, React uses keys to match each new item with its previous incarnation, moving the existing DOM node and preserving component state such as input focus, local state, and animation progress. Without keys, or with array indexes used as keys, identity is positional. Insert an item at the top of an index-keyed list and React believes every existing item changed into its neighbour, updating props down the line and attaching each item's state to the wrong data.
+
+The classic symptom is a list of editable rows where deleting the first row leaves the second row showing the first row's typed text or checkbox state. The data is correct; the identity mapping is wrong. The fix is a stable, unique key derived from the data itself, such as a database ID, never a random value generated during render. Random keys are worse than index keys, because every render then looks like an entirely new list, forcing full remounts, losing focus, and destroying performance. Keys must also be unique among siblings, though they need not be unique across the whole application.
+
+| List change | Index keys | Stable data keys |
+| --- | --- | --- |
+| Append an item | Efficient, existing rows untouched | Efficient, existing rows untouched |
+| Insert at the top | Every row appears changed, state shifts | One new row created, others preserved |
+| Reorder items | State attaches to positions, not items | DOM nodes move, state follows items |
+| Delete from the middle | Rows below inherit wrong state | Correct row removed, others intact |
+| Filter the list | Frequent prop churn and state mix-ups | Surviving rows keep identity and state |
+
+Keys also have a deliberate second use: changing a key forces React to remount that element with fresh state, a clean way to reset a form when switching between records. Used intentionally that is a feature; generated randomly during render, it destroys focus, state, and performance on every pass.
+
+## State preservation, batching, and avoiding wasted renders
+
+Reconciliation preserves state by matching component identity across renders. As long as the same component type occupies the same position, or carries the same key in a list, React keeps its state and updates its props. This is why state survives re-renders but resets when a component is conditionally removed and later re-added, or when its key changes. Understanding identity as position plus type plus key explains almost every state preservation surprise developers encounter.
+
+React also batches state updates. Multiple setState calls inside one event handler, or in modern React across timeouts, promises, and native events as well, are grouped into a single render pass rather than triggering a render each. Batching reduces diffing work and prevents intermediate inconsistent screens. On top of that, developers can skip work deliberately: memoising components so they re-render only when props change, memoising expensive calculations, and splitting state so that a frequently changing value does not re-render a huge subtree. These tools matter because the default behaviour, re-rendering a component and its children when its state changes, is correct but not always cheap.
+
+## Fiber: making rendering interruptible
+
+Before React 16, reconciliation was a synchronous recursive walk of the tree. Once an update started, it ran to completion, and a large tree could block the main thread long enough to drop animation frames and delay input handling. Fiber rewrote the reconciler around a work loop over units of work, each Fiber node representing a component or element instance with pointers to its child, sibling, and parent. Because the work is broken into small units linked explicitly, React can pause rendering, yield to the browser for input or paint, and resume later, or abandon low-priority work when something urgent arrives.
+
+Fiber also introduced priority. Updates are assigned lanes reflecting urgency: discrete input such as typing and clicking is urgent, while transitions, such as switching tabs or filtering a large list, can be marked as non-urgent with startTransition. In concurrent rendering, React may prepare a transition render in the background while keeping the current screen interactive, then commit the new tree when it is ready. Suspense builds on the same machinery, letting components signal that data is not ready so React can show a fallback without tearing down the existing interface.
+
+<Callout title="Fiber changed scheduling, not the diff" tone="blue">
+Fiber broke reconciliation into interruptible units of work with priorities, so urgent input can preempt background rendering. The diffing rules themselves stayed the same. What changed is that React can pause, resume, or discard render work before committing anything to the DOM.
+</Callout>
+
+## When the virtual DOM is not faster, and what alternatives do
+
+Honesty about trade-offs matters. The virtual DOM adds overhead: allocating element objects, diffing trees, and maintaining Fiber structures. For tiny widgets, highly custom canvas-like interfaces, or updates that touch a known single node at high frequency, direct DOM manipulation or a more targeted approach can be measurably faster. Frameworks built on fine-grained reactivity, such as Solid and Svelte's compiled output, take a different path: they track exactly which DOM nodes depend on which pieces of state and update only those nodes, with no tree diff at all. Signals, popularised by several libraries and now influencing mainstream frameworks, expose that fine-grained model directly to developers.
+
+These approaches trade one kind of complexity for another. Fine-grained systems avoid diffing cost but require a reactive graph, careful dependency tracking, and their own rules about when computations re-run. Compiled frameworks shift work to build time and generate imperative update code, which is efficient but ties behaviour to the compiler. The virtual DOM model keeps a simple, uniform mental model, components as functions of state, at the price of diffing overhead that is usually small relative to layout and paint. For most product interfaces, network latency, image weight, and layout cost dominate any diffing difference.
+
+| Approach | Update mechanism | Strength | Trade-off |
+| --- | --- | --- | --- |
+| Virtual DOM | Diff element trees, patch DOM | Simple mental model, mature ecosystem | Diffing and allocation overhead |
+| Fine-grained reactivity | Track dependencies per DOM node | Minimal update work, no diff | Reactive graph complexity |
+| Signals | Explicit reactive values read by effects | Precise, framework-agnostic updates | Manual dependency discipline |
+| Compiled frameworks | Build-time generated update code | Small runtime, fast updates | Behaviour depends on compiler |
+| Manual DOM code | Direct node manipulation | Fastest for known tiny updates | Bookkeeping bugs at scale |
+
+## Frequently asked questions
+
+### Is the virtual DOM faster than the real DOM?
+
+Not in isolation. Every virtual DOM update still performs real DOM operations, plus the cost of creating and diffing virtual trees. Its advantage is that it automatically batches and minimises DOM mutations for declarative code, avoiding the layout thrashing and redundant writes that hand-written updates often cause. A precise manual update of one node can be faster; a maintainable application usually benefits from the framework.
+
+### Why does React warn about missing keys in lists?
+
+Without keys, React matches list children by position, which misattributes component state and DOM identity when items are inserted, removed, or reordered. The warning prompts you to supply stable keys derived from the data so React can track each item across renders. Using array indexes silences the warning but keeps the positional behaviour, so it is only safe for static lists that never reorder or filter.
+
+### What happens when a component's key changes?
+
+React treats the element as a completely new instance. The old component unmounts, its state is discarded and its effects clean up, and a fresh component mounts with initial state. Developers use this deliberately to reset forms or restart animations when switching records. Accidentally generating random keys during render causes this remount on every render, which destroys focus, state, and performance.
+
+### What is the difference between rendering and committing in React?
+
+Rendering is React calling your component functions and diffing the resulting virtual tree against the previous one to compute changes; it must be pure and may be paused or discarded. Committing is applying those changes to the real DOM and running effects. A component can render several times without committing, which is why side effects belong in event handlers and effects, never in the render body.
+
+### Do signals and fine-grained frameworks make the virtual DOM obsolete?
+
+They offer a genuinely different trade-off, updating only the DOM nodes that depend on changed state and skipping tree diffing entirely. That can be more efficient, but it introduces reactive graph complexity and its own discipline. The virtual DOM remains a sound, well-understood model with a huge ecosystem. The right choice depends on the application, the team, and measured performance, not on fashion.
+
+## Try these free tools
+
+Building interfaces means shaping markup, styles, and data types every day, and these free MeridianParagon tools help with the everyday front-end chores around React work:
+
+- [CSS Grid and Flexbox Generator](https://meridianparagon.com/css-grid-flexbox-generator) — generate grid and flexbox layout CSS visually instead of memorising every property value.
+- [CSS HTML JS Formatter](https://meridianparagon.com/css-html-js-formatter) — beautify minified or messy front-end code so component markup and styles are readable again.
+- [HTML Minifier](https://meridianparagon.com/html-minifier) — shrink HTML output by removing whitespace and comments for faster page delivery.
+- [JavaScript Minifier](https://meridianparagon.com/javascript-minifier) — compress JavaScript bundles to reduce download size before deployment.
+- [JSON to TypeScript](https://meridianparagon.com/json-to-typescript) — turn JSON payloads into TypeScript interfaces for type-safe component props and API data.
+
+The virtual DOM is best understood as a contract: you describe the interface for each state, and React's reconciliation works out how to change the real DOM to match, using type comparison, keys, and identity rules that run in linear time. Fiber made that work interruptible and priority-aware, so interfaces stay responsive even while large updates are prepared. Whether you stay with React or explore fine-grained alternatives, understanding render and commit phases, stable keys, and the honest limits of diffing will make you a stronger front-end developer on any stack.

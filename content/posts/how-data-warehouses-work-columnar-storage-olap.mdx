@@ -1,0 +1,134 @@
+import { Callout } from '@/components/Callout';
+
+A busy online store can record millions of orders a day, yet a single question such as which product categories grew fastest in each region last quarter can bring its production database to its knees. The problem is that the system built to record one order at a time, quickly and safely, is shaped very differently from a system built to scan years of history and add it up. Data warehouses exist to solve that mismatch. They store copies of business data in a layout optimised for analysis rather than transactions, compress it aggressively, and use specialised execution engines that can read billions of rows in seconds. This guide explains how data warehouses work from the inside: columnar storage, compression and encoding, vectorized execution, partition pruning, star schemas, ETL and ELT pipelines, massively parallel processing, materialized views, and where the modern lakehouse fits.
+
+![Illustration of a data warehouse interior with tall columns of glowing data blocks being scanned by beams of light while charts rise above them](/images/how-data-warehouses-work-columnar-storage-olap.jpg)
+
+## OLTP and OLAP: two different kinds of database work
+
+Database workloads fall into two broad families. Online transaction processing, or OLTP, is the work of recording events as they happen: inserting an order, updating a balance, reserving a seat, changing an address. Each operation touches a small number of rows, must complete in milliseconds, and must respect strict consistency rules so that two customers cannot buy the last item at the same moment. The classic relational database, with row-oriented storage, indexes, and transactions, is built for exactly this.
+
+Online analytical processing, or OLAP, is the work of asking questions over large amounts of history: total revenue by month and country, average basket size by customer segment, churn by signup cohort, or the slowest suppliers over three years. A single OLAP query may read hundreds of millions of rows, join several large tables, group the results, and return only a few dozen summary rows. Latency is measured in seconds rather than milliseconds, reads vastly outnumber writes, and data usually arrives in batches rather than one row at a time.
+
+| Characteristic | OLTP systems | OLAP systems |
+| --- | --- | --- |
+| Typical operation | Insert, update, or read a few rows | Scan, join, and aggregate millions of rows |
+| Latency target | Milliseconds | Seconds to minutes |
+| Data volume per query | Small | Very large |
+| Write pattern | Continuous, row by row | Batch loads, append mostly |
+| Storage layout | Row oriented | Column oriented |
+| Main risk | Contention and inconsistency | Slow scans and high compute cost |
+| Example question | Has order 48291 shipped? | How did shipping times change by region this year? |
+
+<Callout title="A warehouse is a copy, on purpose" tone="green">
+A data warehouse deliberately duplicates data from operational systems. The duplication buys freedom: the analytical copy can be reorganised, compressed, aggregated, and even rebuilt without endangering the systems that record orders, payments, and signups. Freshness is traded for speed and safety, and modern pipelines have narrowed that freshness gap to minutes or seconds.
+</Callout>
+
+## Row storage versus column storage
+
+The single most important design decision in a warehouse is storing data by column rather than by row. In a row-oriented database, all the fields of one record sit together on disk: order id, customer id, order date, status, total, currency, shipping address, and dozens more. That layout is ideal when you want the whole record, as OLTP queries usually do. It is wasteful when you want only two fields from every record, because the engine must still read past all the other fields to reach the ones it needs.
+
+Columnar storage flips the layout. All values of the order date column are stored together, all values of the total column are stored together, and so on. A query that sums totals by month reads only the date and total columns and never touches addresses, notes, or status histories. On a wide table with eighty columns, reading three columns instead of eighty can reduce the data read by more than ninety percent before any other optimisation is applied. Less data read means less disk and network traffic, better use of CPU cache, and faster answers.
+
+Column storage has a cost, and it is paid on writes. Inserting one new row into a row store appends one record. Inserting one row into a column store touches every column structure, which is why warehouses prefer to load data in large batches and write it out in big, well-organised chunks, often called row groups, segments, or micro-partitions. Updates and deletes are also more awkward, and many warehouse engines handle them by writing new versions of blocks and marking old rows as deleted rather than editing in place. The design is a deliberate bet: writes are batched and relatively rare, reads are enormous, so optimise ruthlessly for reads.
+
+## Compression and encoding: why similar values shrink so well
+
+Columnar layout unlocks a second advantage: values in one column tend to resemble each other, and similar values compress extremely well. A country column may contain only forty distinct values across a billion rows. A status column may contain five. Timestamps increase steadily. Prices cluster in a narrow range. Warehouse engines exploit these patterns with lightweight encodings that are fast to decode, often faster than reading the uncompressed data would be.
+
+Dictionary encoding replaces each distinct value with a small integer code and stores the dictionary once. A billion rows of country names become a billion small integers plus a tiny lookup table. Run-length encoding stores repeated values as a value and a count, which is perfect for sorted data where the same value appears thousands of times in a row. Delta encoding stores the difference between consecutive values instead of the values themselves, turning steadily increasing timestamps or ids into small numbers that need few bits. Bit-packing then squeezes those small integers into the minimum number of bits each, so a column of codes from zero to forty needs six bits per row rather than eight or thirty-two. General-purpose compression such as Zstandard or Snappy is often applied on top.
+
+<Callout title="Sorting is a compression strategy" tone="blue">
+The order in which rows are stored matters as much as the encoding. Sorting a table by date, then region, then status creates long runs of identical or slowly changing values that dictionary, run-length, and delta encoding can crush. Good physical design in a warehouse is largely about choosing sort keys and clustering keys that match the questions people actually ask.
+</Callout>
+
+## Vectorized execution and scanning billions of rows
+
+Reading less data is only half the story. The other half is processing it efficiently. Traditional database engines often evaluate queries one row at a time, calling functions and interpreting expressions for each record. That per-row overhead is acceptable for thousands of rows and ruinous for billions. Analytical engines instead use vectorized execution: they process data in batches, typically thousands of values at a time, applying the same operation to a whole batch in a tight loop.
+
+Batch processing suits modern CPUs. Values of one type sit contiguously in memory, so they flow through caches efficiently. Compilers and engines can use SIMD instructions, which apply one instruction to several values at once, to compare, filter, and sum columns at remarkable speed. Dictionary-encoded columns can be filtered by comparing small integer codes rather than strings. Late materialization means the engine carries row positions through filters and only fetches the actual values of surviving rows at the end, avoiding work on rows that will be discarded.
+
+A typical analytical query shows all of this working together:
+
+```sql
+SELECT
+    DATE_TRUNC('month', order_date) AS month,
+    region,
+    SUM(total_amount) AS revenue,
+    COUNT(*) AS orders
+FROM fact_orders
+WHERE order_date >= DATE '2024-01-01'
+  AND status = 'completed'
+GROUP BY month, region
+ORDER BY month, region;
+```
+
+The engine reads the order date, region, total amount, and status columns only. It applies the date and status filters to batches of encoded values, discards most rows cheaply, groups the survivors, and sums the totals. Notice what never happens: no index lookup per row, no reading of customer addresses, no row-by-row interpretation. The query is a small number of fast passes over dense arrays of numbers, which is why it can finish in seconds over data that would take a transactional database far longer.
+
+## Partition pruning, zone maps, and skipping data entirely
+
+The fastest data to process is data you never read. Warehouses divide large tables into partitions, commonly by date, so a query restricted to last month only opens last month's partitions. Partition pruning can eliminate the great majority of a table before scanning begins, provided queries filter on the partition key. This is why analysts are taught to always include a date filter: it is not politeness, it is the difference between scanning a week and scanning a decade.
+
+Within partitions, engines keep lightweight metadata about each block of rows, often called zone maps or min-max indexes. For every block, the engine records the minimum and maximum value of each column. If a query asks for orders where total amount exceeds ten thousand and a block's maximum total is nine hundred, the whole block is skipped without reading it. The same trick applies to dates, ids, and sorted string columns. When data is clustered or sorted on the columns people filter by, zone maps become extremely effective, and queries can skip ninety-nine percent of blocks while still being exact.
+
+## Star schemas: facts, dimensions, and modelling for questions
+
+Warehouses organise data for analysis using dimensional modelling, most famously the star schema. At the centre sits a fact table containing measurable events: one row per order, per click, per shipment, or per transaction, with numeric measures such as quantity, amount, and duration, plus keys pointing outward. Around it sit dimension tables describing the context: customer, product, store, date, and channel. The diagram looks like a star, hence the name.
+
+Dimensional modelling deliberately denormalises. A customer dimension may repeat the customer's city, region, and segment on every row rather than splitting them into separate tables, because storage is cheap and joins are the expensive part. The date dimension is a favourite example: one row per calendar day with columns for month, quarter, fiscal period, weekday, and holiday flags, so analysts never need fragile date arithmetic in every query. Slowly changing dimensions handle history, recording, for example, that a customer lived in one city when an order was placed and another city now, so reports can answer either version of the question.
+
+<Callout title="Model for the question, not the source" tone="orange">
+Operational schemas model how data is captured safely. Warehouse schemas model how data is questioned. Copying an OLTP schema unchanged into a warehouse preserves every awkward join and buries analysts in complexity. The transformation into facts and dimensions, with business definitions applied once, is where much of a warehouse's value is created.
+</Callout>
+
+## ETL, ELT, and how data gets into the warehouse
+
+Data reaches the warehouse through pipelines. In the classic ETL pattern, extract, transform, load, data is pulled from source systems, cleaned and reshaped in a separate processing layer, and only then loaded into the warehouse in its final form. In the now-dominant ELT pattern, extract, load, transform, raw data is loaded into the warehouse or lake first, and transformations run inside the warehouse using its own compute, usually as SQL models managed by tools such as dbt.
+
+ELT won for practical reasons. Warehouse compute became elastic and relatively cheap, raw data retained in the warehouse can be re-transformed when definitions change, and SQL transformations are easier for analytics teams to test, version, and review than code in a separate system. Pipelines typically land raw tables that mirror the source, then build staging models that clean types and names, then intermediate models that join and deduplicate, and finally the fact and dimension tables that reports consume. Each layer is a table or view, each step is testable, and lineage tools can trace any number on a dashboard back to its sources.
+
+## MPP: many machines, one query
+
+A single server, however well tuned, has limits. Modern warehouses use massively parallel processing, or MPP, to split one query across many machines. The table is distributed across nodes, each node scans and partially aggregates its share, and the partial results are shuffled and combined. A sum over a billion rows becomes a thousand sums over a million rows each, followed by a final addition. Joins are handled by redistributing rows so that matching keys land on the same node, or by broadcasting small tables to all nodes.
+
+## Materialized views, cost, and the lakehouse
+
+Some questions are asked constantly: daily revenue, active users by week, inventory by warehouse. Recomputing them from raw facts on every dashboard load wastes money and time. Materialized views store the result of a query as a physical table and refresh it on a schedule or incrementally as new data arrives. Aggregate tables and pre-joined reporting tables play the same role in classic dimensional design.
+
+Data lakes took the opposite approach to warehouses: store everything cheaply in open file formats on object storage, in its raw form, and apply structure when reading. Lakes excel at variety, holding logs, images, and semi-structured events that warehouses handle awkwardly, and they avoid lock-in. Their historical weakness was governance and performance: without table management, updates, deletes, schema enforcement, and consistent snapshots were painful, and query engines had to work harder to prune and optimise.
+
+The lakehouse merges the two ideas. Open table formats such as Delta Lake, Apache Iceberg, and Apache Hudi add transactions, schema evolution, time travel, and efficient metadata on top of columnar files in object storage, while warehouse-style engines query them with the techniques described in this guide. In practice the boundary has blurred: warehouses read external lake data, lakehouse engines offer warehouse-grade SQL, and the meaningful questions are now about governance, cost, openness, and team skills rather than the label on the architecture diagram.
+
+## Frequently asked questions
+
+### What is the difference between a data warehouse and a database?
+
+A database in the everyday sense usually means a transactional system that records current state row by row with strict consistency. A data warehouse is an analytical system holding historical copies of data from many sources, laid out in columns, modelled as facts and dimensions, and optimised for scanning and aggregating large volumes. Most organisations need both, connected by pipelines.
+
+### Why is columnar storage faster for analytics?
+
+Analytical queries typically read a few columns from very many rows. Columnar storage reads only those columns, compresses similar values together very effectively, and lets engines process batches of values with vectorized code. Row storage forces the engine to read entire records, including fields the query never uses, which wastes disk bandwidth and cache.
+
+### What is a star schema in simple terms?
+
+A star schema has one central fact table of measurable events, such as orders, surrounded by dimension tables that describe context, such as customer, product, and date. Queries join the fact table to the dimensions they need, filter on dimension attributes, and aggregate the measures. The layout is simple for analysts and BI tools, and fast for engines.
+
+### How fresh is warehouse data, and can it be real time?
+
+Freshness depends on the pipeline. Nightly and hourly batches remain common, while change data capture and streaming ingestion can reduce latency to seconds. Real-time ingestion costs more and complicates correctness, especially with late and corrected records, so it is worth using where decisions genuinely depend on it rather than everywhere by default.
+
+### Is a lakehouse replacing the data warehouse?
+
+The lakehouse narrows the gap by adding warehouse features such as transactions, schema enforcement, and time travel to open files in object storage. Many organisations now run hybrid estates, with governed warehouse tables for core reporting and lakehouse tables for broader data. The underlying columnar, vectorized, parallel techniques are shared by both approaches.
+
+## Try these free tools
+
+Working with warehouse data means formatting queries, moving extracts between formats, and checking the shape of incoming files, and these free MeridianParagon tools help with those everyday tasks:
+
+- [SQL Formatter](https://meridianparagon.com/sql-formatter) — tidy long analytical queries so joins, filters, and grouping logic are easy to read and review.
+- [CSV to JSON](https://meridianparagon.com/csv-to-json) — convert a flat extract into JSON when a downstream tool or API expects structured records.
+- [JSON to CSV](https://meridianparagon.com/json-to-csv) — flatten JSON event data into rows and columns ready for loading or spreadsheet analysis.
+- [Excel to CSV](https://meridianparagon.com/excel-to-csv) — turn spreadsheet extracts into clean CSV files that pipelines and warehouses ingest reliably.
+- [JSON Schema Generator](https://meridianparagon.com/json-schema-generator) — infer a schema from sample JSON so incoming data can be validated before it reaches your tables.
+
+A data warehouse earns its speed honestly: columns instead of rows, compression that exploits similarity, batches processed by vectorized code, partitions and zone maps that skip irrelevant data, schemas modelled around questions, and parallelism across machines. Understand those mechanisms and you can predict which queries will fly, which will crawl, and what to change when the bill or the dashboard says something is wrong.

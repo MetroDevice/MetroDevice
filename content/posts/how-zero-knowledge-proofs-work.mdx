@@ -1,0 +1,128 @@
+import { Callout } from '@/components/Callout';
+
+Imagine proving that you are old enough to enter a venue without showing your date of birth, proving that you know a password without sending the password itself, or proving that a financial transaction follows every rule of a system without revealing who sent it or how much it moved. That sounds contradictory, because proof normally means handing over evidence, and evidence normally reveals information. Zero-knowledge proofs resolve the contradiction with mathematics. A prover convinces a verifier that a statement is true while revealing nothing beyond the truth of that statement itself. This guide explains how zero-knowledge proofs work in practice: the three defining properties, the classic cave intuition, interactive and non-interactive protocols, circuits and arithmetization, the difference between zk-SNARKs and zk-STARKs, and where the technology is genuinely useful today, along with its real limitations.
+
+![Illustration of a glowing keyhole and shield with a mathematical proof path passing through a locked gate without revealing the key behind it](/images/how-zero-knowledge-proofs-work.jpg)
+
+## What a zero-knowledge proof actually proves
+
+A zero-knowledge proof involves two parties and a statement. The prover claims to know some secret, often called the witness, that makes a public statement true. The verifier knows the statement but not the secret, and wants to be convinced without learning the secret. For example, the statement might be that a particular account balance is at least a certain amount, that a credential was issued by a trusted authority, or that a batch of computations was executed correctly. The witness is the private data that makes the statement hold: the balance, the credential contents, or the intermediate values of the computation.
+
+Three properties define a proper zero-knowledge proof system. Completeness means that if the statement is true and both parties follow the protocol, the verifier will accept. Soundness means that if the statement is false, no cheating prover can convince an honest verifier except with a probability so small it can be ignored in practice. Zero-knowledge means that the verifier learns nothing beyond the fact that the statement is true; formally, anything the verifier sees could have been simulated without the secret, so the transcript carries no usable information about the witness itself.
+
+<Callout title="Proof without disclosure is the whole point" tone="green">
+A zero-knowledge proof convinces a verifier that a statement is true while revealing nothing else. Completeness says honest provers succeed, soundness says cheaters fail, and the zero-knowledge property says the transcript itself leaks no useful information about the secret behind the statement.
+</Callout>
+
+## The cave intuition: convincing someone round after round
+
+The standard intuition is the Ali Baba cave story. A circular cave has an entrance, a fork, and a magic door at the far end that opens only with a secret word. Peggy, the prover, claims to know the word. Victor, the verifier, waits outside. Peggy walks into the cave and chooses the left or right path at random, out of Victor's sight. Victor then calls out which side he wants her to return from. If Peggy truly knows the word, she can open the door and emerge from whichever side Victor names. If she does not know the word, she can only emerge from the side she originally entered, so she succeeds only when Victor happens to guess that side.
+
+One round proves little, because a liar succeeds half the time by luck. Repetition changes everything. After twenty rounds, a liar's chance of passing every time is about one in a million, and after forty rounds it is roughly one in a trillion. Meanwhile Victor learns nothing about the secret word itself, because Peggy never says it, shows it, or does anything that reveals it. He only sees her emerge from the requested side, again and again. That is the essence of an interactive zero-knowledge proof: a challenge and response game where randomness makes cheating exponentially unlikely while the secret stays hidden.
+
+Real protocols replace caves with algebra. Instead of choosing a path, the prover commits to some randomised values derived from the secret. Instead of calling out a side, the verifier sends a random challenge. The prover responds in a way that only someone holding the secret can manage consistently. The verifier checks simple equations. The randomness of the challenge is crucial: if the prover knew the challenge in advance, they could prepare fake commitments that pass without knowing anything. Interactive proofs therefore depend on the verifier's unpredictability, which is also their practical weakness, because both parties must be online and exchanging messages at the same time.
+
+## Interactive versus non-interactive proofs and Fiat-Shamir
+
+Interactive proofs are elegant but awkward for the modern internet. A proof that requires a live conversation cannot easily be posted to a website, stored in a database, embedded in a transaction, or checked later by thousands of independent verifiers. Most deployed systems therefore use non-interactive proofs, where the prover produces a single self-contained proof object that anyone can verify at any time, with no back-and-forth exchange. The question is how to keep the soundness that the verifier's random challenge provided, when there is no verifier present during proving.
+
+The classic answer is the Fiat-Shamir transform, published in the 1980s. The idea is to replace the verifier's random challenge with the output of a cryptographic hash function applied to the statement and the prover's commitments so far. Because a good hash function behaves unpredictably, the prover cannot know the challenge before committing, and cannot adjust commitments afterward without changing the challenge. The prover effectively challenges themselves in a way they cannot control. The verifier later recomputes the same hash, derives the same challenge, and checks the responses.
+
+```text
+Interactive proof, simplified
+
+Prover  -- commitment (randomised, derived from secret) --  Verifier
+Prover  <-- random challenge -------------------------------  Verifier
+Prover  -- response (only computable with the secret) ----  Verifier
+Verifier checks the equations. Repeat many rounds.
+
+Non-interactive proof with Fiat-Shamir
+
+Challenge = Hash(statement, commitment, context)
+Prover publishes: commitment, response, proof data
+Any verifier recomputes the hash and checks the same equations,
+at any later time, with no conversation required.
+```
+
+## Circuits and arithmetization: turning statements into mathematics
+
+Modern zero-knowledge systems do not hand-craft a protocol for every statement. Instead, the developer expresses the statement as a computation, and the proof system proves that the computation ran correctly on private inputs. The bridge between ordinary code and proof mathematics is called arithmetization. The computation is rewritten as a set of arithmetic constraints over a finite field, which is a number system where arithmetic wraps around modulo a large prime. Additions and multiplications become constraints, and the witness is the full set of intermediate values, called the trace or assignment, that satisfies every constraint.
+
+Arithmetization has practical consequences that surprise newcomers. Operations that are cheap in normal software can be expensive in a circuit. Comparisons, hashing, and bitwise logic must be decomposed into many arithmetic constraints, because the field does not natively understand them. A hash function designed for circuits, such as Poseidon, uses far fewer constraints than a general-purpose hash like SHA-256, which is one reason circuit-friendly primitives exist. Conversely, simple arithmetic, such as checking sums and products over large datasets, maps beautifully. Designing a good zero-knowledge application is therefore partly about choosing statements that arithmetize well, and partly about keeping the circuit small, because proving time grows with the number of constraints.
+
+<Callout title="The circuit defines what is being proved" tone="orange">
+A proof is only as meaningful as the circuit behind it. If the constraints fail to check something important, such as binding a credential to its holder or preventing reuse, the proof will still verify perfectly while the application remains insecure. Auditing the statement matters as much as trusting the cryptography.
+</Callout>
+
+## zk-SNARKs: tiny proofs and the trusted setup question
+
+The best-known family of modern systems is the zk-SNARK, short for zero-knowledge succinct non-interactive argument of knowledge. Each word carries meaning. Succinct means the proof is small and verification is fast, regardless of how large the underlying computation was. Non-interactive means a single proof object suffices. Argument of knowledge means the prover demonstrably knows a witness, under computational assumptions. Popular SNARK constructions such as Groth16 produce proofs of only a few hundred bytes and verify in milliseconds, which made them attractive for blockchains and other settings where every byte and every verification is replicated across many machines.
+
+The catch with many SNARKs is the trusted setup. Before proving can begin, a set of public parameters must be generated using secret randomness, sometimes called toxic waste. If that secret randomness is not destroyed, whoever holds it could forge proofs that verify for false statements, silently breaking soundness. Ceremonies mitigate this by involving many independent participants, each contributing randomness; the setup is safe as long as at least one participant honestly destroys their share. Large public ceremonies have involved thousands of contributors, which gives strong practical assurance, but the requirement remains a philosophical and operational sore point.
+
+## zk-STARKs: transparency, larger proofs, and post-quantum hopes
+
+zk-STARKs take a different route. STARK stands for scalable transparent argument of knowledge. Transparent means there is no trusted setup and no secret randomness to destroy; the public parameters are derived from public randomness and hash functions. STARKs rely on hash functions and error-correcting code techniques, including the FRI protocol, rather than on the elliptic-curve pairing assumptions behind many SNARKs. That reliance is widely considered more conservative, and hash-based security is also the reason STARKs are often described as plausibly resistant to quantum attacks, whereas pairing-based SNARKs would fall to a sufficiently powerful quantum computer running Shor's algorithm.
+
+| Property | Typical zk-SNARK | Typical zk-STARK |
+| --- | --- | --- |
+| Trusted setup | Often required, sometimes universal | None, fully transparent |
+| Proof size | A few hundred bytes | Tens to hundreds of kilobytes |
+| Verification cost | Very fast, pairing based | Fast, hash based |
+| Core assumptions | Elliptic curve pairings | Hash functions and coding theory |
+| Quantum resistance | Not expected | Plausibly resistant |
+| Best fit | On-chain verification, small proofs | Transparency first, larger proofs acceptable |
+
+Neither family is simply better; they optimise different points in the design space. Some systems even combine them, generating a STARK proof for a large computation and then wrapping it in a SNARK so the final on-chain proof stays small. Engineering constraints, not ideology, usually decide the architecture.
+
+<Callout title="Succinctness is about the verifier" tone="blue">
+The remarkable claim of succinct proof systems is that verification stays cheap even as the proved computation grows. Checking a proof about a million steps costs little more than checking a proof about a thousand steps, which is what makes large-scale verifiable computation practical at all.
+</Callout>
+
+## Where zero-knowledge proofs are used today
+
+Identity and age verification are natural fits. A digital credential can encode a birth date, nationality, or licence status, and the holder can prove a single predicate, such as being over a required age, without revealing the exact birth date, name, or document number. Done well, this reduces data collection and breach impact, because services receive a yes-or-no answer instead of a copy of an identity document. The hard problems are mostly around issuance, revocation, device binding, and preventing one person from lending credentials to another, rather than the proof mathematics itself.
+
+Private transactions are the other famous application. In shielded payment systems, a proof shows that a transaction conserves value, that the sender owns the funds being spent, and that no double spending occurs, while amounts and participants remain hidden from public observers. This is a statement about cryptography and privacy design, not a recommendation about any asset or investment. The same techniques appear in private voting research, confidential auctions, and compliance checks where a party proves a rule was followed without exposing the underlying records to every observer.
+
+Rollups use proofs for scalability rather than privacy. A rollup executes thousands of transactions off the main chain, then posts a succinct proof that the resulting state transition is correct. The main chain verifies one small proof instead of re-executing every transaction, gaining throughput while keeping strong security guarantees. Here the zero-knowledge property may not even be needed; succinctness and soundness do the work, which is why people sometimes say validity rollup to be precise. Verifiable computation more broadly, from proving a machine learning model ran as claimed to proving a database query was answered honestly, follows the same pattern.
+
+## Limitations, costs, and honest caveats
+
+Zero-knowledge proofs are not magic, and their costs are real. Proving is far more expensive than simply running the computation, often by orders of magnitude, and large circuits can demand substantial memory and time. That asymmetry is acceptable when one prover serves many verifiers or when privacy is worth paying for, but it rules out careless use. Hardware acceleration, better arithmetization, and recursive proof composition keep improving the picture, yet a team should benchmark its actual circuit early rather than assume the numbers will work out.
+
+Implementation risk is the second caveat. Circuits are programs, and programs have bugs. An under-constrained circuit, where some value is not properly tied down by constraints, can allow a malicious prover to satisfy the proof with fabricated data. Several public incidents in the ecosystem came from exactly this class of error. Mature teams respond with constraint testing, formal checks where feasible, independent audits, and conservative library choices. Side channels, randomness failures on the prover device, and metadata leakage around the proof, such as timing and network addresses, can also undermine privacy even when the mathematics is perfect.
+
+## Frequently asked questions
+
+### What is the difference between a zero-knowledge proof and encryption?
+
+Encryption hides data so that only a key holder can read it, but it does not prove anything about the hidden data to someone without the key. A zero-knowledge proof convinces a verifier that a statement about hidden data is true, without revealing the data. The two tools solve different problems and are often combined, for example by encrypting records for storage while using proofs to show that rules about those records were followed.
+
+### Do zk-SNARKs always need a trusted setup?
+
+Many widely used SNARK constructions need a setup ceremony, and older designs such as Groth16 need one per circuit. Newer systems use a universal setup shared across applications, and some transparent SNARK-like systems avoid secret setup material altogether, usually with larger proofs or different assumptions. The practical question is what assumptions a given system makes and how its parameters were generated, not just which family name it carries.
+
+### Why are zk-STARK proofs so much larger than zk-SNARK proofs?
+
+STARKs build security from hash functions and repeated random sampling of an encoded computation trace, which produces many hash values and Merkle tree paths in the proof. SNARKs compress the statement into a handful of elliptic curve points using pairing mathematics. The size gap buys transparency and conservative assumptions for STARKs, while SNARKs optimise for tiny proofs and cheap on-chain verification.
+
+### Can a zero-knowledge proof be reused or replayed by someone else?
+
+A proof itself is public data and can be copied, so applications must bind proofs to a context, such as a specific session, verifier, account, or one-time challenge value included in the public inputs. Without that binding, an attacker might replay a valid proof in a setting where it was never intended to apply. Correct context binding is an application-level responsibility that the proof system alone cannot enforce.
+
+### Are zero-knowledge proofs only useful for cryptocurrencies?
+
+No. Private payments made the technology famous, but the same ideas apply to age and identity checks, verifiable computation, rollup scaling, private voting, credential systems, and compliance proofs. Anywhere a party must convince others that rules were followed without exposing the underlying data, zero-knowledge proofs are a candidate tool, provided the proving cost and implementation complexity are justified.
+
+## Try these free tools
+
+Working with proofs means working with hashes, tokens, and credentials, and these free MeridianParagon tools help with the everyday cryptographic building blocks around that work:
+
+- [Bcrypt Generator](https://meridianparagon.com/bcrypt-generator) — hash passwords with the bcrypt algorithm and inspect how cost factors change the output.
+- [HMAC Generator](https://meridianparagon.com/hmac-generator) — compute keyed hash message authentication codes to see how integrity checks bind data to a secret.
+- [Basic Auth Header Generator](https://meridianparagon.com/basic-auth-header-generator) — build HTTP Basic authentication headers and understand exactly what credentials they expose.
+- [JWT Decoder](https://meridianparagon.com/jwt-decoder) — decode JSON Web Tokens to inspect claims, expiry times, and signatures in credential systems.
+- [SSL Checker](https://meridianparagon.com/ssl-checker) — verify a site's TLS certificate details when checking the transport security around an application.
+
+Zero-knowledge proofs change what it means to prove something online. Instead of handing over documents, passwords, and records and hoping they are stored safely, a prover can demonstrate exactly the fact that matters and nothing more. The mathematics is demanding, the engineering is young, and the caveats are real, but the direction is unmistakable: systems that ask for less data, expose less when breached, and still give verifiers strong reasons to believe. Understanding provers, verifiers, circuits, SNARKs, and STARKs is the first step toward building, or judging, that future well.

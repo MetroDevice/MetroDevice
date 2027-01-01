@@ -1,0 +1,122 @@
+import { Callout } from '@/components/Callout';
+
+A modern processor contains billions of transistors, yet no human hand places them and no mechanical tool carves them one by one. Instead, chipmakers print them with light. Photolithography is the process that transfers a circuit pattern onto a silicon wafer using ultraviolet light, a patterned mask, and a light-sensitive chemical coating called photoresist. Repeat that printing step dozens of times, alternating it with etching, deposition, cleaning, and measurement, and a blank polished disc of silicon gradually becomes a wafer full of processors, memory chips, or graphics units. This guide explains how photolithography works from first principles: the wafer and resist, the mask or reticle, the difference between deep ultraviolet light at 193 nanometres and extreme ultraviolet light at 13.5 nanometres, the tin plasma source inside an EUV machine, reflective mirrors, immersion lithography, multi-patterning, overlay and alignment, and why these machines are among the largest, most expensive, and most precise instruments ever built.
+
+![Illustration of an extreme ultraviolet lithography machine projecting light through reflective mirrors onto a silicon wafer inside a cleanroom](/images/how-photolithography-works-euv-chip-fabrication.jpg)
+
+## The silicon wafer: a mirror-flat starting canvas
+
+Everything begins with a wafer, most commonly a disc of single-crystal silicon 300 millimetres across, sliced from a large grown crystal ingot and polished until its surface is flat to within a tiny fraction of a micrometre. That flatness is not cosmetic. Lithography projects an image with a very shallow depth of focus, so a bump or warp in the wafer would push part of the pattern out of focus and blur the printed features. Wafers are therefore measured, levelled, and in advanced scanners actively deformed and repositioned during exposure to keep every field in focus.
+
+## Photoresist: the light-sensitive chemical that records the pattern
+
+To record the projected image, the wafer is coated with photoresist, a polymer film typically only tens of nanometres thick for the finest layers. The coating happens on a spin coater: a drop of liquid resist is dispensed onto the spinning wafer, centrifugal force spreads it into a uniform film, and a bake drives off solvent and stabilises the layer. Uniformity matters because resist thickness affects how light behaves inside the film and how faithfully the pattern develops.
+
+Photoresist comes in two broad flavours. In a positive resist, the regions struck by light become soluble and wash away during development, leaving openings where light fell. In a negative resist, the exposed regions harden and remain, while unexposed material dissolves. Modern chemically amplified resists use a clever trick: light generates a small amount of acid, and a subsequent bake lets each acid molecule trigger many chemical changes in the polymer, amplifying the effect of each photon. That amplification improves sensitivity, meaning less light dose is needed, but it also introduces blur, because acid molecules wander slightly during the bake.
+
+<Callout title="Photoresist is a stencil, not part of the chip" tone="blue">
+Almost none of the photoresist remains in the finished processor. Its job is to stand between the wafer and the next process step, shielding covered regions while exposed regions are etched or filled. Once that job is done, the resist is dissolved or burned away in a plasma, and a fresh coat is applied for the next layer.
+</Callout>
+
+## The mask or reticle: where the circuit drawing lives
+
+The pattern itself lives on a photomask, also called a reticle in step-and-scan systems. A mask is a plate of fused silica or, for EUV, a carefully engineered reflective blank, carrying the circuit pattern for one layer of one chip design. The pattern is usually drawn at four times the final size, and the optics of the scanner shrink it down onto the wafer. Working at four-times magnification relaxes the precision required on the mask itself, although mask-making remains extraordinarily demanding: a leading-edge mask set for one chip can contain dozens of masks and cost millions of dollars.
+
+In a modern scanner, the wafer does not receive the whole mask image at once. The machine exposes one rectangular field at a time, stepping across the wafer field by field, and within each field both mask and wafer move in synchronised motion while a slit of light scans across them. This step-and-scan approach lets the optics correct aberrations over a narrow slit rather than a huge area, improving image quality across a large field. Each field may contain several individual chips, called dies, and a 300 millimetre wafer yields dozens to hundreds of dies depending on chip size.
+
+## Resolution and the Rayleigh criterion: why wavelength rules everything
+
+The smallest feature a lithography system can print is governed by a relationship known as the Rayleigh criterion. In words, the critical dimension is proportional to a process factor, usually written as k1, multiplied by the wavelength of the light, divided by the numerical aperture of the optics. Numerical aperture describes how wide a cone of light the lens can collect and focus; a larger numerical aperture gives finer resolution but shallower depth of focus. The k1 factor captures how cleverly the process squeezes performance from the optics, and it has a hard physical floor near one quarter for a single exposure.
+
+That simple relationship explains the entire history of the industry. As transistors shrank, chipmakers shortened the wavelength step by step: from visible and near-ultraviolet light, to 248 nanometres, then to 193 nanometres deep ultraviolet, which has served since the early 2000s. Each wavelength change required new lasers, new optics materials, new resists, and new masks, which is why transitions are measured in decades. When 193 nanometre light could no longer resolve the finest patterns in one exposure, the industry first stretched it with immersion and multi-patterning, and eventually made the leap to extreme ultraviolet at 13.5 nanometres, roughly fourteen times shorter than deep ultraviolet.
+
+| Property | Deep ultraviolet (DUV) | Extreme ultraviolet (EUV) |
+| --- | --- | --- |
+| Wavelength | 193 nanometres | 13.5 nanometres |
+| Light source | Argon fluoride excimer laser | Laser-produced tin plasma |
+| Optics | Refractive lenses, often with immersion water | Reflective multilayer mirrors in vacuum |
+| Mask type | Transmissive quartz mask | Reflective mask with absorber pattern |
+| Typical role today | Most layers of most chips | Finest, most critical layers of leading-edge chips |
+| Patterning style | Often multi-patterning for fine pitches | Single exposure for pitches that need several DUV passes |
+
+## Immersion lithography and multi-patterning: stretching 193 nanometres
+
+Before EUV arrived, engineers extended deep ultraviolet far beyond its expected life with two ideas. The first is immersion lithography. Numerical aperture is limited by the refractive index of the medium between the final lens and the wafer; in air that ceiling is near 1.0. By placing a layer of ultra-pure water between lens and wafer, the effective numerical aperture rises to about 1.35, because water bends light more strongly than air. The water is contained in a small hood that travels with the wafer stage, constantly flowing, filtered, and temperature-controlled, since even tiny bubbles or temperature gradients would distort the image.
+
+The second idea is multi-patterning: splitting one dense pattern into two, three, or four sparser patterns, each printed in a separate exposure with etching steps in between. Because each sub-pattern has wider spacing, the optics can resolve it, and the combined result achieves a pitch that no single exposure could print. A common variant uses a sacrificial spacer film: print a mandrel pattern, deposit a thin film over it, etch back so only sidewall spacers remain, then remove the mandrel, doubling the line density. Repeating the trick quadruples it.
+
+<Callout title="Why chipmakers kept 193 nanometre light so long" tone="green">
+Deep ultraviolet scanners were mature, fast, and comparatively affordable, and immersion plus multi-patterning kept delivering smaller features. EUV only displaced them layer by layer where its single-exposure advantage outweighed its cost, which is why a modern fab runs both kinds of machine side by side.
+</Callout>
+
+## Inside an EUV machine: tin plasma, mirrors, and vacuum
+
+An EUV scanner is less like a camera and more like a particle-physics experiment that happens to print chips. The light source begins with a stream of microscopic molten tin droplets fired through a vacuum chamber, tens of thousands of times per second. Each droplet is struck by a precisely timed laser pulse that flattens it, then by a second, far more powerful carbon dioxide laser pulse that vaporises it into a plasma hot enough to emit light at 13.5 nanometres. Only a small fraction of the laser energy becomes usable EUV light, so the source consumes enormous power and needs constant cleaning, because tin debris coats everything nearby.
+
+Because air and glass absorb EUV, the entire optical path sits in vacuum and uses mirrors instead of lenses. Each mirror is coated with dozens of alternating molybdenum and silicon layers, each layer only a few nanometres thick, engineered so reflections from every interface add up constructively at 13.5 nanometres. Even so, each mirror reflects only about seventy percent of the light, and with around ten mirrors in the path, most of the light is lost before reaching the wafer. Mirror surfaces must be polished to atomic smoothness; the classic comparison is that if a mirror were scaled to the size of a country, its largest bump would be smaller than a millimetre.
+
+The wafer and mask stages move with astonishing precision while all this happens. The mask stage and wafer stage scan in opposite directions at different speeds, maintaining alignment measured in fractions of a nanometre, while interferometers track position continuously. The whole machine sits on vibration isolation, inside a temperature-controlled enclosure, and contains tens of thousands of parts. A high-numerical-aperture EUV scanner, the newest generation with numerical aperture raised from 0.33 to 0.55, is roughly the size of a bus, weighs well over a hundred tonnes, and costs several hundred million dollars. Only one company in the world builds these machines at scale, which is why they sit at the centre of global technology policy.
+
+```text
+Simplified EUV exposure sequence
+
+1. Tin droplets are fired into a vacuum chamber.
+2. A laser pulse flattens each droplet; a second pulse
+   turns it into a plasma emitting 13.5 nm light.
+3. Collector and illumination mirrors shape the beam.
+4. Light reflects off the patterned EUV mask.
+5. Projection mirrors shrink the image four times
+   and focus it onto photoresist on the wafer.
+6. Stages step to the next field and repeat,
+   aligning to previous layers within a nanometre.
+```
+
+## Overlay, alignment, and the etch and deposition cycle
+
+Printing a sharp pattern is only half the battle; it must land in exactly the right place relative to the layers already on the wafer. This placement accuracy is called overlay, and at leading-edge nodes the budget is around one to two nanometres, a few atomic diameters. Scanners measure alignment marks printed in earlier layers, model how the wafer has warped and expanded during processing, and adjust stage position, rotation, magnification, and even local corrections field by field. Overlay errors cause vias to miss the wires they should connect, or lines to short against neighbours, so metrology tools sample wafers constantly and feed corrections back to the scanners.
+
+Exposure is one step in a repeating cycle. After development, plasma etching transfers the resist pattern into the underlying film: reactive gases and ion bombardment remove material where resist is absent, while the resist protects the rest. Then the resist is stripped, the wafer cleaned, and new material may be deposited by chemical vapour deposition, atomic layer deposition, or metal plating. Chemical-mechanical polishing flattens the surface again before the next lithography step, because the shallow depth of focus cannot tolerate topography. A single chip layer might involve a dozen such steps, and the full process can take months from blank wafer to finished die.
+
+Defects and yield tie the whole system together. Particles, resist flaws, mask defects, and overlay excursions each kill some dies. Yield, the fraction of dies that work, determines cost more than almost anything else, because a wafer costs roughly the same whether half its dies work or nearly all of them do. fabs therefore inspect wafers after critical steps with optical and electron-beam tools, classify defects, and hunt root causes relentlessly. EUV added new defect types, such as stochastic printing failures where random photon and chemical fluctuations break a line or bridge two lines, forcing careful choices about dose: more light reduces randomness but slows the scanner and lowers throughput.
+
+<Callout title="Overlay is where nanometres become unforgiving" tone="orange">
+A perfectly printed pattern in the wrong place is still a failed chip. With overlay budgets near a nanometre and dozens of layers to align, scanners spend as much effort measuring and correcting position as they do exposing resist, and fabs feed metrology data back into every subsequent wafer.
+</Callout>
+
+## Why EUV machines are huge, expensive, and strategically vital
+
+It is worth pausing on the scale of what has been described. An EUV scanner combines a high-power laser system, a tin droplet generator, vacuum vessels, mirror optics polished to atomic smoothness, stages that move at metres per second while holding sub-nanometre position, and control software coordinating all of it in real time. Development took decades and billions of dollars across an ecosystem of suppliers, from laser makers to mirror specialists. The result is a machine that only a handful of chipmakers can afford, installed only in the most advanced fabs, yet indispensable for the finest layers of the processors in phones, laptops, servers, and AI accelerators.
+
+## Frequently asked questions
+
+### What is the difference between DUV and EUV lithography?
+
+Deep ultraviolet lithography uses 193 nanometre light from an excimer laser, refractive lenses, and transmissive masks, often with water immersion and multi-patterning to reach fine pitches. Extreme ultraviolet uses 13.5 nanometre light from a tin plasma, reflective mirrors in vacuum, and reflective masks. EUV resolves finer patterns in a single exposure, which simplifies the most critical layers, but its machines cost far more and run only where the advantage justifies them.
+
+### Why can EUV light not pass through lenses or air?
+
+At 13.5 nanometres, photons are energetic enough to be absorbed by essentially every material, including air and glass. A lens would absorb the light instead of focusing it, and even a short path through air would extinguish the beam. That is why EUV scanners operate in vacuum and use multilayer mirrors, which reflect a useful fraction of the light at each bounce instead of transmitting it.
+
+### What does photoresist actually do?
+
+Photoresist is a light-sensitive polymer film coated onto the wafer. Exposure changes its solubility, development washes away either the exposed or unexposed regions depending on resist type, and the remaining pattern acts as a stencil for etching or deposition. After pattern transfer, the resist is stripped and a fresh coat is applied for the next layer, so the resist guides fabrication without becoming part of the final chip.
+
+### Why are EUV machines so expensive?
+
+They combine a laser-produced plasma source, vacuum systems, mirrors polished to atomic smoothness with multilayer coatings, precision stages, and extensive metrology and control software, all developed over decades by a small supplier ecosystem. A high-numerical-aperture EUV scanner costs several hundred million dollars, weighs over a hundred tonnes, and requires specialised installation and maintenance, which limits ownership to the largest chipmakers.
+
+### How many lithography steps does a modern chip need?
+
+A leading-edge chip may need well over a hundred lithography exposures, one for each patterned layer of transistors, contacts, vias, and metal wiring. Only the finest layers use EUV; the rest use deep ultraviolet. Each exposure is followed by etching, deposition, polishing, cleaning, and inspection steps, which is why a full wafer process can take months from start to finish.
+
+## Try these free tools
+
+Chip fabrication is a story of light, precision, and measurement, and these free MeridianParagon resources and tools explore related ideas from your browser:
+
+- [How Are Microchips Made](https://meridianparagon.com/blog/how-are-microchips-made) — a broader walkthrough of the full chip manufacturing journey, from sand and silicon ingots to packaged processors.
+- [How a Transistor Switches](https://meridianparagon.com/blog/how-a-transistor-switches) — understand the device that lithography prints by the billion and how it turns current on and off.
+- [SVG Optimizer](https://meridianparagon.com/svg-optimizer) — shrink vector artwork files while keeping shapes crisp, a small echo of how mask patterns are prepared and cleaned up.
+- [Contrast Checker](https://meridianparagon.com/contrast-checker) — measure colour contrast ratios precisely, the same spirit of measurement that governs exposure dose and image quality.
+- [Dead Pixel Test](https://meridianparagon.com/dead-pixel-test) — check your display for defective pixels, a reminder that tiny defects matter at every scale of electronics.
+
+Photolithography turns light into circuitry: a mask holds the drawing, photoresist records the image, etching and deposition make it permanent, and overlay control stacks dozens of layers into a working chip. The move from 193 nanometre deep ultraviolet to 13.5 nanometre extreme ultraviolet, with its tin plasma source and mirror optics, is what keeps transistor counts climbing. Every phone, laptop, and server you use exists because engineers learned to print patterns a few dozen atoms wide, reliably, billions of times over.

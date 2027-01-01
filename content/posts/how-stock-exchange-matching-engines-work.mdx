@@ -1,0 +1,118 @@
+import { Callout } from '@/components/Callout';
+
+Behind every trade on a modern stock exchange sits a piece of software with an almost absurd job description: accept millions of buy and sell orders per second, decide in microseconds which of them should trade with each other, apply exactly the same rules to everyone, never lose or duplicate an order, and produce a complete, auditable record of everything that happened. That software is the matching engine, and it is one of the most carefully engineered systems in all of computing. It is not a database, it is not a website, and it does not work like the applications most programmers build. This guide explains how matching engines actually work as technology: limit and market orders, the order book and the bid-ask spread, price-time priority, the data structures that make matching fast, a step-by-step walkthrough of a match, market data feeds, the colocation latency race, deterministic single-threaded design, risk checks and circuit breakers, and the sequencing and fairness rules that let regulators replay an entire trading day. No trading advice follows, only the machinery.
+
+![Illustration of a stock exchange matching engine visualised as a central glowing core with buy orders in green and sell orders in red streaming in from both sides and pairing up in the middle](/images/how-stock-exchange-matching-engines-work.jpg)
+
+## Orders, the order book, and the bid-ask spread
+
+Everything begins with an order, which is an instruction from a participant to buy or sell a quantity of a security under stated conditions. The two foundational order types are the limit order and the market order. A limit order names a price: buy up to 500 shares at 42.10 or better, or sell 300 shares at 42.15 or better. It will only execute at its limit price or a better one, and if no counterparty is available at that price, it waits. A market order names only a quantity and asks for immediate execution at whatever prices are currently available. It prioritises certainty of execution over price, which is why exchanges and brokers wrap market orders in protections, and why some venues convert them internally into limit orders with a protective price collar.
+
+Orders that do not execute immediately rest in the order book, the central data structure of the exchange. The book has two sides. The bid side holds buy orders, sorted so the highest price is first. The ask side, sometimes called the offer side, holds sell orders, sorted so the lowest price is first. The best bid is the highest price any buyer is currently willing to pay, and the best ask is the lowest price any seller is currently willing to accept. The gap between them is the bid-ask spread. If the best bid is 42.10 and the best ask is 42.12, the spread is two cents, and no trade can happen until someone crosses that gap by sending an order willing to meet the other side.
+
+<Callout title="The order book is the market" tone="blue">
+There is no separate pool of prices behind the scenes. The quoted price of a listed security is derived from the best bid and best ask in the book, and the last traded price is simply the price of the most recent match. When people say the market moved, they mean orders arrived, were cancelled, or executed in a way that changed the top of the book.
+</Callout>
+
+## Price-time priority: the rule that decides who trades
+
+When an incoming order can trade, the engine must decide which resting orders it trades against, and in what order. The dominant rule on equities exchanges worldwide is price-time priority, also called FIFO matching. Price comes first: an incoming buy order executes against the lowest-priced sell orders before touching higher-priced ones, and an incoming sell executes against the highest bids first. Within a single price level, time decides: the order that has been resting longest executes first. It is a queue, and joining the queue early is rewarded, which is deliberate. The rule encourages participants to post limit orders that provide liquidity, because queue position is valuable and can only be earned by committing early.
+
+Consider a worked example. Suppose the ask side of the book for a fictional share looks like this, in arrival order within each price:
+
+| Price | Order | Quantity | Arrival sequence |
+| --- | --- | --- | --- |
+| 42.12 | Sell A | 400 | 101 |
+| 42.12 | Sell B | 600 | 118 |
+| 42.13 | Sell C | 1,000 | 97 |
+| 42.15 | Sell D | 2,500 | 140 |
+
+Now a market order to buy 1,300 shares arrives. The engine first matches against Sell A at 42.12 for 400 shares, exhausting it. It then matches Sell B at 42.12 for 600 shares, also exhausting it. It still needs 300 shares, so it moves to the next price level and matches 300 of Sell C at 42.13, leaving Sell C with 700 shares still resting. Sell D is untouched. The buyer receives three executions at two prices, a volume-weighted average price slightly above 42.12, and the book updates instantly: the best ask is now 42.13 with 700 shares. Note that Sell C arrived before Sell B, but price priority overrode time priority across levels. Time only breaks ties at the same price.
+
+## Inside the engine: data structures built for speed
+
+A matching engine processing millions of messages per second cannot afford the abstractions of ordinary application code. The order book is typically implemented as an array or balanced structure of price levels, where each level holds a doubly linked list, or an intrusive queue, of the orders resting at that price. Price levels are indexed so the best bid and best ask are reachable in constant or near-constant time. A hash map from order identifier to order object makes cancellations and amendments fast, because a cancel message references the original order and the engine must find and unlink it without scanning the book. Each order is a compact fixed-size record: side, price as an integer number of ticks, remaining quantity, participant identifier, sequence number, and pointers to neighbours in its queue.
+
+Prices are almost never stored as floating point numbers. A price of 42.12 is stored as the integer 4212 ticks, or in a fixed-point representation, because binary floating point cannot represent most decimal prices exactly and rounding differences would be catastrophic in a system where equality of price determines queue priority. Quantities are integers. Timestamps are integers, typically nanoseconds from a monotonic clock or a hardware timestamp. The matching loop itself is written to avoid memory allocation in the hot path: objects are pooled and reused, messages are parsed from fixed-layout binary formats rather than text, and the code is arranged so the data it touches fits in CPU cache. Garbage collection pauses, page faults, and lock contention are not minor performance issues here; they are correctness-adjacent failures, because a stalled engine means a stalled market.
+
+```text
+Simplified matching loop for an incoming buy order
+
+while buy quantity remaining is greater than zero:
+    best ask = lowest price level with resting sell orders
+    if no best ask exists: stop
+    if buy is a limit order and best ask price is above buy limit: stop
+    resting = first order in the queue at best ask
+    trade quantity = smaller of buy remaining and resting remaining
+    record execution at the resting order price
+    reduce both quantities; remove resting order if exhausted
+if buy quantity remains and order may rest:
+    insert buy order at the back of its price level queue
+publish book updates and execution reports in sequence order
+```
+
+<Callout title="Why integer ticks matter" tone="green">
+Representing prices as integers of the minimum tick size removes an entire class of bugs. Comparisons are exact, queue ordering is unambiguous, and arithmetic for trade value can be done in 64-bit integers. Financial matching code treats floating point the way aviation treats improvisation: possible in theory, unwelcome in practice.
+</Callout>
+
+## Determinism, sequencing, and the single-threaded core
+
+The most surprising design choice in a modern matching engine is that the core matching logic for a given instrument, or a group of instruments, is usually single-threaded. This is not a limitation the engineers failed to overcome; it is the point. Matching is inherently sequential: whether order number 5,000,001 trades, and at what price, depends on the exact state left by every order before it. Running that logic on one thread, fed by a single ordered stream of messages, makes the system deterministic. Feed the same input sequence into the same engine and you get bit-for-bit the same executions, the same book, and the same output messages, every time. That property is priceless for testing, for dispute resolution, and for regulatory replay.
+
+Sequencing is also the foundation of fairness. Every message that reaches the engine, whether a new order, a cancel, or an amendment, receives a monotonically increasing sequence number at the point of entry. That number defines the official order of events. If two orders arrive nearly simultaneously, the one sequenced first is first, full stop, and the audit trail can prove it. Timestamps support the record, but sequence numbers decide priority, because clocks can disagree and timestamps can tie. When a participant disputes an execution, the exchange does not argue from memory; it replays the sequenced input log through the matching logic and shows that the outcome was the only possible result of the rules.
+
+## Market data: telling the world what happened
+
+Matching is only half the system. The other half is market data: the continuous publication of what the book looks like and what trades occurred. Exchanges publish several grades of feed. A top-of-book feed carries only the best bid, best ask, and last trade. Depth feeds carry aggregated quantity at the top several price levels. Full order-by-order feeds, often called market-by-order, publish every individual order event, letting subscribers reconstruct the exact book, queue positions included. These feeds are typically sent over UDP multicast with sequence numbers on every packet, so receivers can detect gaps and request retransmission or rebuild from a snapshot. Binary encoding is standard, because parsing text at these rates would waste the very latency the system exists to save.
+
+## Latency, colocation, and the arms race in physics
+
+Latency is the time between an event and a participant's ability to react to it, and in modern markets it is measured in microseconds and even nanoseconds. Participants place their servers in the same data centre as the matching engine, a practice called colocation, renting rack space, power, and cross-connects from the exchange. The goal is to shorten the physical distance signals travel. Light in fibre moves at roughly two-thirds of its vacuum speed, about 200,000 kilometres per second, which means a single kilometre of fibre adds around five microseconds one way. Between financial centres, firms have built microwave and millimetre-wave radio links, and even considered hollow-core fibre, because radio through air is faster than light through glass. The matching engine sits at the centre of this geography, and its own processing time, often single-digit microseconds for a simple order, is one component in an end-to-end budget that participants optimise obsessively.
+
+<Callout title="Deterministic does not mean slow" tone="orange">
+A single-threaded matching core sounds like a bottleneck, yet well-built engines process millions of orders per second per instrument group. Sequential logic with excellent cache behaviour beats parallel logic that spends its time locking, coordinating, and resolving ordering disputes. The constraint is a feature: it makes fairness provable.
+</Callout>
+
+## Risk checks, kill switches, and circuit breakers
+
+A matching engine that only matched would be dangerous. Before an order reaches the book, it passes through layers of validation. Format and session checks reject malformed messages. Price collars reject or pause orders priced implausibly far from the current market, catching fat-finger errors where an extra zero turns a routine order into a catastrophe. Quantity and notional limits cap how much a single order or a single participant can commit. Pre-trade risk controls, operated by exchanges, clearing firms, and brokers, check credit and position limits so a participant cannot accumulate exposure it cannot settle. Many of these checks live in gateways in front of the engine, but the engine enforces the final invariants, because it is the last line of defence and the source of truth.
+
+Above individual orders sit market-wide protections. Circuit breakers halt trading in a security, or the whole market, when prices move beyond defined thresholds in a defined window, giving participants time to reassess and preventing cascading automated reactions. Limit up-limit down mechanisms in the United States pause a stock when it trades outside a dynamic price band. Kill switches let a participant, or the exchange, cancel all resting orders and block new ones instantly, which matters when a firm's own software malfunctions and begins sending erroneous orders at machine speed. Self-match prevention stops a participant from trading with its own resting orders, which would otherwise create misleading volume. Each control is a small piece of logic, but together they convert the matching engine from a pure auction mechanism into a governed market.
+
+## Fairness, audit, and why the machinery matters
+
+Step back and the matching engine is best understood as a fairness machine implemented in software. Its rules are published, identical for all participants, and applied in a provable order. Price-time priority rewards whoever offers the best price and, among equals, whoever committed first. Sequencing turns simultaneity into an unambiguous order. Determinism makes every outcome reproducible. Market data rules, colocation standards, and equalised cable lengths try to ensure that access to the machine itself is even-handed. Surveillance and audit trails then watch the inputs for abuse, because fair rules can still be gamed by dishonest orders, and the sequenced record is what makes detection and enforcement possible.
+
+## Frequently asked questions
+
+### What is the difference between a limit order and a market order?
+
+A limit order specifies the worst price you will accept and rests in the book if it cannot execute immediately, providing liquidity to others. A market order specifies only quantity and executes immediately against the best available prices, consuming liquidity. Limit orders control price but may never fill; market orders control execution but not price, which is why venues add collars and protections around them.
+
+### Why do exchanges match on a single thread?
+
+Because matching is inherently sequential and must be deterministic. A single thread applying a sequenced stream of messages guarantees that the same inputs always produce the same executions, which enables audit replay, dispute resolution, and hot standby replicas with identical state. Parallelism is applied across instruments and in gateways and data dissemination, not inside one book's matching logic.
+
+### What does price-time priority mean in practice?
+
+Incoming orders execute against the best-priced resting orders first, and among orders at the same price, against the one that arrived earliest. If a buy order is larger than the quantity at the best ask, it continues to the next price level, receiving multiple executions at different prices. Queue position at a price level is earned by posting early and is lost if you modify price or increase quantity.
+
+### What is colocation and why does it matter?
+
+Colocation means placing a participant's servers in the same data centre as the matching engine to minimise signal travel time. Because light in fibre covers roughly 200 kilometres per millisecond, distance translates directly into delay. Exchanges standardise colocation access and even cable lengths so the physical setup is even-handed, while participants compete on how quickly they can process and react.
+
+### How do circuit breakers protect the market?
+
+Circuit breakers and price bands halt or pause trading when a security or index moves beyond defined thresholds within a defined period. The pause interrupts feedback loops between automated systems, lets participants reassess information, and prevents erroneous orders from executing at extreme prices. Trading then resumes, often through a reopening auction that establishes a fresh reference price.
+
+## Try these free tools
+
+Working with prices, quantities, timestamps, and intervals is everyday arithmetic around market systems, and these free MeridianParagon tools handle the conversions quickly:
+
+- [Currency Converter](https://meridianparagon.com/currency-converter) — convert amounts between currencies when comparing prices or values quoted in different markets.
+- [Percentage Calculator](https://meridianparagon.com/percentage-calculator) — work out percentage moves, spreads relative to price, and partial-fill proportions.
+- [Ratio Calculator](https://meridianparagon.com/ratio-calculator) — simplify and compare ratios such as bid quantity to ask quantity at the top of the book.
+- [Unix Timestamp Converter](https://meridianparagon.com/unix-timestamp-converter) — translate epoch timestamps from logs and feeds into readable dates and times.
+- [Time Calculator](https://meridianparagon.com/time-calculator) — add and subtract durations when reasoning about session times, intervals, and delays.
+
+A matching engine is where computer science meets market design: queues and hash maps, integer arithmetic and ring buffers, sequenced logs and deterministic replay, all in service of one promise, that every order is treated by the same published rules in a provable order. Whether you build trading systems or simply read a price chart, knowing how the book, the spread, and price-time priority produce that price makes the whole market legible as machinery rather than mystery.
