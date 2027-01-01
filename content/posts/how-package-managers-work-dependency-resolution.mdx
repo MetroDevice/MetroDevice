@@ -1,0 +1,142 @@
+import { Callout } from '@/components/Callout';
+
+Every modern application stands on other people's code. A small web service may pull in hundreds of libraries for HTTP, dates, cryptography, testing, and database access, and each of those libraries pulls in others of its own. Package managers such as npm, pip, Cargo, Go modules, Maven, and NuGet are the quiet infrastructure that makes this possible: they find packages in registries, work out which versions can coexist, download them safely, lay them out on disk, and record exactly what was installed so the same build can be repeated tomorrow. When they work, nobody notices. When resolution fails, a build breaks on a version conflict, or a compromised package slips into a release, everyone notices at once. This guide explains how package managers really work under the hood — registries, manifests, semantic versioning, dependency resolution algorithms, lockfiles, installation layouts, caching, integrity checks, and supply-chain security — so that the next mysterious install error feels like engineering rather than magic.
+
+![dependency graph tree of software packages with version nodes and lockfile](/images/how-package-managers-work-dependency-resolution.jpg)
+
+## What a package manager actually does
+
+A package manager performs five jobs. First, it reads a manifest that declares what your project needs. Second, it queries a registry to learn which versions of each package exist and what those versions themselves depend on. Third, it resolves the whole graph into one concrete set of versions that satisfies every constraint. Fourth, it downloads those packages, verifies them, and installs them in a layout your language runtime can find. Fifth, it records the result in a lockfile and provides commands to update, audit, and remove packages later.
+
+Direct dependencies are the ones you named; transitive dependencies are everything they need, recursively. Twenty direct dependencies can easily mean eight hundred transitive ones, which is why the resolver, not the download step, is the intellectual heart of the tool.
+
+## Registries: where packages live
+
+A registry is a catalogue and file store for published packages. npm's registry serves JavaScript, PyPI serves Python, crates.io serves Rust, Maven Central serves Java, and NuGet serves .NET. Each registry stores package metadata — names, version lists, dependency declarations, descriptions, and download locations — alongside the actual archives, often called tarballs or wheels. Registries also handle publishing: a maintainer uploads a new version, and the registry makes it immutable, because silently replacing a published version would break every lockfile that references it.
+
+Companies also run private registries for internal libraries, and managers can check a private registry first or use a proxy mirroring public packages. That mundane configuration is exactly where dependency confusion attacks, discussed later, find their opening.
+
+## Manifests: declaring what you need
+
+The manifest is the file you edit by hand. It is package.json for npm, pyproject.toml or requirements files for Python, Cargo.toml for Rust, go.mod for Go, and pom.xml or build.gradle for Java. A manifest names the project, gives its own version, lists direct dependencies with version constraints, and often records scripts, entry points, and metadata such as licence and repository.
+
+<Callout title="Manifests express intent, lockfiles express reality" tone="blue">
+A manifest says which versions are acceptable. A lockfile says which versions were actually selected, down to the exact archive and its hash. Commit both: the manifest for humans and future updates, the lockfile for reproducible builds today.
+</Callout>
+
+## Semantic versioning and version ranges
+
+Semantic versioning, usually shortened to semver, gives version numbers a contract. A version has three parts: major, minor, and patch, as in 4.17.21. A patch release fixes bugs without changing behaviour. A minor release adds features in a backwards-compatible way. A major release may break existing code. Versions below 1.0.0 are treated more cautiously, because the public interface is still settling, and pre-release tags such as beta or rc mark versions that should not be selected by default.
+
+Ranges build on that contract. The caret range is the most common: it allows changes that do not modify the leftmost non-zero component, so a caret before 1.2.3 accepts later 1.x releases but not 2.0.0. A tilde range is stricter, allowing patch-level changes only. Exact pins allow nothing else, and open ranges allow everything, which is convenient and dangerous in equal measure.
+
+| Range style | Example meaning | Typical use |
+|---|---|---|
+| Exact pin | Only 1.2.3 | Maximum stability, manual updates |
+| Tilde range | 1.2.3 up to but not including 1.3.0 | Patch fixes only |
+| Caret range | 1.2.3 up to but not including 2.0.0 | Compatible features and fixes |
+| Wildcard | Any 1.x release | Loose libraries, risky for apps |
+| Pre-release tag | 2.0.0-beta.1 | Testing unfinished versions |
+
+## Dependency resolution: solving the graph
+
+Resolution is the problem of choosing one version of every package in the graph such that every constraint from every dependent is satisfied simultaneously. It sounds simple until constraints conflict: your project wants version 2 of a library, a framework wants version 3, and a plugin accepts either but only alongside certain versions of something else. In the worst case this problem is NP-complete, meaning no known algorithm guarantees a fast answer for every possible input, so real resolvers use clever search with heuristics and backtracking.
+
+Classic resolvers treat resolution as a constraint satisfaction problem, closely related to Boolean satisfiability, or SAT. Each candidate version is a variable, each dependency declaration is a constraint, and the solver searches for an assignment that satisfies all of them, backtracking when a choice leads to a dead end. Modern resolvers improve the experience in two ways. PubGrub, used by Dart's pub and adopted in various forms by tools such as uv and Poetry, learns from conflicts: when a combination fails, it records why, avoids repeating that mistake, and can explain the failure to the user in readable sentences instead of a raw solver dump. Good error messages matter, because a conflict you cannot understand is a conflict you cannot fix.
+
+```text
+# Simplified resolution, step by step
+queue = direct dependencies from the manifest
+while queue is not empty:
+    package = take next requirement
+    candidates = registry versions matching all constraints so far
+    if no candidate works:
+        backtrack: undo the most recent choice, try its next version
+        if nothing left to undo: report the conflicting requirements
+    else:
+        choose the highest acceptable version
+        add its own dependencies to the queue
+result = one exact version per package, written to the lockfile
+```
+
+Resolvers also prefer stability. When a lockfile already exists, most tools keep previously selected versions unless a constraint forces a change, so that adding one small package does not silently upgrade fifty others. Some ecosystems, notably Go modules with minimal version selection, take a different philosophy: they select the minimum version that satisfies all requirements, which makes builds predictable and upgrades explicit, at the cost of not automatically receiving the newest fixes.
+
+## The diamond dependency problem
+
+The classic conflict shape is the diamond. Your application depends on libraries A and B. Both depend on library C, but A requires C version 1 while B requires C version 2, and the two majors are incompatible. The graph looks like a diamond, and something must give: either one library updates its requirement, or the package manager installs two copies of C side by side.
+
+Ecosystems answer differently. npm and pnpm can nest multiple versions, so A and B each get the C they asked for, at the cost of duplicated code and subtle bugs when the two copies must share state, such as a single registry of plugins. Cargo allows multiple major versions of a crate in one build for similar reasons. Python's pip historically could not do this at all — one environment holds one version of each package — so a diamond conflict there is a hard error until someone relaxes a constraint. Neither answer is free; duplication trades correctness risks for flexibility, and strictness trades flexibility for a simpler mental model.
+
+<Callout title="Duplicated dependencies are a trade-off, not a bug" tone="amber">
+Installing two major versions of one library lets incompatible dependents coexist, but the copies do not share memory, caches, or singletons. If a library keeps global state, duplication can cause failures that look impossible until you inspect the installed tree.
+</Callout>
+
+## Lockfiles and reproducible installs
+
+Once resolution succeeds, the result is written to a lockfile: package-lock.json or yarn.lock or pnpm-lock.yaml for JavaScript, Cargo.lock for Rust, poetry.lock or uv.lock for Python, go.sum alongside go.mod for Go. A lockfile records every package in the full transitive graph with its exact version, its source location, and usually a cryptographic hash of the archive. Installing from a lockfile skips resolution entirely and reproduces the recorded graph byte for byte.
+
+That reproducibility is the point. Without a lockfile, installing on Monday and Friday can produce different code because a dependency published a new patch release in between, and a build that passes on a laptop can fail in continuous integration for reasons nobody changed. With a lockfile committed to version control, every machine and every pipeline installs the same graph, updates become deliberate reviewed changes, and rolling back is as simple as reverting one file. The trade-off is maintenance: lockfiles need regular updating so security fixes actually arrive, which is why automated update bots that open small, tested pull requests have become standard practice.
+
+## Installation layouts: node_modules, stores, and virtualenvs
+
+Where packages land on disk shapes both performance and correctness. npm's traditional layout creates a node_modules folder, hoisting shared dependencies to the top level so one copy serves many dependents, and nesting only when versions conflict. Hoisting saves disk space but creates phantom dependencies: code can accidentally import a package it never declared, simply because hoisting placed it within reach, and the import breaks later when the tree changes shape.
+
+pnpm takes a different approach built on a content-addressable store. Each package version is downloaded once into a global store on the machine, addressed by the hash of its contents, and projects link to it with hard links and symlinks. Ten projects using the same library version share one physical copy, installs are fast because little is copied, and the layout is strict: a project can only import what it declared, which eliminates phantom dependencies. The cost is complexity, and some tools that assume a flat node_modules need adjustment.
+
+Python solves a neighbouring problem with virtual environments: an isolated directory with its own interpreter links and packages, so one project can use version 1 of a library while another uses version 2. Tools such as uv manage these automatically, but the principle is unchanged — isolation per project, because one global package set cannot satisfy everyone.
+
+## Caching, integrity hashes, and offline work
+
+Downloading hundreds of archives on every install would be wasteful, so managers cache aggressively, storing archives locally by name, version, and hash for reuse across projects. Continuous integration caches these directories between runs, turning a two-minute install into seconds, and a warm cache plus a lockfile enables fully offline installs during registry outages.
+
+Integrity hashes protect the journey from registry to disk. The lockfile records a hash, typically SHA-512 or SHA-256, computed from the archive contents. After downloading, the manager recomputes the hash and refuses the package if it differs, catching corruption and tampering in transit or at a compromised mirror. Hashes only prove the archive matches what the lockfile expected, though. They say nothing about whether the original publisher was trustworthy, which is where supply-chain security begins.
+
+## Supply-chain security: typosquatting, confusion, and provenance
+
+Modern attacks rarely break cryptography; they exploit trust and naming. Typosquatting publishes a malicious package under a name one keystroke away from a popular one, hoping a tired developer installs the wrong thing. Dependency confusion exploits private names: if a company uses an internal package name that does not exist on the public registry, an attacker can publish a public package with that name and a higher version number, and a misconfigured installer may fetch the attacker's version instead of the internal one. The defences are unglamorous and effective: reserve internal names on public registries, configure scoped registries so internal packages can only come from internal sources, pin exact versions in lockfiles, and review new dependencies before they enter the tree.
+
+Compromised maintainer accounts are the other classic route, where a legitimate package suddenly ships a malicious release. Two-factor authentication for publishers and short-lived tokens reduce the blast radius, as does restraint: every dependency is code you did not write running with your application's permissions.
+
+Provenance and signing make trust verifiable. Signing checks an archive came from the expected publisher, and provenance attestations, such as those built on Sigstore, record which repository and build system produced a package, so a release outside the real pipeline stands out. Vulnerability databases and audit commands match your locked graph against known advisories in a single command.
+
+<Callout title="Audit the graph you ship, not the one you declared" tone="green">
+Vulnerabilities usually hide in transitive dependencies you never chose directly. Audit commands work because they scan the lockfile, the full resolved graph, rather than the short list in your manifest. Run them in continuous integration, not just before releases.
+</Callout>
+
+## Workspaces and monorepos
+
+As projects grow into monorepos — one repository containing many related packages — package managers grow workspace features. A workspace declares several local packages that should be resolved together: they share one lockfile, one installation, and can depend on each other by name, with the local copy used instead of a registry download. npm, Yarn, pnpm, Cargo, and uv all support some form of this.
+
+## Frequently asked questions
+
+### Why did my install change when I did not edit any code?
+
+Usually because there was no lockfile, or the lockfile was not used, so the resolver picked newer versions that a dependency had published since your last install. Committing the lockfile and installing in frozen mode makes installs repeatable until you deliberately update.
+
+### Should I pin exact versions or use ranges?
+
+Use ranges in the manifest so compatible fixes can flow in when you update, and rely on the lockfile to pin the exact graph for every build. Pinning exact versions everywhere adds manual work without adding reproducibility beyond what the lockfile already gives.
+
+### What does a dependency conflict error really mean?
+
+It means no single version of some package satisfies every constraint in the graph at once. The fix is to relax one of the conflicting requirements, upgrade or downgrade a dependent, or choose a different library — the resolver cannot invent a version that does not exist.
+
+### Is it safe to delete node_modules or my virtualenv?
+
+Yes. Both are derived from the manifest and lockfile, so deleting them and reinstalling is a standard way to clear a corrupted or stale layout. Your source code and lockfile are the record; the installed tree is just a cache of that record.
+
+### How often should dependencies be updated?
+
+Little and often beats rarely and massively. Weekly or monthly automated update proposals, each small and tested, keep security fixes flowing and make breakage easy to locate. Waiting a year turns updating into a migration project with compounding conflicts.
+
+## Try these free tools
+
+Manifests and lockfiles are structured text, and these free MeridianParagon tools help when you need to inspect, convert, or compare them:
+
+- [TOML to INI Converter](https://meridianparagon.com/toml-ini-converter) — convert configuration between TOML and INI formats when moving settings between tools.
+- [JSONPath Tester](https://meridianparagon.com/jsonpath-tester) — query nested JSON such as package manifests and lockfiles to extract exactly the fields you need.
+- [GraphQL Formatter](https://meridianparagon.com/graphql-formatter) — tidy GraphQL queries and schemas so API definitions stay readable in reviews.
+- [Regex Generator](https://meridianparagon.com/regex-generator) — build regular expressions for matching package names, versions, and log lines without guesswork.
+- [JSON Diff](https://meridianparagon.com/json-diff) — compare two JSON documents, such as manifests before and after an update, to see every change.
+
+Package managers look like download tools, but they are really systems for making decisions: which versions may coexist, which exact archives a build will use, and how much trust each stranger's code deserves. Registries supply the catalogue, manifests express intent, semver gives ranges meaning, resolvers search for a graph that satisfies everyone, and lockfiles freeze the answer so builds repeat. Understand those pieces and the everyday mysteries — conflicts, phantom imports, sudden changes, audit warnings — stop being mysteries. They become the visible behaviour of a system doing a genuinely hard job on your behalf, one resolved graph at a time.

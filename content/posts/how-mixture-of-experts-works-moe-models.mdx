@@ -1,0 +1,150 @@
+import { Callout } from '@/components/Callout';
+
+A modern large language model can contain hundreds of billions of parameters, yet answering a single token may use only a small fraction of them. That apparent contradiction is the central idea of a mixture of experts, usually shortened to MoE. Instead of sending every token through one enormous feed-forward network, an MoE layer contains many smaller expert networks and a router that chooses only a few of them for each token. The model gains capacity because it can store far more specialised knowledge, while the arithmetic required for each token stays comparatively modest. It focuses on the conditional computation inside the network, rather than on attention mechanics or the general problem of serving language models.
+
+![neural network router sending tokens to selected expert blocks](/images/how-mixture-of-experts-works-moe-models.jpg)
+
+## Dense models: every parameter, every token
+
+In a conventional dense transformer, each layer contains attention machinery and a feed-forward network. Attention lets tokens exchange information with other tokens in the sequence. The feed-forward network then transforms each token representation independently, expanding it to a wider hidden dimension, applying a nonlinearity, and projecting it back down. In a dense model, the same feed-forward weights process every token, whether the token belongs to a poem, a Python program, a legal contract, or a maths proof.
+
+Dense scaling is simple and predictable, which is a genuine virtue. Training libraries are highly optimised for large matrix multiplications, every accelerator receives similar work, and there is no routing decision that can go wrong. The cost, however, rises directly with model size. If a dense model doubles its feed-forward width, it roughly doubles both the memory needed for those weights and the floating-point operations used for every token. Capacity and compute are locked together.
+
+## The sparse idea: many experts, few active
+
+An MoE layer replaces one feed-forward network with a collection of expert networks. Each expert is usually a feed-forward network with the same shape as its peers, although newer designs vary their sizes and roles. A small gating network, or router, examines each token representation and scores the experts. Only the highest-scoring experts, often one, two, four, or eight, process that token. Their outputs are combined, commonly as a weighted sum using normalised router scores.
+
+The vocabulary matters. Total parameters count every expert stored in the model. Active parameters count the weights actually used for a token, including attention and shared components plus the selected experts. A model advertised as having several hundred billion total parameters may activate only a few tens of billions per token. That is why MoE models can offer quality associated with a much larger dense model while requiring less arithmetic per generated token.
+
+<Callout title="Capacity is not the same as compute" tone="blue">
+MoE separates how much a model can remember from how much arithmetic each token needs. Total parameters describe stored capacity, active parameters describe per-token work, and confusing the two leads to wildly wrong estimates of both quality and serving cost.
+</Callout>
+
+## Inside one MoE layer
+
+Consider a token arriving at an MoE layer as a vector of hidden features. The router multiplies that vector by a learned gating matrix, producing one score per expert. A softmax or sigmoid transformation turns scores into weights, and the layer selects the top-k experts, where k is a small integer chosen by the architecture. The token is copied to each selected expert, each expert computes its own feed-forward transformation, and the results are multiplied by their routing weights and summed. A residual connection then carries the combined result onward, just as in a dense transformer block.
+
+Some architectures route at the level of a whole sequence or a group of tokens, but token-level routing is the common design in large language models. That granularity allows a single sentence to use different experts for different words, symbols, and languages. It also means routing decisions are made independently in every MoE layer, so a token follows a unique path through the network, changing experts as its representation evolves.
+
+## The router: a small network with outsized influence
+
+The router is tiny compared with the experts, often a single linear layer, yet it determines the computational graph for every token. During training, gradients flow both to the selected experts and to the router scores that selected them. The router learns which assignments reduce the language modelling loss, while experts learn to handle the tokens they receive. This co-adaptation is powerful and fragile at the same time.
+
+Router design involves several choices. Top-1 routing sends each token to one expert and minimises compute, but a mistaken choice cannot be softened by a second opinion. Top-2 routing is more forgiving and often trains more smoothly, at roughly twice the expert compute. Larger top-k values increase active parameters and communication, but can improve quality and balance. Some models also normalise routing weights differently, add noise to scores during training to encourage exploration, or use a bias term that is adjusted to balance load without directly distorting the main loss.
+
+## Load balancing and expert collapse
+
+Without intervention, MoE training tends toward imbalance. Suppose one expert is slightly better early on. The router sends it more tokens, it receives more gradient updates, it improves faster, and the router sends it even more tokens. This rich-get-richer loop is called expert collapse when it becomes extreme: a few experts dominate, others are starved of training data, and the effective capacity of the model shrinks far below its parameter count.
+
+Imbalance is also a systems problem. Experts are usually spread across accelerators, so if one expert receives ten times as many tokens as its neighbours, its device becomes the bottleneck while others idle. Training throughput is governed by the slowest participant in each synchronised step, so a statistically small routing skew can waste a large fraction of an expensive cluster.
+
+The standard remedy is an auxiliary load-balancing loss added to the main objective. In broad terms, it penalises distributions where routing probability and actual token assignment concentrate on the same few experts, encouraging a more uniform spread across the batch. The coefficient controlling this loss is a delicate hyperparameter. Too weak, and collapse or stragglers appear. Too strong, and the router is forced to send tokens to inappropriate experts merely to satisfy uniformity, damaging quality.
+
+<Callout title="Balance is a hardware requirement too" tone="orange">
+An imbalanced router does not just waste model capacity. Because experts live on different accelerators, the most popular expert sets the pace for the whole training step while other devices wait, turning a modelling flaw into a direct cost.
+</Callout>
+
+## Capacity factor and token dropping
+
+Training systems usually process experts in fixed-size buffers because accelerators prefer predictable shapes. Each expert is given a capacity: the maximum number of tokens it will accept in a batch or micro-batch. Capacity is often expressed as a capacity factor multiplied by the average number of tokens per expert. A factor of one means capacity equals the perfectly balanced share. A factor of one and a quarter allows twenty-five percent headroom for natural variation.
+
+When more tokens choose an expert than its capacity allows, something must give. In classic designs, excess tokens are dropped from that expert computation. Dropping does not delete the token from the model; the residual stream carries its representation forward, but it misses the expert transformation for that layer. During training this acts like a form of noise and can even regularise, but systematic dropping of particular token types harms learning. At inference, dropping is usually unacceptable because output quality would depend on batch composition, so serving systems size buffers generously or use dynamic scheduling instead.
+
+## Switch Transformer and the road to modern MoE
+
+Mixture of experts is an old idea in machine learning, but its modern scale was demonstrated by systems such as GShard and the Switch Transformer. Switch simplified routing to top-1, sending each token to a single expert, and showed that trillion-parameter-scale models could be trained with far less compute per token than dense equivalents. It also highlighted the practical ingredients that still matter: load balancing, capacity limits, careful initialisation, and distributed expert placement.
+
+Later models refined the recipe. Mixtral popularised a design with eight experts per layer and top-2 routing in an openly available model, making MoE behaviour visible to a wide audience. DeepSeekMoE pushed toward fine-grained experts, splitting feed-forward capacity into many smaller experts so combinations of selected experts can represent more varied specialisations. It also introduced shared experts that process every token, capturing common knowledge so routed experts can concentrate on what differs between inputs.
+
+Shared experts address a different inefficiency. Some computation is needed for almost every token, such as basic syntax or common formatting. Forcing routed experts to each relearn those basics wastes capacity. A shared expert always runs, handling the common core, while routed experts add specialised refinements. The combination resembles a generalist who sees everything plus specialists called in when needed.
+
+## Expert parallelism and all-to-all communication
+
+A large MoE model rarely fits on one accelerator, and even when it does, training throughput demands many devices. Data parallelism replicates the model, tensor parallelism splits individual matrices, and pipeline parallelism splits layers. MoE adds expert parallelism: different experts live on different devices, and tokens travel to wherever their chosen experts reside.
+
+Each MoE layer then involves an all-to-all communication pattern. Devices exchange tokens so that every token reaches its selected experts, experts compute, and results are sent back to the devices that own the token representations. This happens in every MoE layer, in both forward and backward passes. The volume of communication can rival or exceed the benefit of saved arithmetic if the network is slow or the batch per device is small.
+
+| Design choice | Main benefit | Main cost or risk |
+|---|---|---|
+| Top-1 routing | Lowest expert compute per token | Brittle choices, harder balancing |
+| Top-2 or higher routing | Smoother learning, second opinions | More compute and communication |
+| Many fine-grained experts | Rich combinations, finer specialisation | Smaller kernels, complex scheduling |
+| Shared expert | Common knowledge learned once | Extra always-on compute |
+| High capacity factor | Fewer dropped tokens | Padding waste, larger buffers |
+| Expert parallelism | Huge total capacity across devices | All-to-all traffic every MoE layer |
+
+## Memory versus compute: the real trade-off
+
+MoE is often described as cheaper, but the saving is specific. It reduces arithmetic per token for a given total parameter count. It does not reduce memory; in fact, memory grows because every expert must be stored somewhere, even if a given token ignores most of them. During training, optimiser states multiply that footprint further. During inference, weights must fit across the serving fleet, and loading rarely used experts into fast memory can dominate latency for small batches.
+
+Batch size changes the economics. With a large batch of tokens, many experts are activated anyway, matrix multiplications become efficient, and communication amortises well. With a single user generating tokens one at a time, the system may need to fetch large expert weights from memory to process very few tokens, making the model memory-bandwidth bound. Techniques such as expert offloading, caching popular experts, quantising expert weights, and speculative decoding all try to soften this mismatch.
+
+## Training instability
+
+Sparse routing introduces failure modes dense models do not have. Router scores can drift, experts can specialise too narrowly, and the discrete assignment of tokens can change abruptly as representations shift. Loss spikes, divergence in some layers, and sensitivity to learning rate and initialisation are recurring reports in MoE training. Auxiliary losses help balance, but they also compete with the language modelling objective.
+
+Several stabilising techniques are now standard practice. Router computations are often kept in higher precision than the rest of the network. Score normalisation and careful scaling prevent a few large logits from dominating. Auxiliary-loss-free balancing, using adjusted biases rather than an extra loss term, reduces interference with the main objective. Some teams add small penalties on router logit magnitude, monitor per-expert token fractions throughout training, and restart or roll back when routing statistics go wrong.
+
+## Inference challenges
+
+Serving an MoE model is a scheduling problem layered on top of a neural network. Requests arrive with different prompt lengths, generation proceeds token by token, and the router decides expert demand on the fly. A serving system cannot know in advance which experts a batch will need, so it must either keep all experts resident, fetch them on demand, or place experts across devices and route tokens over the network for every layer.
+
+<Callout title="Sparse compute, dense logistics" tone="green">
+The arithmetic saved by MoE is real, but it is purchased with memory footprint, all-to-all communication, and scheduling complexity. Whether an MoE model is actually cheaper depends on batch size, interconnect speed, and how well the serving system keeps experts fed.
+</Callout>
+
+## A tiny routing sketch
+
+The following pseudocode strips an MoE layer to its essentials. Real implementations add capacity limits, distributed dispatch, grouped kernels, and balancing terms, but the shape of the computation is visible here.
+
+```text
+scores = router(token)              # one score per expert
+chosen = top_k(scores, k=2)         # select two experts
+weights = normalise(scores[chosen]) # routing weights
+output = 0
+for expert, weight in chosen:
+    output += weight * expert(token)
+result = token + output             # residual connection
+```
+
+Notice what is absent: the unchosen experts do no work and receive no gradient from this token. That single fact explains both the efficiency of MoE and its training difficulties. Learning signals are routed just as selectively as computation, so the system must ensure every expert receives enough of the right tokens to become worth choosing.
+
+## Where MoE fits, and where it does not
+
+Mixture of experts is now a default option for frontier-scale language models because the capacity-per-flop advantage is too large to ignore. It suits workloads with large batches, fast interconnects, and enough memory to hold many experts. It is less obviously right for small on-device models, where memory is scarce and batches are tiny, or for latency-critical single-stream serving without sophisticated infrastructure.
+
+Understanding MoE means holding two truths at once. Per token, the model is smaller than it looks, because only a few experts fire. As a system, the model is larger than it looks, because every expert must be stored, balanced, communicated with, and scheduled. The art of MoE design is making the first truth pay for the second.
+
+## Frequently asked questions
+
+### What is the difference between total and active parameters in an MoE model?
+
+Total parameters count every weight stored in the model, including all experts. Active parameters count only the weights used to process one token: attention, shared components, and the selected experts. Total parameters indicate capacity and memory needs, while active parameters better indicate arithmetic per token.
+
+### Why do experts collapse, and how is it prevented?
+
+Collapse happens when a slightly better expert attracts more tokens, trains faster, and attracts still more, starving the rest. Load-balancing losses, adjusted router biases, exploration noise, and monitoring of per-expert utilisation counteract the loop and keep tokens spread across experts.
+
+### What happens when an expert receives too many tokens?
+
+Each expert has a capacity limit per batch. Tokens beyond that limit may be dropped from the expert computation in training, passing through via the residual connection instead. Serving systems usually avoid dropping by using larger buffers or dynamic scheduling, since dropping would make output depend on batchmates.
+
+### Are experts specialised by topic, like one for code and one for poetry?
+
+Only loosely. Experts specialise in statistical patterns, which may correlate with language, syntax, formatting, or domain, but rarely map cleanly onto human topic labels. Fine-grained experts with shared experts make specialisation even more distributed and combinatorial.
+
+### Why can an MoE model be slow despite using fewer active parameters?
+
+Because arithmetic is not the only cost. All experts must fit in memory, tokens must be dispatched to experts across devices in every MoE layer, and small batches may load large expert weights for very few tokens. Communication and memory bandwidth can outweigh the saved floating-point work.
+
+## Try these free tools
+
+MoE configurations, routing tables, and experiment settings are usually stored as structured data, and these free MeridianParagon tools help convert and generate that data quickly:
+
+- [JSON to Code](https://meridianparagon.com/json-to-code) — turn a JSON model configuration into ready-to-use code structures for your project.
+- [JSON to TypeScript](https://meridianparagon.com/json-to-typescript) — generate TypeScript interfaces from JSON payloads such as routing or API responses.
+- [YAML to JSON](https://meridianparagon.com/yaml-to-json) — convert YAML training configurations into JSON for tools that expect it.
+- [JSON to YAML](https://meridianparagon.com/json-to-yaml) — convert JSON experiment settings back into readable YAML configuration files.
+- [Lorem Code Generator](https://meridianparagon.com/lorem-code-generator) — generate placeholder code snippets for mockups, demos, and layout testing.
+
+Mixture of experts works because knowledge does not need to be recomputed for every token, only retrieved from the right specialist at the right moment. Routing, balancing, capacity, and communication decide whether that promise survives contact with real hardware. When those pieces are engineered well, sparse models deliver capacity that dense models cannot afford, which is why MoE has moved from a research curiosity to a defining architecture of modern large language models.

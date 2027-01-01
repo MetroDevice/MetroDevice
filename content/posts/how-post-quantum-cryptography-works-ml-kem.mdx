@@ -1,0 +1,156 @@
+import { Callout } from '@/components/Callout';
+
+Much of the internet's security rests on mathematical problems that are easy to check but hard to reverse, such as factoring large numbers or computing discrete logarithms. A sufficiently large quantum computer would solve those problems efficiently, breaking the public-key cryptography that protects web traffic, software updates, and digital signatures. Post-quantum cryptography replaces those foundations with problems believed to resist both classical and quantum attack, and after years of evaluation, standards such as ML-KEM are now being deployed in real protocols. This guide explains what quantum computers actually threaten, how lattice-based key encapsulation works, why hybrid key exchange is the pragmatic migration path, and what harvest-now-decrypt-later means for data being sent today. It is about replacing public-key primitives, not about encryption in general, zero-knowledge proofs, or homomorphic computation.
+
+![lattice grid with quantum computer and shield protecting encrypted messages](/images/how-post-quantum-cryptography-works-ml-kem.jpg)
+
+## What quantum computers threaten, and what they do not
+
+Quantum computers do not make all cryptography obsolete, and precision here matters. The threat is concentrated in public-key cryptography based on factoring and discrete logarithms: RSA, Diffie-Hellman key exchange, and elliptic-curve cryptography. These systems share a structure that a specific quantum algorithm exploits brilliantly. Symmetric cryptography, such as AES, and hash functions such as SHA-256 face a much weaker quantum speedup and remain usable with larger parameters.
+
+That distinction shapes the entire migration. We do not need to replace every cipher and hash. We need to replace how parties agree on keys and how they sign things, while the bulk encryption of data with symmetric keys can largely continue. Post-quantum algorithms are designed to run on ordinary computers, not quantum ones; they simply rely on mathematical problems for which no efficient quantum algorithm is known.
+
+## Shor's algorithm: the existential threat to RSA and ECC
+
+Peter Shor's 1994 algorithm solves integer factorisation and discrete logarithms in polynomial time on a fault-tolerant quantum computer. Classical factoring of a 2048-bit RSA modulus is infeasible, but Shor's algorithm scales gently enough that a large, error-corrected quantum machine could factor such numbers in practical time. The same applies to elliptic-curve discrete logarithms, where the keys are smaller and the quantum resources required may be lower.
+
+No such machine exists today. Current quantum computers have far too few reliable qubits, and error correction overhead is enormous. Estimates of when a cryptographically relevant quantum computer might arrive range widely, from roughly a decade to much longer, and honest experts disagree. The migration problem is that cryptographic transitions take many years across browsers, servers, embedded devices, certificates, and archived data, so waiting for certainty would guarantee being late.
+
+## Grover's algorithm: a quadratic speedup, not a break
+
+Grover's algorithm searches an unstructured space quadratically faster than classical brute force. Applied to symmetric keys, it effectively halves the security level in bits: AES-128 offers roughly 64 bits of quantum search resistance, while AES-256 offers roughly 128 bits, which remains comfortably out of reach. Hash functions face related but manageable effects, addressed by using longer outputs where needed.
+
+This is why guidance consistently recommends AES-256 and SHA-384 or SHA-512 for long-term protection rather than abandoning symmetric cryptography. Grover's speedup also parallelises poorly and demands enormous numbers of sequential quantum operations, which further blunts its practical impact. The urgent problem is Shor, not Grover.
+
+<Callout title="Only public-key cryptography breaks" tone="blue">
+Shor's algorithm destroys RSA and elliptic-curve systems, while Grover's algorithm merely weakens symmetric ciphers in a way larger keys fix. Post-quantum migration is therefore about key exchange and signatures, not about replacing AES.
+</Callout>
+
+## Harvest now, decrypt later
+
+The most immediate risk does not require a quantum computer today. An adversary can record encrypted traffic now, store it cheaply, and decrypt it years later when a capable quantum machine exists. This harvest-now-decrypt-later strategy targets data with a long secrecy lifetime: medical records, state secrets, trade secrets, personal communications, and anything whose value survives a decade.
+
+This threat inverts the usual timeline logic. Even if a cryptographically relevant quantum computer is fifteen years away, data sent today with classical key exchange may already be compromised in the long run. Organisations must ask how long each category of data needs to stay secret, add the time migration will take, and compare that sum with plausible quantum timelines. For long-lived secrets, that arithmetic already says migrate now.
+
+Signatures have a different timeline. A forged signature matters when it is verified, so signature migration becomes critical closer to the arrival of quantum machines, although long-lived signed artefacts such as firmware, legal documents, and certificate roots need earlier attention. Confidentiality, because of harvesting, is the pressing half of the problem.
+
+## The NIST standardisation process
+
+To avoid a chaotic rush to untested algorithms, the United States National Institute of Standards and Technology ran a public competition beginning in 2016. Dozens of candidate schemes were submitted, attacked by cryptanalysts worldwide, and eliminated over multiple rounds. The process favoured designs with strong security arguments, reasonable performance, and resistance to side-channel and implementation pitfalls, not just elegant mathematics.
+
+The first standards, published in 2024, cover the two essential public-key functions. FIPS 203 standardises ML-KEM for key establishment, based on the CRYSTALS-Kyber design. FIPS 204 standardises ML-DSA for digital signatures, based on CRYSTALS-Dilithium. FIPS 205 standardises SLH-DSA, a hash-based signature scheme derived from SPHINCS+, included as a conservative backup whose security rests only on hash functions. Additional signature schemes, including code-based options, continue through evaluation.
+
+## Lattices and the learning with errors problem
+
+ML-KEM and ML-DSA are lattice-based, meaning their security rests on problems about high-dimensional grids of points. A lattice is the set of all integer combinations of a collection of basis vectors, like a skewed, many-dimensional crystal. Certain problems on lattices, such as finding the shortest vector or the closest lattice point to a given target, appear hard for both classical and quantum computers when dimensions are large.
+
+The practical foundation is learning with errors, or LWE. In essence, you are given many approximate linear equations: a secret vector multiplied by known random values, plus small random noise. Without the noise, solving would be easy linear algebra. With even small errors added, recovering the secret becomes extremely hard, because the noise destroys the exact structure an attacker would exploit, yet the legitimate party who knows the secret can still work with the approximate values.
+
+An analogy helps. Imagine being told many sums, each slightly wrong by a small random amount, and being asked to recover the exact numbers that produced them. Each individual equation is nearly useless, and combining equations amplifies the errors rather than cancelling them. Module-LWE, the variant used by ML-KEM, adds algebraic structure using polynomials, which shrinks keys and speeds computation while retaining strong security evidence.
+
+<Callout title="Noise is the security feature" tone="green">
+In lattice cryptography, small random errors are not a flaw to be engineered away. They are precisely what makes the underlying problem hard, while still allowing the key holder to recover the intended secret reliably.
+</Callout>
+
+## ML-KEM: key encapsulation, not direct encryption
+
+ML-KEM is a key encapsulation mechanism, or KEM, which is the modern way to think about public-key key establishment. One party generates a key pair and publishes the encapsulation key. The other party runs encapsulation against that public key, producing a ciphertext and a shared secret. The first party runs decapsulation with the private key on the ciphertext and recovers the same shared secret. Both sides then feed that secret into a key derivation function to produce symmetric session keys.
+
+Notice that nobody encrypts a message directly with ML-KEM. The KEM only establishes a random shared secret, and fast symmetric cryptography does the actual data protection, exactly as in classical TLS. This separation is deliberate: KEMs have clean security definitions, compose well in protocols, and avoid the misuse risks of general-purpose public-key encryption.
+
+ML-KEM comes in parameter sets trading size against security level, commonly ML-KEM-512, ML-KEM-768, and ML-KEM-1024. ML-KEM-768 is the popular middle choice for TLS. Its public key is about 1.2 kilobytes and its ciphertext about 1.1 kilobytes, far larger than an elliptic-curve public key of a few dozen bytes, yet small enough that real deployments work well. Computation is fast, often faster than the elliptic-curve operations it accompanies, because lattice arithmetic is mostly polynomial multiplication and sampling.
+
+## ML-DSA and SLH-DSA: post-quantum signatures
+
+Signatures authenticate software, certificates, documents, and protocol handshakes, so they need post-quantum replacements too. ML-DSA, the lattice-based signature standard, produces signatures of a few kilobytes and public keys of similar scale, compared with 64-byte elliptic-curve signatures. Verification is fast, signing is reasonably fast, and the scheme is designed for the general-purpose role that ECDSA and Ed25519 play today.
+
+SLH-DSA takes a completely different approach. Hash-based signatures build security solely from a hash function's resistance to preimage attacks, using trees of one-time signature keys. The result is extremely conservative security assumptions, but signatures are large, often tens of kilobytes, and signing is slower. That profile suits firmware signing and long-lived roots of trust, where signatures are verified rarely and caution outweighs size.
+
+| Algorithm | Purpose | Foundation | Typical size character |
+|---|---|---|---|
+| ML-KEM-768 | Key establishment | Module lattices, LWE | Keys and ciphertexts around 1.1 to 1.2 KB |
+| ML-DSA-65 | Signatures | Module lattices | Keys around 2 KB, signatures around 3.3 KB |
+| SLH-DSA | Signatures | Hash functions only | Small keys, signatures of tens of KB |
+| X25519 | Classical key exchange | Elliptic curves | 32-byte keys, broken by Shor |
+| AES-256 | Bulk encryption | Symmetric cipher | 32-byte key, quantum resistant in practice |
+
+## Bigger keys and signatures: the engineering cost
+
+Post-quantum cryptography's costs are mostly about size, not speed. Handshakes carry kilobytes instead of dozens of bytes, certificates grow, and protocols designed around small messages must absorb larger flights of data. In TLS, a hybrid handshake with ML-KEM adds roughly a kilobyte or two, which can push messages across packet boundaries and interact badly with middleboxes that assume small ClientHello messages.
+
+Embedded systems feel the pressure most. A device with limited memory, storage, and bandwidth must hold larger keys, verify larger signatures, and receive firmware updates whose signatures alone may be tens of kilobytes. None of this is insurmountable, and implementations are steadily improving, but it explains why migration is an engineering programme rather than a library upgrade.
+
+There are subtler costs too. Larger messages mean more fragmentation, more retransmission exposure, and new denial-of-service considerations when servers must process bigger handshakes from unauthenticated clients. Careful protocol design, such as only sending post-quantum shares when supported and using compression where safe, keeps these costs manageable.
+
+## Hybrid key exchange in TLS
+
+Rather than betting everything on a new algorithm immediately, the industry has adopted hybrid key exchange. In a hybrid TLS handshake, the client and server perform both a classical exchange such as X25519 and a post-quantum encapsulation such as ML-KEM-768, then combine both shared secrets through the key derivation function. The resulting session keys are secure if either component remains unbroken.
+
+Hybrid design hedges in both directions. If a flaw is found in the young post-quantum scheme, classical security still protects against today's attackers. If a quantum computer arrives, the post-quantum component protects recorded traffic. Major browsers and content delivery networks have already enabled hybrid ML-KEM key exchange for a large share of web traffic, making this one of the fastest cryptographic transitions ever deployed.
+
+The sketch below shows the combiner idea in abstract form. Real TLS derives keys through a carefully specified transcript-bound schedule, but the principle is simple: mix both secrets so that an attacker must defeat both to recover the session keys.
+
+```text
+classical_secret = X25519(my_private, peer_public)
+pq_secret, ciphertext = ML-KEM-768.encapsulate(peer_pq_public)
+session_keys = KDF(classical_secret || pq_secret || transcript)
+send ciphertext so the peer can decapsulate pq_secret
+```
+
+## Crypto-agility and migration planning
+
+The deeper lesson of the post-quantum transition is crypto-agility: systems should be able to swap algorithms without redesigning protocols or rewriting applications. Hard-coded algorithm choices, fixed-size buffers for keys, and certificates that assume small signatures all turn a routine upgrade into a multi-year project. Negotiated algorithm identifiers, length-prefixed fields, and abstraction layers over cryptographic libraries are what make future transitions cheap.
+
+A practical migration starts with inventory. Organisations need to know where public-key cryptography is used, which data has a long secrecy lifetime, which systems are hardest to update, and which vendors control the timeline. Prioritise key establishment protecting long-lived data, then signatures on long-lived artefacts, then the long tail. Testing must cover performance, packet sizes, middlebox behaviour, and failure modes, not just correctness.
+
+It is also wise to plan for the possibility that today's chosen algorithms weaken. Cryptanalysis continues, parameter guidance may shift, and backup schemes exist for a reason. Crypto-agility is insurance against both quantum progress and classical surprises.
+
+<Callout title="Hybrid is a hedge, not indecision" tone="amber">
+Combining classical and post-quantum key exchange means an attacker must break both. Hybrid deployment protects against a future quantum computer and against flaws in a young algorithm at the same time, which is why browsers adopted it first.
+</Callout>
+
+## What stays the same: symmetric crypto and good practice
+
+It is worth repeating that AES-256, ChaCha20-Poly1305, and modern hash functions remain sound choices, with parameter sizes chosen generously. Password hashing, random number generation, and secure implementation practice matter as much as ever. Post-quantum algorithms also need constant-time implementations, because lattice schemes have their own side-channel pitfalls, including timing leaks during decapsulation and rejection sampling in signatures.
+
+Nor does post-quantum cryptography solve unrelated problems. It does not fix phishing, weak passwords, compromised endpoints, or metadata exposure. It answers one specific question: how do we keep key establishment and signatures secure in a world with large quantum computers? Keeping that scope clear prevents both panic and complacency.
+
+## The road ahead
+
+Deployment is already well under way in browsers, cloud services, and messaging protocols, and standards bodies continue work on additional algorithms and protocol profiles. The remaining effort is the long tail: enterprise systems, industrial control, satellites, medical devices, and archives whose cryptography was never designed to change. For those, harvest-now-decrypt-later makes delay a decision with consequences, even while quantum hardware remains a research project.
+
+Post-quantum cryptography is best understood as an insurance policy bought with engineering effort. The mathematics of lattices and hash trees is ready, the standards are published, and hybrid deployment has proved the approach at internet scale. What remains is the unglamorous, essential work of inventory, testing, and rollout, done early enough that it never becomes an emergency.
+
+## Frequently asked questions
+
+### Can a quantum computer break AES encryption?
+
+Not in any practical sense. Grover's algorithm gives a quadratic speedup against brute-force key search, which AES-256 absorbs easily, leaving roughly 128 bits of quantum resistance. The serious quantum threat is Shor's algorithm against RSA and elliptic-curve public-key systems.
+
+### What is ML-KEM used for in practice?
+
+ML-KEM establishes shared secrets between two parties, typically inside TLS or similar protocols, which are then turned into symmetric session keys. It does not encrypt messages directly. It is usually deployed in hybrid mode alongside X25519 so security holds if either component survives.
+
+### Why are post-quantum keys and signatures so much larger?
+
+Lattice and hash-based schemes encode mathematical objects, such as polynomials or hash trees, that are inherently bigger than elliptic-curve points. ML-KEM keys and ciphertexts are around a kilobyte, ML-DSA signatures a few kilobytes, and SLH-DSA signatures can reach tens of kilobytes.
+
+### What does harvest now, decrypt later mean for me?
+
+It means encrypted traffic recorded today could be decrypted in future once a large quantum computer exists, if it was protected only by classical key exchange. Data that must stay secret for many years should already be protected with hybrid post-quantum key exchange where possible.
+
+### Should organisations wait for quantum computers before migrating?
+
+No. Migration across systems, vendors, and devices takes years, and harvested data is at risk retroactively. Starting with inventory and hybrid key exchange for long-lived data is the prudent path, while signature migration can be sequenced by artefact lifetime.
+
+## Try these free tools
+
+Working with keys, encodings, and identifiers often means converting between text representations, and these free MeridianParagon tools handle those everyday conversions:
+
+- [Text to Binary Converter](https://meridianparagon.com/text-to-binary-converter) — convert text into binary representation to inspect how characters are encoded.
+- [String Escape Unescape](https://meridianparagon.com/string-escape-unescape) — escape or unescape strings safely for code, JSON, and configuration files.
+- [Unicode ASCII Converter](https://meridianparagon.com/unicode-ascii-converter) — convert between Unicode code points and ASCII characters when debugging encodings.
+- [ULID Nanoid Generator](https://meridianparagon.com/ulid-nanoid-generator) — generate compact, unique identifiers for records, sessions, and test data.
+- [Binary Hex Text Converter](https://meridianparagon.com/binary-hex-text-converter) — convert between binary, hexadecimal, and text representations of data.
+
+Post-quantum cryptography replaces the fragile mathematical foundations of public-key security with problems that resist quantum attack, without changing the symmetric encryption that protects data itself. ML-KEM, ML-DSA, and SLH-DSA give the internet standardised tools, hybrid key exchange gives it a safe migration path, and harvest-now-decrypt-later gives it a reason to start today rather than someday.

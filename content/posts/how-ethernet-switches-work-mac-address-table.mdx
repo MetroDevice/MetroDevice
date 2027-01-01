@@ -1,0 +1,141 @@
+import { Callout } from '@/components/Callout';
+
+Plug a cable into a wall socket or the back of a small metal box with blinking lights, and your computer can talk to printers, servers, and other machines as if they were directly connected. The device making that illusion work is an Ethernet switch, and it does so with a surprisingly simple idea: learn which hardware address lives on which port, then forward each frame only where it needs to go. This guide explains how switches learn and forward, why they replaced hubs, how VLANs carve one switch into many logical networks, how spanning tree prevents loops from melting a network, and where layer 2 switching ends and layer 3 routing begins. It focuses on the local link itself, which is distinct from address assignment, address translation, and internet routing between networks.
+
+![network switch with glowing ethernet ports forwarding frames between computers](/images/how-ethernet-switches-work-mac-address-table.jpg)
+
+## Ethernet frames and MAC addresses
+
+Ethernet moves data in frames. Each frame carries a destination MAC address, a source MAC address, a type or length field identifying the payload protocol, the payload itself, and a frame check sequence that lets the receiver detect corruption. A MAC address is a 48-bit hardware identifier, conventionally written as six pairs of hexadecimal digits, assigned to a network interface. The first half historically identifies the manufacturer, the second half the individual device, although modern operating systems often randomise MAC addresses on Wi-Fi for privacy.
+
+MAC addresses are flat, not hierarchical. Unlike IP addresses, they contain no network portion that a switch can use to summarise routes, so a switch cannot reason that a whole range of addresses lies in one direction. It must learn the location of each individual address it cares about, or flood the frame and hope. That design choice — simple, flat, local — is why Ethernet scales beautifully inside a building or data center fabric with engineered topology, yet needs routing between networks to scale across the internet.
+
+Two special addresses matter. The broadcast address, all ones, means every device on the local network should receive the frame; protocols such as ARP use it to ask who owns a given IP address. Multicast addresses identify groups of interested receivers. Switches treat broadcast by flooding it to all ports in the same VLAN, which is necessary for discovery but also why broadcast storms and loops are so destructive: every device must process traffic it may not want.
+
+## Learning, flooding, forwarding, and filtering
+
+A switch builds its forwarding knowledge by watching source addresses. When a frame arrives on a port, the switch records that the frame's source MAC address is reachable through that port, refreshing an entry in its MAC address table, also called a CAM table after the content-addressable memory hardware that searches it at line rate. No configuration is needed; the table is a by-product of ordinary traffic. This is learning.
+
+Forwarding then follows three cases. If the destination address is known and lives on a different port, the switch sends the frame only out of that port: this is forwarding, and it is the whole point of a switch, because unrelated ports stay free for other conversations. If the destination is unknown, the switch floods the frame out of every port in the VLAN except the one it arrived on, hoping the owner replies and thereby teaches the switch its location. If the destination is known to be on the same port the frame arrived from — common when another switch or hub sits downstream — the switch drops the frame rather than sending it back, which is filtering.
+
+Entries age out. If an address is not seen as a source for a period, commonly a few minutes, the switch removes it, so a laptop moved to another port or replaced by new hardware does not leave stale directions behind. Aging also bounds table size, though large switches hold tens or hundreds of thousands of entries. When a table fills up, many switches fall back to flooding unknown traffic, which keeps connectivity but sacrifices the privacy and efficiency benefits of switching — a behaviour attackers have historically tried to trigger deliberately.
+
+<Callout title="Switches learn from source addresses" tone="blue">
+A switch never asks devices where they are. It infers location from the source address of every frame it sees, then uses that table to forward future frames to a single port instead of flooding them everywhere.
+</Callout>
+
+## Hubs versus switches: collision domains and full duplex
+
+The switch's predecessor, the hub, was a repeater: bits arriving on one port were regenerated out of all the others, so every connected device shared one collision domain. Only one device could transmit successfully at a time, using the CSMA/CD rules of early Ethernet to detect collisions and back off. Everyone also received everyone else's traffic, which was inefficient and insecure.
+
+A switch gives each port its own collision domain, and with modern point-to-point links, full-duplex operation: a device can send and receive simultaneously over separate wire pairs or fibre strands, with no collisions possible and no need for CSMA/CD at all. Aggregate throughput multiplies, because many port pairs can converse at full speed at once, limited only by the switch's internal fabric capacity. A non-blocking switch can carry full rate on all ports simultaneously; cheaper designs oversubscribe the fabric, which is fine for office traffic that rarely peaks everywhere at once but matters in storage and data center networks.
+
+Speed and duplex negotiation deserves respect. Autonegotiation lets two link partners agree on the best common speed and duplex mode, but a mismatch — one side forced to full duplex, the other negotiating to half — produces late collisions, errors, and mysterious slowness that looks like an application problem. The modern rule is simple: leave autonegotiation on at both ends unless you have a documented reason, and check interface error counters when performance makes no sense.
+
+## Store-and-forward versus cut-through
+
+Switches differ in when they begin transmitting a received frame. A store-and-forward switch receives the entire frame, verifies the frame check sequence, and only then forwards it, so corrupted frames are dropped inside the switch rather than wasting downstream bandwidth. The cost is latency proportional to frame size: a large frame takes longer to receive before forwarding can start.
+
+Cut-through switching starts forwarding after reading only the destination address in the header, shaving latency dramatically, which matters in high-frequency trading and some data center designs. The trade-off is that errors are discovered too late, so corrupt frames propagate. Fragment-free switching is a middle path, waiting for the first 64 bytes, where most collision fragments reveal themselves. Modern data center switches often support cut-through with careful error handling, while campus switches default to store-and-forward; for most users the difference is invisible, but it explains why latency figures in switch datasheets always specify frame size and mode.
+
+| Property | Hub | Store-and-forward switch | Cut-through switch |
+|---|---|---|---|
+| Forwarding decision | None, repeats to all ports | MAC table, after full frame | MAC table, after header |
+| Collision domain | Shared by all ports | One per port | One per port |
+| Duplex | Half | Full | Full |
+| Error checking | None | Drops corrupt frames | Forwards before checking |
+| Latency | Minimal | Higher, frame-size dependent | Lowest |
+
+## VLANs and 802.1Q trunking
+
+A virtual LAN, or VLAN, partitions one physical switch into multiple logical networks. Ports assigned to different VLANs do not exchange frames directly, even though they share hardware, so a finance department, a guest network, and building cameras can be isolated on the same switches. Broadcasts stay inside their VLAN, which contains both noise and security incidents. Communication between VLANs requires a router or layer 3 switch, where firewall rules can be applied deliberately.
+
+The IEEE 802.1Q standard makes VLANs span multiple switches. On a trunk link between switches, each frame carries a small tag inserted into the header identifying its VLAN, so the receiving switch knows which logical network it belongs to. Access ports facing end devices usually carry one untagged VLAN, while trunks carry many tagged ones. A native VLAN on a trunk sends one VLAN untagged, a legacy convenience that must be configured consistently on both ends to avoid traffic leaking between networks.
+
+VLAN design is an exercise in restraint. Too few VLANs and broadcast traffic plus security exposure grow; too many and administration becomes a maze of subnets, gateways, and rules nobody fully understands. Sensible designs group by function and trust level — users, servers, voice, management, guests, printers and other IoT devices — and document the numbering scheme so a future engineer can decode intent from a VLAN ID at 2 a.m.
+
+<Callout title="A VLAN is a broadcast boundary" tone="green">
+Devices in different VLANs cannot hear each other's broadcasts and cannot exchange frames without a router in between. That boundary is what makes VLANs useful for both performance containment and security segmentation.
+</Callout>
+
+## Loops and spanning tree
+
+Redundant links are desirable for resilience but fatal for naive switching. Ethernet frames have no time-to-live field, so a frame caught in a loop circulates forever, and broadcasts multiply at every branch until links saturate and switch processors drown. A single accidental cable connecting two wall sockets can take down an office network this way.
+
+Spanning Tree Protocol, standardised as IEEE 802.1D and improved by Rapid Spanning Tree, 802.1w, solves the problem by electing a root bridge and computing a loop-free tree of active paths, blocking redundant ports until a failure requires them. Rapid spanning tree converges in seconds rather than the tens of seconds of the original, and per-VLAN variants let different VLANs use different trees so blocked links still carry some traffic. Modern data centers often avoid spanning tree in the fabric by using routed designs or technologies such as MLAG and TRILL-derived fabrics, but in campus networks spanning tree remains the safety net, and features such as BPDU guard and root guard protect it from misconfiguration and rogue switches.
+
+The operational lesson is that loops are a layer 2 emergency with layer 1 causes: a cable where it should not be. Port security, loop detection features, and simply labelling patch panels prevent more outages than any protocol tuning.
+
+## Link aggregation, PoE, and switch features that matter
+
+Link Aggregation Control Protocol, LACP, bundles several physical links into one logical link, multiplying bandwidth and surviving a member failure. Hashing distributes conversations across members, so a single flow still uses one link, but many flows spread out. Aggregation is standard between switches, and between servers and switches, where it pairs naturally with redundant paths.
+
+Power over Ethernet delivers DC power over the same cable as data, feeding wireless access points, IP phones, cameras, and sensors without separate power supplies. Switches budget total PoE wattage across ports, and newer standards supply enough for pan-tilt cameras and even small displays. Planning PoE means checking both per-port class and the switch's total power budget, especially when a closet switch also needs UPS backup so phones and access points survive a mains failure.
+
+Beyond these, managed switches offer port security limiting which MAC addresses may appear on a port, DHCP snooping and dynamic ARP inspection that block common spoofing attacks, quality of service queues that prioritise voice over bulk transfers, and mirroring ports that copy traffic for analysis. An unmanaged switch does none of this, which is acceptable under a desk and risky anywhere else.
+
+```text
+# What a switch does with each arriving frame, simplified
+learn(source_mac, ingress_port)          # refresh MAC table entry
+entry = mac_table.lookup(destination_mac)
+
+if destination is broadcast or entry is unknown:
+    flood to all ports in the VLAN except ingress
+elif entry.port == ingress_port:
+    filter: drop the frame, destination is already downstream
+else:
+    forward only to entry.port
+
+# Entries not seen as a source for a few minutes age out,
+# so moved devices are relearned at their new location.
+```
+
+## Layer 2 switching versus layer 3 routing
+
+Switches forward within a network using MAC addresses; routers forward between networks using IP addresses. A layer 3 switch combines both, routing between VLANs at hardware speed, which is why the boundary is now about function rather than box shape. The distinction still matters for troubleshooting: if two devices in the same subnet cannot talk, suspect switching, VLAN assignment, or cabling; if they can talk locally but not across subnets, suspect routing, gateway configuration, or firewall policy.
+
+This layering is also why switching alone cannot build the internet. Flat MAC tables do not summarise, broadcasts do not cross routers, and spanning tree does not span continents. IP routing provides hierarchy and aggregation; Ethernet provides fast, cheap local delivery. Each protocol does the job it is good at, and the frame a switch forwards so efficiently usually carries an IP packet whose journey began and will end far beyond the local network.
+
+<Callout title="Same subnet, switching problem; different subnet, routing problem" tone="amber">
+That one distinction halves most network troubleshooting. Local delivery depends on MAC learning, VLANs, and cabling, while delivery between networks depends on gateways, routes, and firewall rules.
+</Callout>
+
+## Choosing and troubleshooting a switch
+
+Buying decisions reduce to a few questions. How many ports, at what speeds, with how much PoE budget? Is the fabric non-blocking at the speeds you will actually use? Do you need managed features — VLANs, spanning tree controls, port security, SNMP or modern telemetry — or is this a five-port convenience under a desk? How loud and hot is it, and does the closet have UPS capacity? For data center and aggregation roles, buffer size matters for bursty traffic, and support for 25, 100, or 400 gigabit uplinks decides whether the switch ages gracefully.
+
+Troubleshooting follows the table. Check link lights and negotiated speed first, then error counters for cabling faults, then the MAC table to confirm the device was learned on the expected port and VLAN, then spanning tree state for blocked ports, then aggregation member status. Most switch problems turn out to be physical or configurational rather than mysterious: a bad cable, a port in the wrong VLAN, a duplex mismatch, or a loop someone created with the best of intentions.
+
+## Frequently asked questions
+
+### How does a switch know where to send a frame?
+
+It learns from source addresses. Every arriving frame teaches the switch which port its sender lives on, and the switch stores that in its MAC address table. When a frame arrives for a known destination, it is forwarded to that one port; unknown destinations are flooded until the owner replies and is learned.
+
+### What is the difference between a switch and a router?
+
+A switch forwards frames within one local network using MAC addresses. A router forwards packets between different networks using IP addresses, and also typically provides the gateway to the internet. Layer 3 switches combine both functions, but the logical distinction still guides design and troubleshooting.
+
+### Why can one looped cable bring down a whole network?
+
+Because Ethernet frames have no expiry mechanism, broadcasts caught in a loop circulate and multiply endlessly, saturating links and overwhelming devices. Spanning tree prevents this by blocking redundant paths until they are needed, and loop-protection features can shut down offending ports automatically.
+
+### Do VLANs make a network more secure by themselves?
+
+They help by isolating broadcast domains and forcing inter-VLAN traffic through a router or firewall where rules apply, but they are segmentation, not a complete security control. Weak rules, misconfigured trunks, or a compromised device inside a trusted VLAN can still cause harm, so VLANs should be combined with access control and monitoring.
+
+### When should I use link aggregation instead of a faster single link?
+
+Aggregation is attractive when you already have multiple ports and cabling, need redundancy against a link or optic failure, and have many simultaneous conversations to spread across members. A single faster link is simpler and helps individual flows, which aggregation cannot, since one conversation stays on one member link.
+
+## Try these free tools
+
+Switch work quickly turns into addressing and bandwidth arithmetic, and these free MeridianParagon tools cover the calculations that come up while planning VLANs and links:
+
+- [Subnet Calculator](https://meridianparagon.com/subnet-calculator) — work out network ranges and usable addresses for each VLAN you design.
+- [CIDR Calculator](https://meridianparagon.com/cidr-calculator) — convert between CIDR prefixes, netmasks, and address counts when documenting subnets.
+- [ASN Lookup](https://meridianparagon.com/asn-lookup) — look up autonomous system information for the networks beyond your local switching.
+- [Speed Test](https://meridianparagon.com/speed-test) — measure actual throughput to check whether a link performs as negotiated.
+- [Data Size Converter](https://meridianparagon.com/data-size-converter) — convert between bits, bytes, megabits, and gigabytes when comparing link speeds and transfers.
+
+Ethernet switching endures because its core idea is beautifully small: watch who speaks, remember where they are, and deliver each frame only where it belongs. VLANs, spanning tree, aggregation, and PoE are refinements layered on that idea to handle scale, safety, and convenience. Understand learning, flooding, forwarding, and filtering, and the blinking lights on the front panel stop being decoration — they become a readable story about who is talking to whom, and how the network quietly keeps every conversation in its place.

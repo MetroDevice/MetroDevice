@@ -1,0 +1,139 @@
+import { Callout } from '@/components/Callout';
+
+A CT scanner can show a radiologist a bleeding vessel in the brain, a fractured vertebra, a lung nodule a few millimetres across, or the exact path a biopsy needle should take, within minutes. Yet the machine never takes a photograph of the inside of the body in the ordinary sense. It measures how much an X-ray beam is weakened as it passes through tissue from hundreds of different angles, and then a computer solves an enormous inverse problem to reconstruct a map of attenuation for every small volume element in a slice. This guide explains the physics of X-ray attenuation, the rotating gantry and detector arrays, helical scanning and pitch, the sinogram, filtered back projection and iterative reconstruction, Hounsfield units and windowing, contrast agents, radiation dose and the ALARA principle, artifacts, and how CT differs from MRI and plain X-ray — including where artificial intelligence reconstruction is changing the trade-off between dose, speed, and image quality.
+
+![illustration of a CT scanner gantry ring with X-ray source and detector array reconstructing cross-section slices](/images/how-ct-scanners-work-computed-tomography.jpg)
+
+## The basic idea: measuring shadows from many angles
+
+A plain X-ray image is a shadow. X-rays leave a tube, pass through the patient, and strike a detector. Dense structures such as bone absorb more of the beam and cast darker shadows, while air absorbs almost nothing. The problem is superposition: everything along the path of each ray is collapsed into a single brightness value, so a rib, a blood vessel, and a lung nodule that happen to line up are indistinguishable in the final image. Depth is lost.
+
+Computed tomography removes that ambiguity by measuring shadows from many directions around the patient. If you know how much the beam was attenuated along thousands of lines through a slice, taken at many angles, you can work backwards to estimate the attenuation at each point inside the slice. The mathematics resembles solving a vast system of simultaneous equations, although practical reconstruction algorithms use clever transforms rather than brute-force algebra. The output is not a shadow but a quantitative map: each pixel in a CT slice, more precisely each voxel in a three-dimensional volume, holds a number representing how strongly the tissue at that location attenuates X-rays. Everything distinctive about CT — its cross-sectional clarity, its measurable tissue values, its ability to be reformatted into any plane — follows from that inversion.
+
+It is worth distinguishing this from magnetic resonance imaging, the subject of a separate MetroDevice guide. MRI uses magnetic fields and radiofrequency pulses to probe hydrogen nuclei and involves no ionising radiation, but it is slower, more sensitive to motion, and incompatible with some implants. CT uses ionising X-rays, is extremely fast, and excels at bone, lung, acute bleeding, and calcification. The two modalities are complementary rather than interchangeable, and radiologists choose between them based on the clinical question, the patient, and urgency.
+
+## X-ray attenuation: the physics underneath
+
+When an X-ray photon travels through tissue, it may pass through untouched, be absorbed in a photoelectric interaction, or scatter in a Compton interaction. The probability of interaction per unit distance is summarised by the linear attenuation coefficient, usually written with the Greek letter mu. For a uniform material, beam intensity falls exponentially with thickness: each equal layer removes the same fraction of the remaining photons. For a real patient, the attenuation along a ray is the line integral of mu over the path — the sum of contributions from every tissue the ray crosses. The detector measures the transmitted intensity, the system takes a logarithm, and that logarithm is, ideally, the line integral the reconstruction algorithm needs.
+
+<Callout title="CT measures attenuation, not anatomy directly" tone="blue">
+Every voxel value in a CT image is an estimate of how strongly tissue at that point weakens an X-ray beam. Anatomy appears because different tissues attenuate differently. Keeping that distinction in mind explains the Hounsfield scale, contrast agents, beam-hardening artifacts, and why two tissues with similar density can look identical.
+</Callout>
+
+## Inside the gantry: tube, detectors, and rotation
+
+The doughnut-shaped ring the patient slides through is the gantry. Inside it, an X-ray tube and a curved array of detectors sit opposite each other on a rotating frame that spins around the patient, in modern systems several times per second. A rotation time of a quarter of a second is common on high-end scanners, which freezes much cardiac and respiratory motion and allows a chest scan during a single breath hold. The patient table moves smoothly through the ring while the tube fires continuously, so the beam traces a helical path relative to the body.
+
+Opposite the tube, detector rows convert X-rays into electrical signals. Modern detectors use scintillator crystals that flash visible light when struck by X-rays, coupled to photodiodes that produce a measurable current. A scanner described as 64-slice or 128-slice has that many detector rows along the patient axis, covering a slab of anatomy with each rotation. Wider detector arrays, up to 16 centimetres of coverage, can image the whole heart or brain in a single rotation. Dual-source scanners carry two tube-detector pairs at an angle to each other, doubling temporal resolution for cardiac imaging and enabling dual-energy techniques. Photon-counting detectors, the newest generation, count individual photons and sort them by energy, promising better contrast, less electronic noise, and inherent spectral information.
+
+## Helical scanning, pitch, and slice thickness
+
+Early CT acquired one slice, stopped, moved the table, and acquired the next. Helical, or spiral, CT changed everything: with slip-ring technology allowing continuous rotation, the table moves steadily while the gantry spins, and the raw data forms a continuous helix. Software interpolates this helical data to synthesise slices at any position along the patient. Scanning became fast enough for a whole torso in seconds. Pitch is table travel per rotation divided by beam width: higher pitch scans faster at lower dose but samples more sparsely, while lower pitch overlaps data for detail.
+
+## The sinogram: raw data before it becomes an image
+
+Before reconstruction, the measurements can be displayed as a sinogram: a two-dimensional array where one axis is detector position and the other is projection angle. A single dense point in the patient traces a sinusoidal curve in this space, which gives the sinogram its name. The sinogram is more than a curiosity. It is the natural domain for corrections — for detector gain, beam hardening, scatter, and metal — and for understanding reconstruction, because the mathematical relationship between an object and its sinogram is the Radon transform. Each row of the sinogram is a projection, the set of line integrals at one angle, and the full set of projections encodes the slice completely, provided sampling is adequate.
+
+## Filtered back projection versus iterative reconstruction
+
+The classical reconstruction algorithm is filtered back projection. Simple back projection smears each projection back across the image along the direction it was measured; summing smears from all angles produces a recognisable image but a blurred one, because every point is spread into a star-shaped halo. Filtering each projection before back-projecting — emphasising high spatial frequencies with a ramp filter, usually softened by an apodising window — cancels that blur. Filtered back projection is fast, linear, and predictable: noise texture and resolution behave in ways physicists can characterise precisely, which is why it dominated CT for decades.
+
+Iterative reconstruction instead models the measurement process and regularises the solution, cutting noise at the same dose or dose at the same quality, at greater computational cost. Deep-learning reconstruction is the current frontier. Neural networks trained on paired low-dose and high-quality images learn to denoise and sharpen while preserving structures, and vendors now offer AI reconstruction that runs fast enough for routine workflow. The caution is hallucination and subtle alteration: a network must not invent a vessel or erase a small nodule. Validation therefore focuses on task-based performance — can radiologists detect the lesions that matter — rather than on prettier pictures alone.
+
+<Callout title="Reconstruction is where dose becomes image quality" tone="green">
+Filtered back projection is fast and linear but noisy at low dose. Iterative and deep-learning reconstruction model the measurement process and prior image structure, allowing meaningful dose reduction. The same raw data can look very different depending on the algorithm, so protocols specify reconstruction as carefully as acquisition.
+</Callout>
+
+## Hounsfield units and windowing
+
+CT numbers are calibrated to water. The Hounsfield unit scale sets water at zero and air at minus one thousand, with each unit representing a tenth of a percent difference in attenuation relative to water. Fat sits roughly between minus fifty and minus one hundred. Soft tissues cluster between about twenty and sixty. Acute blood is somewhat higher, calcification and cortical bone reach hundreds to over a thousand, and metal saturates the scale. Because the scale is quantitative, a radiologist can measure a lesion and reason about its composition: a renal mass measuring near water density is likely a simple cyst, while one measuring fat density suggests an angiomyolipoma. Hounsfield values are not perfectly absolute — they vary somewhat with scanner, voltage, and patient size — but they are far more standardised than MRI signal intensities.
+
+A display can show perhaps a few hundred distinguishable grey levels, while CT data spans thousands of units, so viewing requires windowing: choosing a window width, the range of Hounsfield units mapped to the grey scale, and a window level, the centre of that range. A narrow window centred on soft tissue reveals subtle differences between liver, tumour, and blood vessels but saturates bone to white and lung to black. A wide window shows bone and soft tissue together at the cost of soft-tissue contrast. Lung windows, bone windows, and brain windows are presets, and scrolling through a scan while adjusting windows is basic radiology craft. Windowing changes only the display, never the underlying data, a point worth remembering when a screenshot looks very different from the diagnostic workstation.
+
+| Material or tissue | Typical Hounsfield units | Appearance on soft-tissue window |
+|---|---|---|
+| Air | About minus 1000 | Black |
+| Lung | Minus 900 to minus 500 | Very dark grey |
+| Fat | Minus 100 to minus 50 | Dark grey |
+| Water | 0 by definition | Mid grey |
+| Soft tissue and organs | About 20 to 60 | Light grey |
+| Acute blood | About 50 to 80 | Brighter grey |
+| Calcification | About 200 to 500 | Bright white |
+| Cortical bone | About 700 and above | White, saturated |
+| Metal | Well above 1000 | White with streak artifacts |
+
+## Contrast agents and CT angiography
+
+Because soft tissues attenuate similarly, CT often uses iodinated contrast agents injected intravenously. Iodine has a high atomic number and a K-edge in the diagnostic energy range, so blood containing contrast attenuates strongly and vessels light up. Timing is everything. Scanning during the arterial phase opacifies arteries for CT angiography; the portal venous phase, later, enhances organs and veins and is the workhorse for abdominal imaging; delayed phases show the urinary tract. Bolus tracking software watches a region of interest and triggers the scan when enhancement peaks.
+
+## Radiation dose, ALARA, and protocol design
+
+CT uses ionising radiation, and dose deserves respect without alarmism. Effective dose for common examinations ranges from around one millisievert for a head CT to several millisieverts for a chest or abdomen-pelvis scan, comparable to months to a few years of natural background radiation depending on region and protocol. Risk models at these doses are extrapolations, but the governing principle is ALARA: as low as reasonably achievable. In practice that means justifying each examination, tailoring protocols to patient size and clinical question, using automatic exposure control and iterative or AI reconstruction, limiting scan length to the anatomy of interest, and avoiding multiphase scanning unless each phase adds diagnostic value.
+
+## Artifacts: when the mathematics meets reality
+
+Artifacts are systematic errors that reconstruction turns into false structures, and recognising them is essential. Motion artifacts blur or double edges when the patient breathes, swallows, or has an irregular heartbeat. Metal artifacts produce bright and dark streaks radiating from dental fillings, prostheses, or surgical clips, because metal absorbs nearly all photons and hardens the beam severely; metal artifact reduction algorithms and dual-energy reconstructions help. Beam hardening creates dark bands between dense bones, classically in the posterior fossa of the brain. Partial volume artifacts occur when a voxel contains two tissues and reports their average, potentially mimicking or hiding a lesion at boundaries. Photon starvation in large patients or through shoulders produces noisy streaks where too few photons reach the detectors.
+
+```text
+# Simplified CT acquisition and reconstruction pipeline
+scout_image      = low_dose_projection()        # plan scan range, estimate size
+protocol         = select(kVp, mA_modulation, pitch, collimation, phases)
+projections      = helical_acquire(protocol)    # tube + detectors rotate, table moves
+corrected        = correct(projections)         # gain, beam hardening, scatter, metal
+sinogram         = log_transform(corrected)     # line integrals per angle
+volume           = reconstruct(sinogram)        # filtered back projection / iterative / AI
+slices           = reformat(volume)             # axial, coronal, sagittal, 3D
+display          = window(slices, width, level) # Hounsfield units to grey levels
+
+# Quality checks: CTDIvol and dose-length product recorded,
+# water phantom reads 0 HU, noise and uniformity within tolerance.
+```
+
+## CT versus MRI versus plain X-ray
+
+| Feature | Plain X-ray | CT | MRI |
+|---|---|---|---|
+| Physical basis | X-ray shadow projection | X-ray attenuation from many angles | Magnetic fields and radiofrequency |
+| Ionising radiation | Yes, low dose | Yes, higher dose | No |
+| Speed | Seconds | Seconds to minutes | Tens of minutes |
+| Best for | Bones, chest screening, lines and tubes | Bone detail, lung, bleeding, angiography, trauma | Brain, spinal cord, joints, soft tissue, liver |
+| Weaknesses | Superposition, limited contrast | Radiation, iodinated contrast issues | Motion, implants, availability, cost |
+| Quantitative values | No | Hounsfield units | Signal intensities, sequence dependent |
+
+<Callout title="Dose, speed, and detail form a triangle" tone="amber">
+Every CT protocol trades radiation dose against spatial detail, noise, speed, and coverage. Pitch, tube current, slice thickness, and reconstruction strength are the knobs. Good protocols are explicit about which corner matters for the clinical question, rather than maximising everything at once.
+</Callout>
+
+## Frequently asked questions
+
+### Why is it called a CAT scan?
+
+CAT stands for computerised axial tomography, the original name. As scanners became capable of imaging in any plane and volume rather than only axial slices, the shorter term computed tomography, or CT, became standard. The two names refer to the same examination.
+
+### Does a CT scan hurt, and how long does it take?
+
+The scan itself is painless. You lie on a table that slides through the ring, may be asked to hold your breath for a few seconds, and hear the gantry rotating. The imaging takes seconds to a few minutes; intravenous contrast can cause a warm flushing sensation and a metallic taste that pass quickly.
+
+### How much radiation does a CT scan involve?
+
+It depends on the body part and protocol, typically from about one millisievert for a head scan to several millisieverts for chest or abdomen-pelvis examinations. Radiologists justify each scan, tailor settings to the patient, and use dose-reduction technology under the ALARA principle, because the diagnostic benefit should outweigh the small theoretical risk.
+
+### What do Hounsfield units tell a radiologist?
+
+They quantify tissue attenuation relative to water, which is zero, and air, which is minus one thousand. Fat is negative, soft tissue is a few dozen units, acute blood is higher, and bone and calcification reach hundreds or more. Measuring a lesion's Hounsfield units helps distinguish cysts, fat-containing tumours, blood, and calcification.
+
+### When is MRI better than CT, and when is CT better?
+
+MRI is generally better for brain and spinal cord detail, joints and ligaments, and many liver and pelvic problems, and it uses no ionising radiation. CT is faster and better for acute trauma, bleeding, lung disease, bone detail, calcification, and patients who cannot undergo MRI. The choice depends on the question, urgency, and patient factors.
+
+## Try these free tools
+
+CT images are digital pictures whose contrast, greyscale, and file format often need adjusting for teaching, reports, and sharing, and these free MeridianParagon tools handle those everyday image and PDF chores:
+
+- [Image Compare](https://meridianparagon.com/image-compare) — compare two versions of an image side by side, useful when checking how windowing or reconstruction settings change appearance.
+- [Contrast Checker](https://meridianparagon.com/contrast-checker) — check contrast ratios so labels and annotations on figures remain readable for every viewer.
+- [Grayscale PDF](https://meridianparagon.com/grayscale-pdf) — convert a PDF report or figure set to greyscale for clean printing and smaller files.
+- [Flatten PDF](https://meridianparagon.com/flatten-pdf) — flatten form fields and annotations into a fixed PDF that looks identical everywhere.
+- [JPG to PDF](https://meridianparagon.com/jpg-to-pdf) — combine exported scan images or diagrams into a single tidy PDF document.
+
+Computed tomography is applied mathematics wrapped in precision engineering. A spinning tube and detector array measure how tissue attenuates X-rays from every angle; corrections clean the projections; reconstruction inverts the Radon transform into a quantitative map in Hounsfield units; and windowing turns that map into images a human can read. Understanding attenuation, pitch, reconstruction, contrast timing, dose, and artifacts explains both why CT is indispensable in modern medicine and how its protocols are tuned, examination by examination, to answer a specific clinical question as safely and clearly as possible.

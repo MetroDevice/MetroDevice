@@ -1,0 +1,135 @@
+import { Callout } from '@/components/Callout';
+
+When a single request once ran on a single server, debugging meant reading one log file on one machine. Modern systems are nothing like that. A checkout click may touch an API gateway, a dozen services, two databases, a cache, a message queue, and a third-party payment provider, and any one of them can be the reason a user in one country sees a slow page while everyone else is fine. Observability is the discipline of making such systems explain themselves: emitting logs, metrics, traces, and profiles that let engineers ask new questions about behaviour they did not predict in advance. This guide explains how observability works in practice — structured logging, the RED and USE methods, histograms and cardinality, distributed tracing with W3C context propagation, sampling, OpenTelemetry, service level objectives, and cost control — so you can debug distributed systems with evidence instead of guesswork, whether you run a handful of services or a fleet spanning several regions and teams.
+
+![distributed system trace waterfall with metrics dashboards and log streams](/images/how-observability-works-logs-metrics-traces.jpg)
+
+## Monitoring versus observability
+
+Monitoring and observability are related but not identical, and confusing them leads to dashboards that look impressive while answering nothing. Monitoring is watching known signals against known expectations: CPU utilisation, error rate, queue depth, disk space. It answers questions you thought of beforehand, usually with thresholds and alerts. If the failure mode was anticipated and instrumented, monitoring catches it quickly and cheaply.
+
+Observability is a property of the system itself: how well its internal state can be inferred from the telemetry it emits. An observable system lets you ask questions you did not plan for — why are only Android users in one region seeing timeouts since the last deploy, and which downstream dependency changed first? That requires rich, high-cardinality data you can slice in arbitrary ways, not just a fixed set of pre-aggregated graphs. In practice the two work together. Monitoring tells you something is wrong and wakes the right person. Observability tells you what, where, and why, fast enough to fix it before users leave.
+
+## The three pillars, plus profiles
+
+Observability is usually described through three pillars: logs, metrics, and traces. Each answers a different kind of question, and none is sufficient alone.
+
+Logs are timestamped records of discrete events: a request arrived, a payment was declined, a retry was scheduled. They carry the most detail and context, but they are voluminous and unstructured by default. Metrics are numeric measurements aggregated over time: requests per second, error counts, latency distributions, memory usage. They are cheap to store, fast to query, and ideal for alerting, but aggregation throws away the identity of individual requests. Traces follow a single request as it moves across services, recording each step as a timed span. They show causality and where time actually went, which neither logs nor metrics can show on their own.
+
+A fourth signal, continuous profiling, has joined the pillars in recent years. Profiles sample where a program spends CPU time or allocates memory, down to individual functions and lines of code. When latency rises but every dependency looks healthy, a profile often reveals the truth: a hot loop, an inefficient serialisation path, or garbage collection pressure inside your own process. The power of the pillars is correlation. A metric spike should lead to exemplar traces, those traces should lead to the exact logs emitted during the request, and the logs should carry identifiers that tie everything together.
+
+| Signal | Best at answering | Typical cost driver | Main weakness |
+|---|---|---|---|
+| Logs | What exactly happened in this event | Volume and retention | Expensive at scale, hard to aggregate |
+| Metrics | Is the system healthy, and since when | Number of distinct time series | Aggregation hides individual requests |
+| Traces | Where did this request spend its time | Spans per request and sampling rate | Incomplete without propagation everywhere |
+| Profiles | Which code is consuming CPU or memory | Sampling frequency and fleet size | Needs language and runtime support |
+
+## Structured logging that machines can query
+
+Traditional log lines were written for humans reading a terminal: free-form sentences with values embedded in prose. That breaks down the moment you need to search across millions of lines from hundreds of machines. Structured logging instead emits each event as a set of named fields, typically JSON, with consistent keys across services: timestamp, severity level, service name, message, trace identifier, span identifier, user or tenant identifier where appropriate, and domain fields such as order identifier or payment provider. Machines can index those fields, so a query becomes a precise filter rather than a fragile text search.
+
+Good structured logs follow a few rules. Use a small, stable vocabulary of field names and severity levels, and reserve error level for things that genuinely need attention, or alerts built on logs become noise. Log at decision points and boundaries — request received, dependency called, retry exhausted, state changed — rather than narrating every line of code. Never log secrets, passwords, tokens, or full payment details; telemetry stores are widely accessible inside a company and retained far longer than people expect. Include correlation identifiers on every line so logs join up with traces.
+
+<Callout title="Logs are data, not diary entries" tone="blue">
+Treat every log line as a row in a database that a tired engineer will query at 3 a.m. Consistent field names, severity levels, and trace identifiers turn searching into filtering, while free-form prose forces guesswork exactly when time is shortest.
+</Callout>
+
+## Metrics, histograms, percentiles, and cardinality
+
+Metrics come in a few shapes. Counters only increase, such as total requests or total errors, and are usually viewed as rates per second. Gauges go up and down, such as active connections or queue depth. Histograms record distributions, most importantly latency, by counting observations into buckets. Histograms matter because averages lie. A service with an average latency of 100 milliseconds might serve most users in 40 milliseconds while one percent wait several seconds — and those unlucky users are often your biggest customers making the largest requests.
+
+Percentiles express this properly. The p50, or median, is the typical experience. The p95 and p99 describe the slow tail, and in distributed systems tails compound: a request that fans out to twenty services is slow if any one of them is slow, so a p99 at each hop can become the common case at the edge.
+
+Cardinality is the silent budget killer of metrics. Every unique combination of label values — service, endpoint, status code, region, version — creates a separate time series that must be stored and indexed. Labels with bounded values, such as HTTP method or status class, are safe. Labels with unbounded values, such as user identifier, request identifier, or full URL, explode cardinality and can bring a metrics system to its knees.
+
+## RED and USE: two methods that cover most services
+
+Dashboards fail when they show everything and prioritise nothing. Two battle-tested methods keep instrumentation focused. The RED method suits request-driven services and asks for three signals per service or endpoint: Rate, the number of requests per second; Errors, the number or proportion failing; and Duration, the latency distribution. If you can see those three for every service, you can spot which service is misbehaving and whether the problem is volume, failures, or slowness within minutes.
+
+The USE method suits resources — CPUs, disks, network interfaces, connection pools, thread pools — and asks for Utilisation, how busy the resource is; Saturation, how much work is queued waiting for it; and Errors, how often it fails. RED tells you the user-facing symptom; USE finds the exhausted resource underneath it. Together they form a checklist you can apply to any new service before inventing bespoke dashboards.
+
+## Distributed tracing: spans and context propagation
+
+A trace represents one end-to-end request, and it is built from spans. Each span is a timed operation with a name, start and end timestamps, a status, and attributes: an HTTP handler span, a database query span, a cache lookup span, a call to another service. Spans nest into a tree, so a waterfall view shows exactly where the 900 milliseconds went — perhaps 50 in your code, 800 waiting on one downstream call, and the rest in retries nobody remembered configuring.
+
+None of this works without context propagation: passing the identity of the current trace to the next service so its spans join the same tree. The W3C Trace Context standard defines the traceparent header for this. It carries a version, a 128-bit trace identifier, the identifier of the calling span, and flags such as whether the trace is sampled. A companion tracestate header lets vendors carry extra data. Every hop must extract the incoming context, create its span as a child, and inject the updated context into outgoing calls — HTTP requests, queue messages, database calls where supported.
+
+```text
+traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
+               |   |                                |                |
+            version  trace identifier (128-bit)   parent span id   sampled flag
+
+checkout request
+  span: POST /checkout            912 ms
+    span: auth check               18 ms
+    span: database query           64 ms
+    span: payment provider call   801 ms   status: error, retried twice
+    span: send confirmation        12 ms
+```
+
+<Callout title="The waterfall ends arguments" tone="green">
+When teams disagree about which service is slow, a single representative trace usually settles it. The span tree shows where time went, which call errored, and how retries multiplied the cost, turning opinions into a shared picture of the request.
+</Callout>
+
+## Sampling: keeping the traces that matter
+
+Recording every span of every request is rarely affordable at scale, so tracing systems sample. Head-based sampling decides at the start of the request, before knowing the outcome, typically keeping a fixed percentage or a rate-limited number of traces per second. It is simple and predictable, but it throws away most errors precisely because errors are rare: sampling one percent of traffic keeps roughly one percent of your failures.
+
+Tail-based sampling decides after the trace completes, keeping traces that are interesting — those containing errors, exceeding a latency threshold, or matching a rare route — while discarding the routine majority. A common production recipe combines both: a modest head sample for baseline traffic, tail policies that always keep errors and slow traces, and rate limits per service so a malfunctioning deploy cannot flood the pipeline.
+
+## OpenTelemetry and the collector pipeline
+
+Historically every vendor shipped its own agents and formats, locking teams in and forcing re-instrumentation whenever they switched tools. OpenTelemetry, the CNCF project that merged OpenTracing and OpenCensus, standardised the whole path: language SDKs and auto-instrumentation libraries that generate telemetry, a common data model and semantic conventions for naming things like HTTP routes and database systems, and the OTLP protocol for moving data. Instrument once, and the destination becomes a configuration choice rather than a rewrite.
+
+The OpenTelemetry Collector is the workhorse in the middle. It receives telemetry from applications, then processes it through pipelines: batching for efficiency, adding resource attributes such as cloud region and Kubernetes namespace, filtering or redacting sensitive fields, applying tail sampling, and exporting to one or more backends.
+
+## SLOs, error budgets, and alerting on symptoms
+
+Observability data becomes operationally useful when tied to service level objectives. A service level indicator is a measured ratio, such as the proportion of requests completing successfully within 300 milliseconds. An SLO is the target for that ratio over a window, for example 99.9 percent over 30 days. The gap between perfect and the target is the error budget: the amount of failure you are allowed before users are meaningfully harmed.
+
+Alerting should follow the same user-centred logic. Page humans on symptoms — error budget burning fast, latency objectives breaching — rather than on every cause, such as a single host running hot in a fleet that is coping fine. Multi-window burn-rate alerts catch both sudden outages and slow leaks while keeping false pages low.
+
+<Callout title="Alert on pain, not on machinery" tone="orange">
+Users do not care that one container restarted; they care that checkout fails. Symptom-based alerts tied to error budgets page rarely and meaningfully, while cause-based alerts belong on dashboards where engineers look after the symptom fires.
+</Callout>
+
+## Cost control and a practical debugging workflow
+
+Telemetry is not free, and unmanaged observability bills surprise many teams. The main levers are sampling traces intelligently, keeping metric cardinality bounded, setting log retention by value — verbose debug logs for days, audit and error logs for months — and aggregating or downsampling old metrics.
+
+When an incident hits, a reliable workflow ties everything together. Start from the symptom: which SLO is burning, since when, and for whom? Check RED signals to find the service where errors or duration first diverged, and compare against deploys and configuration changes in that window. Pull exemplar traces from the spike and read the waterfall to find the slow or failing span. Jump from that span to its logs using the trace identifier, and check USE signals for saturation on the implicated resource. Form a hypothesis, mitigate first — roll back, shed load, fail over — and verify recovery on the same graphs that paged you.
+
+## Frequently asked questions
+
+### What is the difference between monitoring and observability?
+
+Monitoring watches predefined signals against thresholds and answers questions you anticipated. Observability is the ability to infer internal state from emitted telemetry and answer questions you did not anticipate, such as why one user segment in one region is failing. Monitoring detects; observability explains.
+
+### Why are percentiles better than average latency?
+
+Averages hide the slow tail. A service averaging 100 milliseconds can still leave one percent of users waiting seconds, and fan-out across many services makes those tails common at the edge. Percentiles such as p95 and p99 describe what the slowest users actually experience.
+
+### What does the traceparent header actually carry?
+
+It carries the W3C trace context: a version, the 128-bit trace identifier shared by the whole request, the identifier of the calling span, and flags including whether the trace is sampled. Each service extracts it, creates a child span, and injects an updated header into outgoing calls.
+
+### Should we sample traces or record everything?
+
+Record everything only at small scale. Most production systems combine head sampling for baseline traffic with tail sampling that always keeps errors and slow traces. Metrics should never be sampled, so rates and error ratios always reflect full traffic.
+
+### How do SLOs and error budgets change alerting?
+
+They tie alerts to user impact. Instead of paging on individual machine symptoms, you page when the error budget burns at a rate that threatens the objective. Remaining budget also guides priorities: plenty of budget favours shipping, exhausted budget favours reliability work.
+
+## Try these free tools
+
+Debugging distributed systems involves plenty of everyday web plumbing, and these free MeridianParagon tools help inspect the requests, headers, and schedules behind your telemetry:
+
+- [Webhook Tester](https://meridianparagon.com/webhook-tester) — capture and inspect webhook deliveries from alerting and incident tools to verify payloads and headers.
+- [HTTP Status Code Reference](https://meridianparagon.com/http-status-code-reference) — look up what a status code means when error-rate graphs spike and you need the exact semantics.
+- [Cron Expression Explainer](https://meridianparagon.com/cron-expression-explainer) — decode scheduled job expressions when batch tasks, reports, or retention jobs fire at unexpected times.
+- [URL Parser](https://meridianparagon.com/url-parser) — break a request URL into scheme, host, path, and query parameters while tracing odd traffic patterns.
+- [MIME Type Lookup](https://meridianparagon.com/mime-type-lookup) — check the correct content type for payloads moving between services, collectors, and storage.
+
+Observability is ultimately about respect for the next engineer on call, who is often you. Structured logs that can be filtered, metrics with honest percentiles and bounded cardinality, traces that survive every hop through standard propagation, sampling that keeps the failures, and alerts tied to user pain together turn a 3 a.m. mystery into a sequence of answerable questions. Start with RED and USE on every service, propagate context everywhere, adopt OpenTelemetry so instrumentation outlives vendor choices, and let each incident teach the system to explain itself a little better.

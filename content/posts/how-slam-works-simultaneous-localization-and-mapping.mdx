@@ -1,0 +1,140 @@
+import { Callout } from '@/components/Callout';
+
+A robot vacuum leaves its dock, cleans three rooms, avoids a chair leg it has never seen, and returns to charge. A phone places a virtual sofa on your floor and keeps it anchored as you walk around it. A delivery robot threads a pavement, and a warehouse vehicle glides between shelves. None of these machines has a perfect map handed to it in advance, and none knows its position exactly from any single sensor. Each solves the same foundational problem: building a map of an unknown environment while simultaneously figuring out where it is within that map. That problem is SLAM — simultaneous localization and mapping — and it sits at the heart of mobile robotics, augmented reality, and much of autonomous driving. This guide explains why SLAM is a chicken-and-egg problem, how odometry drift accumulates, what landmarks and features contribute, and how the main families of solutions work: EKF-SLAM, particle filter FastSLAM, graph SLAM with pose graph optimisation, visual SLAM, lidar SLAM, and visual-inertial odometry. It closes with occupancy grids, real applications, and the failure modes that still humble systems in glass corridors, crowds, and featureless white rooms.
+
+![robot with lidar scanning a room building a map with pose graph nodes](/images/how-slam-works-simultaneous-localization-and-mapping.jpg)
+
+## The chicken-and-egg problem
+
+Localization asks: given a map, where am I? Mapping asks: given my positions, what does the environment look like? Each question is easy if the other is answered. SLAM is distinct from LiDAR itself, which only measures distance, and from a Kalman filter alone, which only fuses measurements: SLAM jointly estimates pose and map, using loop closure to bound drift. With a perfect map, a robot can match its sensor readings against the map to localise precisely. With perfect positions, mapping is bookkeeping: place every measurement at its known pose and accumulate. SLAM is hard because a robot starting in an unknown place has neither. Its position estimates depend on a map built from earlier, uncertain positions, and its map depends on position estimates that were themselves uncertain. Errors are correlated in ways that naive methods mishandle, sometimes producing maps that fold over themselves or estimates that are confidently wrong.
+
+## Odometry and drift: why dead reckoning fails
+
+The simplest motion estimate is dead reckoning: integrate wheel encoder counts, inertial measurements, or visual motion frame by frame. Each increment carries small errors from wheel slip, floor unevenness, calibration imperfections, and sensor noise. Because errors accumulate with distance travelled, position uncertainty grows without bound. A robot that drives a hundred metres on odometry alone may be metres from where it thinks it is, and its heading error rotates the whole map. Inertial sensors are worse over time: integrating acceleration twice turns tiny biases into rapidly growing position errors, which is why inertial units are fused with other sensors rather than trusted alone.
+
+Drift is not merely noise; it is often systematic. A wheel diameter slightly smaller than nominal scales every distance. A camera extrinsic calibration slightly off bends trajectories. Floor surfaces change friction. SLAM's answer is to anchor the trajectory to the environment itself. When the robot recognises a previously visited place — loop closure — the accumulated drift becomes measurable and correctable, distributing corrections back along the trajectory. Between loop closures, drift grows; after them, it collapses. That sawtooth pattern in uncertainty is the signature of a working SLAM system.
+
+<Callout title="Drift is inevitable; bounding it is the achievement" tone="blue">
+No odometry source is drift-free. Wheel encoders slip, inertial sensors bias, and visual tracking accumulates small errors. SLAM does not eliminate drift; it detects and corrects it by recognising revisited places and re-observing known structure, keeping error bounded over arbitrarily long journeys.
+</Callout>
+
+## Landmarks, features, and data association
+
+Classical SLAM represents the environment as landmarks: identifiable points or objects whose positions are estimated alongside the robot pose. In visual systems, landmarks are features — corners, blobs, and textured patches described by descriptors that allow re-identification from different viewpoints. ORB features, used by ORB-SLAM, combine a fast corner detector with a binary descriptor, enabling real-time matching on modest hardware. In lidar systems, landmarks may be geometric structures such as corners, poles, planes, and edges, or the map may be dense point clouds matched by scan registration.
+
+The hidden difficulty is data association: deciding whether an observation corresponds to a known landmark, a new landmark, or a false detection. Wrong associations are catastrophic, because they inject false constraints that warp the map and can make the estimator diverge. Conservative association, geometric verification such as RANSAC, and robust cost functions that down-weight outliers are therefore central to practical systems. Dynamic objects — people walking, doors opening, chairs moved — violate the static-world assumption and must be detected and excluded, or the map fills with ghosts.
+
+## EKF-SLAM: the classical filter
+
+The earliest practical SLAM used an extended Kalman filter, EKF-SLAM. The state vector contains the robot pose and every landmark position, and the covariance matrix captures correlations between them — crucially, the correlation that makes revisiting a landmark also correct the robot pose. Each step predicts the state forward with a motion model, then updates it with landmark observations, linearising the nonlinear measurement model around the current estimate. In its era, EKF-SLAM proved that consistent joint estimation was possible and that landmark uncertainty converges as the robot moves.
+
+Its limitations are computational and statistical. The covariance matrix grows quadratically with the number of landmarks, so every update touches the whole map, making large environments expensive. Linearisation errors can make the filter overconfident and inconsistent, especially with poor initial estimates. Modern systems rarely use monolithic EKF-SLAM for large maps, but the ideas live on: covariance awareness, innovation gating to reject bad associations, and the insight that correlations between pose and map are the whole point. Submap and sparse information filter descendants addressed scaling by exploiting structure the dense covariance hides.
+
+## FastSLAM: particle filters and factored estimation
+
+FastSLAM, introduced by Montemerlo, Thrun, and colleagues, factorises the problem. A particle filter represents possible robot trajectories; conditioned on a trajectory, each landmark's position can be estimated independently with a small Kalman filter. Each particle therefore carries its own map hypothesis, and particles are weighted by how well observations match their maps, with resampling concentrating computation on plausible trajectories. This Rao-Blackwellised structure — sampling the trajectory, analytically estimating the map — handles nonlinearity and data association ambiguity far better than a single Gaussian, and scales more gracefully.
+
+## Graph SLAM and pose graph optimisation
+
+The dominant modern formulation is graph SLAM, also called smoothing. Instead of filtering — keeping only the current estimate — it keeps the whole trajectory as variables in a graph. Nodes are robot poses at keyframes, sometimes plus landmark positions. Edges are constraints: odometry between consecutive poses, observations linking poses to landmarks, and loop closures linking poses that visited the same place. Estimating the map becomes finding the configuration of nodes that minimises the sum of squared constraint errors, weighted by their uncertainties. This is a nonlinear least-squares problem solved iteratively with Gauss-Newton or Levenberg-Marquardt methods, exploiting the sparsity of the graph for efficiency with libraries such as g2o, GTSAM, and Ceres.
+
+Graph SLAM's virtues are accuracy and revisability. Because all constraints are retained, a loop closure discovered after an hour can correct drift accumulated over the whole trajectory, and relinearisation at the improved estimate keeps the solution consistent. Bundle adjustment, the visual version of this idea inherited from photogrammetry, jointly optimises camera poses and three-dimensional feature points to minimise reprojection error. The price is memory and computation that grow with trajectory length, managed by keyframing — keeping only informative frames — marginalisation, and incremental solvers such as iSAM2 that update factorisations efficiently as new constraints arrive.
+
+```text
+# Graph SLAM, simplified
+graph = empty_pose_graph()
+for each sensor frame:
+    pose = predict_from_odometry()          # wheel, inertial, or visual motion
+    features = extract_features(frame)      # corners, scan points, descriptors
+    if frame is informative:
+        add_node(graph, pose)
+        add_edge(graph, previous_pose, pose, odometry_constraint)
+        associate features with landmarks or prior scans
+        add observation edges with robust loss
+    if loop_closure_detected(features):     # place recognition matches old keyframe
+        verify geometrically, then add loop edge
+        optimise(graph)                     # distribute correction along trajectory
+    publish pose, map, and occupancy grid
+
+# Robust kernels down-weight outlier constraints so one bad
+# association cannot warp the whole map.
+```
+
+## Loop closure: recognising places
+
+Loop closure is where SLAM earns its name. Place recognition proposes that the current view matches a location visited earlier, often using bag-of-visual-words image retrieval, scan context descriptors for lidar, or learned embeddings. A proposal is then verified geometrically: do enough features match with a consistent relative pose, and does that pose agree roughly with odometry expectations? Verified loop closures add a constraint between distant-in-time poses, and optimisation spreads the correction, snapping corridors into alignment and closing the map like a zip.
+
+False loop closures are the most dangerous event in SLAM. In repetitive environments — identical office doors, hotel corridors, warehouse aisles — perceptual aliasing makes different places look the same, and a wrong closure can fold the map irreversibly. Systems therefore demand strong evidence, use sequence matching rather than single frames, and apply robust optimisation and switchable constraints that can disable closures later found inconsistent. The tension is fundamental: aggressive loop closure bounds drift but risks catastrophic false positives; conservative closure is safe but lets maps warp.
+
+<Callout title="Loop closure is both the cure and the risk" tone="green">
+Recognising a revisited place is what bounds drift and makes maps globally consistent. Accepting a false recognition is what destroys them. Practical SLAM systems invest heavily in place recognition and geometric verification, because one wrong loop constraint outweighs thousands of correct odometry edges.
+</Callout>
+
+## Visual SLAM: cameras as the primary sensor
+
+Visual SLAM uses cameras, monocular, stereo, or RGB-D, to track features and triangulate structure. Monocular systems such as ORB-SLAM and its successors estimate motion up to an unknown scale, which must be recovered from inertial sensing, known object sizes, or ground plane assumptions. Stereo and depth cameras provide scale directly. Visual SLAM is cheap, light, and rich in information — a camera sees texture, text, and semantics that lidar misses — which is why it powers augmented reality on phones. Its weaknesses are equally characteristic: it fails in darkness, in textureless environments such as blank walls, under motion blur and rolling shutter distortion, and when the scene moves more than the camera does.
+
+## Lidar SLAM: geometry first
+
+Lidar SLAM registers successive scans against each other and against a growing map, typically with iterative closest point variants or feature-based methods such as LOAM, which extracts edge and planar features and optimises scan-to-map alignment. Lidar gives accurate metric geometry in darkness and over long ranges, making it the backbone of autonomous vehicles and many warehouse and surveying robots. Its challenges are cost, the sparsity of early spinning lidars, degeneracy in geometrically repetitive or open environments — a long straight tunnel constrains lateral position well but longitudinal position poorly — and dynamic objects leaving trails in the map.
+
+## Visual-inertial odometry and sensor fusion
+
+Cameras and inertial measurement units complement each other beautifully. The IMU measures angular velocity and acceleration at high rate, bridging frames and providing scale and gravity direction; the camera provides drift-free orientation references and position corrections through features. Visual-inertial odometry, VIO, fuses them tightly, often in a factor graph with IMU preintegration between keyframes, as in VINS-Mono and OpenVINS. Phones use VIO for AR tracking, drones use it for agile flight, and headsets use it for inside-out tracking. Calibration — camera intrinsics, camera-IMU extrinsics, time synchronisation — determines whether fusion helps or hurts, and rolling shutter, vibration, and temperature-dependent IMU bias are the usual gremlins.
+
+| Approach | Primary sensors | Strengths | Typical weaknesses |
+|---|---|---|---|
+| EKF-SLAM | Range-bearing, features | Principled correlations, classic theory | Quadratic cost, linearisation inconsistency |
+| FastSLAM | Lidar or features | Multiple hypotheses, grid maps | Particle depletion over long runs |
+| Graph SLAM | Any, keyframe based | Accurate, revisable, loop closure friendly | Memory and optimisation cost |
+| Visual SLAM | Monocular, stereo, RGB-D | Cheap, rich appearance, AR ready | Darkness, blank walls, scale ambiguity |
+| Lidar SLAM | Spinning or solid-state lidar | Metric geometry, works in darkness | Cost, degeneracy in tunnels and open areas |
+| Visual-inertial | Camera plus IMU | High rate, scale, robust motion | Calibration and synchronisation sensitivity |
+
+## Occupancy grids and map representations
+
+## Applications: from vacuums to augmented reality
+
+Consumer robot vacuums brought SLAM into millions of homes, first with lidar turrets and increasingly with cameras, enabling room-by-room cleaning, no-go zones, and efficient coverage paths. Augmented reality on phones and headsets depends on visual-inertial SLAM to anchor virtual content and estimate lighting and occlusion. Warehouse robots localise against facility maps to move goods without fixed infrastructure. Autonomous vehicles fuse lidar, camera, radar, and prior maps for localisation robust enough for safety cases. Drones map construction sites, mines, and disaster areas where GPS is denied. Surgical and endoscopic navigation, planetary rovers, and underwater vehicles all adapt SLAM to environments where external positioning does not exist. In each case the pattern repeats: estimate motion, observe structure, recognise places, optimise jointly.
+
+<Callout title="Choose sensors for the failure modes you can tolerate" tone="orange">
+Cameras fail in darkness and blank spaces but see semantics. Lidar fails on glass and in geometric degeneracy but measures precisely at night. Inertial sensors never drop out but drift within seconds. Good SLAM design starts from how the environment will defeat each sensor, then fuses so failures do not coincide.
+</Callout>
+
+## Failure modes and open problems
+
+SLAM still fails in instructive ways. Glass walls return lidar beams from the room beyond and confuse cameras with reflections. Crowds violate the static-world assumption. Long corridors and open fields offer too little geometric constraint in one direction. Repetitive structures cause perceptual aliasing and false loop closures. Kidnapped robot problems — the robot is moved without being told — break tracking assumptions. Lifelong operation raises harder questions: environments change over days and seasons, maps must forget stale structure, and multi-robot systems must merge maps built in different frames with different errors.
+
+## Frequently asked questions
+
+### What does SLAM stand for, and what problem does it solve?
+
+SLAM stands for simultaneous localization and mapping. It solves the problem of a robot or device building a map of an unknown environment while tracking its own position within that map, when neither the map nor the position is known in advance and both must be estimated from noisy sensors.
+
+### How is SLAM different from GPS?
+
+GPS provides absolute position from satellites, works outdoors, and has errors of metres in consumer form; it does not build a map and fails indoors. SLAM provides locally precise pose relative to a self-built map, works indoors and underground, and produces the map navigation needs, but it can drift globally unless anchored by GPS or known landmarks. Many systems fuse both.
+
+### Why does loop closure matter so much?
+
+Odometry drift accumulates with distance, so without correction maps warp and positions become unreliable. Recognising a previously visited place measures the accumulated drift and lets optimisation correct the whole trajectory. Loop closure is what turns drifting odometry into bounded, globally consistent mapping.
+
+### Is visual SLAM better than lidar SLAM?
+
+Neither is universally better. Visual SLAM is inexpensive, compact, and rich in appearance and semantics, suiting phones, headsets, and small robots, but it struggles in darkness and textureless spaces. Lidar SLAM gives precise metric geometry day and night, suiting vehicles and warehouses, but costs more and can degenerate in tunnels or open areas. The environment and budget decide.
+
+### Why do robot vacuums sometimes get lost or miss rooms?
+
+Common causes include glass and mirrors confusing sensors, dark or featureless rooms starving cameras, moved furniture invalidating the stored map, wheel slip on rugs corrupting odometry, and false loop closures in repetitive layouts. Relocalising against the map, cleaning sensors, and letting the robot rebuild a map after major furniture changes usually restore reliable navigation.
+
+## Try these free tools
+
+SLAM work constantly converts between angles, distances, areas, volumes, and speeds when calibrating sensors and checking maps, and these free MeridianParagon converters make those unit chores quick and error-free:
+
+- [Angle Converter](https://meridianparagon.com/angle-converter) — convert between degrees, radians, and other angle units when setting camera fields of view and lidar scan angles.
+- [Area Converter](https://meridianparagon.com/area-converter) — convert floor areas between square metres, square feet, and other units when comparing mapped rooms.
+- [Volume Converter](https://meridianparagon.com/volume-converter) — convert volumes for three-dimensional occupancy grids, rooms, and storage spaces.
+- [Speed Converter](https://meridianparagon.com/speed-converter) — convert robot travel speeds between metres per second, kilometres per hour, and miles per hour.
+- [Length Converter](https://meridianparagon.com/length-converter) — convert distances between metres, feet, inches, and centimetres when checking map scale and sensor ranges.
+
+Simultaneous localization and mapping is the discipline of knowing where you are by remembering where you have been. Odometry proposes, landmarks and features anchor, loop closure corrects, and graph optimisation reconciles every constraint into a consistent trajectory and map. Whether the agent is a vacuum, a phone, a drone, or a self-driving car, the same joint estimation problem appears, and the same principles — model uncertainty honestly, associate observations carefully, and never trust dead reckoning for long — separate systems that merely move from systems that genuinely know their place in the world.
