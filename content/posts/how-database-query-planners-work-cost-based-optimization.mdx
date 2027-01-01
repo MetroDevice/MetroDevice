@@ -1,0 +1,150 @@
+import { Callout } from '@/components/Callout';
+
+You write a query that says what data you want, and the database decides how to get it. That division of labour is the heart of SQL: you declare the result, and a component called the query planner, or optimizer, chooses the physical steps that produce it. The same query might be answered by scanning a whole table, by walking an index, by building a hash table in memory, or by sorting two inputs and merging them together, and the difference between a good choice and a bad one can be milliseconds versus minutes. This guide explains how cost-based planners actually make that decision, from parsing and rewriting through statistics, selectivity estimation, join ordering, and the EXPLAIN plans developers read when a query is slow. It also covers why plans sometimes go wrong, through stale statistics, parameter sensitivity, and the careful use of hints.
+
+![database query planner choosing between execution plan branches with cost estimates](/images/how-database-query-planners-work-cost-based-optimization.jpg)
+
+## Declarative SQL and the planner's job
+
+A relational query describes a result set, not a procedure. When you join orders to customers and filter on a date range, you do not say which table to read first, whether to use an index, or how to match rows. The planner must translate that declaration into an execution plan, a tree of physical operators such as scans, joins, sorts, and aggregations, and it must do so quickly, because planning itself takes time that users feel.
+
+There are usually many correct plans for one query, and their costs differ enormously. Reading a table through an index is wonderful when you need a handful of rows and terrible when you need half the table, because each row then requires a separate, effectively random page access. Joining a small table to a large one is cheap if you probe an index on the large table for each small row, and wasteful if you scan the large table repeatedly. The planner's job is to predict these differences before running anything, using a cost model and statistical summaries of the data, and then pick the plan with the lowest predicted cost.
+
+Modern planners are cost-based, as opposed to the older rule-based optimizers that applied fixed heuristics such as always preferring an index when one exists. Cost-based planning is more powerful because it adapts to data size and distribution, but it is only as good as its statistics and its cost estimates. Almost every mysterious slow query is, at root, a planner working from wrong numbers.
+
+## Parsing, rewriting, and planning
+
+Planning begins before optimization proper. The parser checks syntax and resolves names, confirming that tables and columns exist and that types are compatible, producing a parse tree. The rewriter then transforms the query into equivalent forms that are easier or cheaper to execute. Views are expanded into their underlying queries. Some subqueries are pulled up into joins. Predicates are pushed down toward the scans so rows are filtered as early as possible. Redundant conditions are removed, constant expressions are folded once instead of per row, and outer joins may be simplified to inner joins when a later filter rejects null-extended rows anyway.
+
+Only then does the optimizer search for a physical plan. For each table it considers access paths, for each join it considers algorithms and orders, and it combines these choices into candidate plans, estimating the cost of each and keeping the cheapest. Because the search space grows explosively with the number of tables, planners use dynamic programming and pruning: they keep the best plan for each subset of tables and each interesting ordering, and discard the rest. For very large joins, many engines switch to heuristic or genetic search, sacrificing guaranteed optimality for planning speed.
+
+<Callout title="The planner chooses; the executor obeys" tone="blue">
+Planning and execution are separate phases. The planner predicts costs and picks a plan tree, and the executor then runs that tree, pulling rows through operators. When a query is slow, the first question is whether the executor is slow or whether the planner simply chose the wrong tree.
+</Callout>
+
+## Statistics: the planner's picture of your data
+
+A cost-based planner cannot look at your data while planning, so it relies on statistics collected in advance, typically by an ANALYZE command or an automatic background process. For each table the database records an estimated row count and page count. For each column it records the number of distinct values, the fraction of nulls, the most common values with their frequencies, and a histogram describing how the remaining values are distributed across ranges.
+
+Histograms matter because data is rarely uniform. If ninety percent of orders have status shipped and one percent have status disputed, a filter on disputed is highly selective and an index probe is attractive, while a filter on shipped matches most of the table and a sequential scan wins. A planner that assumed uniform distribution would estimate both filters identically and choose badly for one of them. Most-common-value lists capture exactly this skew for frequent values, while histograms capture range selectivity for dates, prices, and other ordered data.
+
+## Selectivity estimation
+
+Selectivity is the fraction of rows a predicate is expected to pass, and estimating it is the planner's central arithmetic. An equality filter on a column with a thousand distinct values is assumed to pass about one row in a thousand, unless the value appears in the most-common list with a known frequency. A range filter is estimated from the histogram by interpolating within buckets. A filter on an indexed expression, a pattern match, or a function call may fall back on default guesses when no statistics exist.
+
+Combined predicates multiply selectivities, which quietly assumes independence. Filtering on city equals Paris and country equals France is not two independent cuts, because the first nearly implies the second, yet a naive planner multiplies both fractions and badly underestimates the result. This is where extended statistics help: modern databases let you declare dependencies or multi-column distributions so the planner knows columns move together. Underestimation is not a harmless rounding error. It propagates upward through the plan, making joins look smaller than they are, which can flip a join algorithm from hash to nested loop and turn a fast query into a disaster.
+
+## Access paths: sequential scans versus index scans
+
+For a single table, the planner weighs a small menu of access paths. A sequential scan reads the table in physical order, page by page, testing every row against the filter. It sounds crude, but it is remarkably efficient when a large fraction of rows qualifies, because sequential reading is fast, prefetches well, and can be parallelised across workers. It also avoids the per-row overhead of index traversal.
+
+An index scan walks a B-tree or similar structure to find matching entries, then fetches the corresponding table rows. For a selective predicate returning few rows, this touches a tiny fraction of the table and is dramatically faster. As selectivity worsens, the random page accesses dominate, and somewhere around a few percent of the table, depending on caching and correlation, the sequential scan becomes cheaper. The planner finds that crossover with its cost model rather than a fixed rule, which is why the same query may flip plans as a table grows or as statistics refresh.
+
+| Access path | Best when | Main cost | Typical risk |
+|---|---|---|---|
+| Sequential scan | Large fraction of table qualifies | Reading every page | Wasteful for tiny lookups |
+| Index scan | Few rows match a selective predicate | Random page access per row | Collapses as matches grow |
+| Index-only scan | Index covers all needed columns | Index pages only | Needs a tailored covering index |
+| Bitmap scan | Moderate matches, several index conditions | Building bitmap plus ordered page reads | Extra memory for large bitmaps |
+
+## Join algorithms: nested loop, hash, and merge
+
+Joins are where plan choice matters most, because joining multiplies data volumes. The classic nested loop join takes each row from one input and searches the other input for matches. With an index on the inner table, this is superb when the outer side is small: a few hundred probes, each nearly instant. Without an index, or with a large outer side, it degenerates into repeated full scans and is usually the slowest option imaginable. Its great virtue is that it can return the first rows immediately, which suits queries with a small limit.
+
+The hash join builds a hash table on the smaller input, keyed by the join column, then streams the larger input past it, probing for matches. It handles large unsorted inputs gracefully, needs no index, and is often the workhorse for analytic queries. Its costs are memory for the hash table and the inability to produce output until the build side is complete. When the hash table outgrows its memory budget, the join spills to disk in batches, still correct but noticeably slower.
+
+The merge join sorts both inputs on the join key, or exploits existing index order, then walks them together in one pass. Sorting costs up front, but merge join shines when output must be sorted anyway, and it handles range conditions hashing cannot.
+
+<Callout title="No join algorithm is best in general" tone="green">
+Nested loop wins for small outer inputs with an inner index, hash wins for large unsorted inputs, and merge wins when inputs are already ordered or sorted output is needed. A good planner is really a good estimator of which situation you are in.
+</Callout>
+
+## Join order and the search problem
+
+With three tables there are a handful of join orders; with ten there are millions, and the order chosen can change intermediate result sizes by orders of magnitude. Joining two large tables first and filtering later can create a huge intermediate that a smarter order, applying selective filters and small tables first, would never materialise. The planner therefore searches orders systematically, using dynamic programming to remember the cheapest way to join each subset of tables, while also tracking useful properties such as output ordering that might save a sort later.
+
+## The cost model: pricing pages, rows, and CPU
+
+Costs are abstract units, not milliseconds, calibrated so that comparisons come out right. Reading a page sequentially is priced lower than reading one at random. Processing a row, evaluating an operator, and comparing keys each carry small CPU costs. Sorting carries a cost that grows faster than linearly with row count. Parallel plans discount costs by the number of workers, with allowances for the overhead of gathering results.
+
+```sql
+-- Ask the planner to show its choice and estimates
+EXPLAIN
+SELECT c.name, COUNT(*) AS orders
+FROM customers AS c
+JOIN orders AS o ON o.customer_id = c.id
+WHERE o.placed_at >= DATE '2026-01-01'
+GROUP BY c.name
+ORDER BY orders DESC
+LIMIT 20;
+
+-- Run it and compare estimates with reality
+EXPLAIN ANALYZE
+SELECT c.name, COUNT(*) AS orders
+FROM customers AS c
+JOIN orders AS o ON o.customer_id = c.id
+WHERE o.placed_at >= DATE '2026-01-01'
+GROUP BY c.name
+ORDER BY orders DESC
+LIMIT 20;
+```
+
+## Reading EXPLAIN and EXPLAIN ANALYZE
+
+EXPLAIN shows the chosen plan with estimated costs and row counts without running the query. EXPLAIN ANALYZE actually executes it and annotates each node with real timings, real row counts, and loop counts. Reading a plan means starting from the innermost nodes, usually at the bottom or most indented, and following rows upward as they are filtered, joined, grouped, and sorted.
+
+Three comparisons reveal most problems. First, estimated rows versus actual rows: a large divergence marks a statistics or selectivity failure, and everything above that node was planned on false premises. Second, time distribution: the node consuming most of the total time, multiplied by its loop count, is where optimisation effort belongs. Third, unexpected operators: a sequential scan where an index exists, a sort spilling to disk, or a nested loop over a large input all invite investigation.
+
+## When plans go wrong: stale statistics and skew
+
+Statistics age. A table that doubles in size, a column whose distribution shifts after a product launch, or a bulk load that finishes minutes before a reporting query runs can all leave the planner reasoning about a database that no longer exists. Automatic analysis usually keeps up, but thresholds based on percentage change can lag on huge tables, where a small percentage is still millions of rows. Manually analysing after large loads, and checking when statistics were last refreshed, are basic hygiene.
+
+<Callout title="Compare estimated rows with actual rows first" tone="amber">
+In almost every bad plan, one node estimated a handful of rows and produced millions, or the reverse. Find the first such divergence from the bottom of the plan, and you have usually found the cause, whether it is stale statistics, correlated columns, or a predicate the planner cannot estimate.
+</Callout>
+
+## Parameter sensitivity and plan caching
+
+Prepared statements add a twist. A plan built for one parameter value may be reused for others, which is efficient until parameters vary wildly in selectivity. A query filtering by country might match half the table for one value and ten rows for another; a single cached plan cannot be ideal for both. This family of problems is often called parameter sniffing, after the SQL Server term, and every major engine wrestles with it.
+
+## Hints, and why they are a last resort
+
+Most engines offer some way to steer the planner: index hints, join order hints, or settings that disable a particular operator for a session. Hints feel satisfying because they fix today's incident, but they freeze assumptions into code. Data grows, distributions shift, hardware changes, and yesterday's brilliant hint becomes tomorrow's bottleneck, silently preventing the planner from adapting.
+
+## A practical workflow for slow queries
+
+Capture the exact query and parameters, run EXPLAIN ANALYZE at production-like volumes, find the dominant node and first estimate divergence, check statistics freshness, then consider indexes and query shape, measuring after each change.
+
+## Frequently asked questions
+
+### Why does the database ignore my index?
+
+Usually because the planner estimates that using it costs more than scanning, often correctly when the predicate matches a large fraction of the table. Other causes include stale statistics, a function wrapped around the indexed column, type mismatches that force casts, or a leading wildcard in a pattern match. EXPLAIN shows the estimate behind the decision, which tells you which cause to chase.
+
+### What does cost actually mean in an EXPLAIN plan?
+
+Cost is an abstract unit combining page access, CPU work, and operator overhead, calibrated for comparison rather than as a time prediction. The starting cost is the expense before the first row emerges, and the total cost is the expense of producing all rows. Comparing costs between candidate plans is meaningful; converting them to milliseconds is not.
+
+### How often should statistics be refreshed?
+
+Automatic analysis handles steady change well, but bulk loads, large deletes, and major distribution shifts deserve a manual ANALYZE afterwards. On very large tables, percentage-based triggers may fire rarely, so scheduled analysis during quiet periods is common. Fresh statistics are cheap insurance compared with one badly planned reporting query.
+
+### Why is my query fast in a console but slow in the application?
+
+The classic cause is parameter sensitivity: the console version uses literal values the planner can inspect, while the application uses a cached generic plan built without knowing the parameter. Different session settings, such as memory limits or parallelism, can also differ. Comparing the actual plan from the application session against the console plan usually exposes the gap.
+
+### Should I use query hints to fix a bad plan?
+
+Only after fixing statistics, indexes, and query shape, and only with a documented reason. Hints override the planner's ability to adapt as data changes, so they tend to age badly. Where an engine offers softer steering, such as adjusting cost constants for a session, prefer that, and revisit any hint whenever the data profile shifts.
+
+## Try these free tools
+
+Planner work involves formatting queries, generating test data, and measuring how estimates compare with reality, and these free MeridianParagon tools help with the surrounding tasks:
+
+- [SQL Formatter](https://meridianparagon.com/sql-formatter) — tidy long queries into a readable shape before you study their execution plans.
+- [CSV to JSON](https://meridianparagon.com/csv-to-json) — convert exported result sets or sample data into JSON for inspection and testing.
+- [Fake Data Generator](https://meridianparagon.com/fake-data-generator) — create realistic test rows so planner behaviour can be checked at meaningful volumes.
+- [JSONPath Tester](https://meridianparagon.com/jsonpath-tester) — experiment with path expressions when queries filter inside JSON columns.
+- [Percentage Increase Decrease Calculator](https://meridianparagon.com/percentage-increase-decrease-calculator) — quantify how much faster a new plan runs compared with the old one.
+
+A query planner is best understood as a statistician with a price list, betting on the cheapest way to answer your question before seeing a single row. When its statistics are fresh, its cost model matches your hardware, and your query gives it legal room to manoeuvre, those bets are remarkably good. When a query is slow, resist blaming the executor and instead audit the bet: check the estimates, refresh the picture of the data, and give the planner the indexes and information it needs to choose well on its own.

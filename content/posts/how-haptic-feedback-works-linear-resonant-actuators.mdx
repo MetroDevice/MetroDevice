@@ -1,0 +1,117 @@
+import { Callout } from '@/components/Callout';
+
+Tap a button on a modern phone and, if the software is well made, you feel a tiny, crisp click under your fingertip, even though the glass never moved and there is no physical switch beneath it. That illusion is haptic feedback: engineered vibration, shaped in frequency, amplitude, and timing, that your nervous system interprets as texture, impact, or confirmation. The same technology lets a game controller simulate drawing a bowstring, lets a watch tap your wrist for a notification you would never hear, and lets a touchscreen keyboard feel almost like keys. This guide explains the actuators that produce these sensations, from spinning eccentric masses to linear resonant actuators and piezo motors, how waveforms and envelopes turn raw vibration into meaningful signals, why latency makes or breaks the illusion, and where haptics is heading, from ultrasonic friction displays to accessibility tools that give touch a vocabulary of its own.
+
+![smartphone haptic motor cross-section with vibration waves under a fingertip](/images/how-haptic-feedback-works-linear-resonant-actuators.jpg)
+
+## Why touch needs engineering
+
+Human touch is not one sense but several. Mechanoreceptors in the skin respond to different stimuli: some to light touch and edges, some to sustained pressure and stretch, some to low frequency flutter, and Pacinian corpuscles to high frequency vibration, with peak sensitivity around 200 to 300 hertz. That sensitivity profile is a gift to engineers, because it means a small vibration in the right frequency band feels vivid and localized, while the same energy at the wrong frequency feels like a dull buzz or nothing at all. Good haptic design is therefore less about power and more about placing energy where the nervous system is most receptive, with sharp starts and stops that the brain reads as contact events.
+
+## ERM: the spinning eccentric mass
+
+The oldest and cheapest approach is the eccentric rotating mass motor, ERM. It is a tiny DC motor with an unbalanced weight on its shaft. Spin the shaft and the imbalance shakes the device; spin faster and the shaking grows stronger and higher in frequency together, because amplitude and frequency are mechanically coupled through the rotation speed. Early phones used ERMs for the classic buzz, and they remain common in inexpensive devices, wearables, and toys because they are simple, cheap, and need only a voltage to run.
+
+The weaknesses are equally classic. An ERM takes tens of milliseconds to spin up and a similar time to spin down, so effects feel mushy, with soft starts and lingering tails. Because frequency rises with amplitude, you cannot produce a gentle low thump or a sharp high tick independently; quiet means slow and low, loud means fast and high. The vibration also spreads through the whole device rather than feeling localized, and the motor wears, makes audible noise at some speeds, and draws current in proportion to the effect. For a notification buzz none of this matters much. For simulating a click under a fingertip, it matters a great deal, and it is why premium devices moved on.
+
+## LRA: the linear resonant actuator
+
+A linear resonant actuator, LRA, replaces rotation with oscillation. Inside, a mass is suspended on springs and driven back and forth along one axis by a voice coil, the same principle as a loudspeaker. The mass and springs form a resonant system with a natural frequency, commonly in the 150 to 250 hertz range for phone actuators, right where Pacinian sensitivity is high. Drive it at resonance and a small electrical input produces a large, efficient mechanical output, because energy sloshes between the spring and the mass instead of being supplied fresh each cycle.
+
+Resonance is both the strength and the constraint. An LRA works best at one frequency, its resonant frequency, which shifts slightly with temperature, mounting, and manufacturing variation, so good driver chips track the resonance in real time by sensing the back electromotive force from the coil and adjusting the drive. In exchange, LRAs start and stop far faster than ERMs, especially with active braking, where the driver applies a reverse pulse to cancel the remaining motion instead of waiting for friction. That crisp envelope is what makes a tap feel like a click: a burst of a few cycles at full amplitude, then silence, all within roughly ten to twenty milliseconds. Amplitude is controlled independently of frequency, within limits, so designers can shape gentle ticks and firm thumps at the same pitch. LRAs are also quieter and more efficient than ERMs for short effects, which is why they became the standard in flagship phones and watches.
+
+Apple's Taptic Engine is the best known example: a comparatively large LRA, oriented to move laterally so the sensation feels like it comes from the surface, paired with a driver and a rich library of designed waveforms. Its size is the point. Haptic quality scales with moving mass and displacement, and dedicating real internal volume to the actuator, rather than treating it as an afterthought, is what separates a convincing click from an apologetic buzz. Android flagships use similar LRAs with varying size and tuning, and the difference users perceive between phones is often mostly actuator mass, mounting stiffness, and waveform design rather than raw specifications.
+
+<Callout title="Resonance is efficiency with a catch" tone="blue">
+An LRA converts electricity to vibration most efficiently at its resonant frequency, which is why drivers track that frequency continuously. Drift off resonance and the same drive voltage produces a weaker, duller effect while wasting battery as heat.
+</Callout>
+
+## Piezo actuators and other approaches
+
+Piezoelectric actuators use materials that deform when a voltage is applied. A piezo element can bend a beam or expand against a mass with extremely fast response, on the order of a millisecond or less, and with precise control over displacement, which makes piezo haptics feel exceptionally crisp and allows a wider frequency range than a resonant LRA. Piezo elements can also double as sensors, detecting the force of a press, which enabled squeeze and force sensitive interfaces. The trade-offs are drive voltage, often tens of volts generated by a boost converter, cost, brittleness, and displacement that is small unless the mechanics amplify it. Piezo haptics appeared in some flagship phones and are common in automotive touch surfaces, where a panel must confirm a press through gloves or road vibration, and in specialized controllers and medical devices.
+
+| Actuator | Principle | Response | Frequency control | Typical use |
+|---|---|---|---|---|
+| ERM | Spinning unbalanced mass | Slow spin up and down, mushy | Coupled to amplitude | Budget phones, toys, basic alerts |
+| LRA | Spring mass resonance, voice coil | Fast, crisp with braking | Best at one resonant frequency | Flagship phones, watches, trackpads |
+| Piezo | Voltage driven material deformation | Very fast, precise | Wide range, small displacement | Automotive panels, premium devices |
+| Voice coil | Loudspeaker style wideband drive | Fast, controlled | Wide range | Game controllers, triggers |
+| Ultrasonic friction | High frequency surface vibration | Continuous modulation | Friction, not vibration | Research touchscreens, texture displays |
+
+## Waveforms, envelopes, and the vocabulary of effects
+
+An actuator alone produces only buzz. Meaning comes from the waveform: how amplitude rises, sustains, and falls over time, the envelope, combined with frequency content. A click is a very short, high amplitude burst with fast attack and active braking. A success confirmation might be two rising ticks. An error is often a longer, lower, double thud. Scrolling over a detent, like a picker wheel, is a train of tiny identical ticks synchronized with the visual steps, which the brain fuses into the feeling of a mechanical ratchet. Designers compose these the way sound designers compose interface sounds, and indeed haptics and audio are usually designed together, because the brain integrates them into one event.
+
+Modern platforms expose this as an API. iOS offers impact, selection, and notification feedback generators, plus Core Haptics for custom patterns defined by intensity and sharpness over time. Android provides predefined vibration effects and composition primitives, short building blocks such as click, tick, and thud that can be sequenced, with the system mapping them to whatever actuator the device has. That abstraction matters because the same waveform feels different on different hardware: an ERM cannot render a ten millisecond tick no matter what the software asks, so platforms that know the actuator can scale or substitute effects. Good haptic design also respects restraint. Feedback on every trivial event becomes noise, drains battery, and annoys; feedback reserved for meaningful moments, consistently mapped, becomes a language users learn without thinking.
+
+```text
+# Anatomy of a crisp click effect on an LRA
+t = 0 ms     drive at resonant frequency, amplitude ramps up fast
+t = 2 ms     full amplitude, skin receptors fire: contact event
+t = 8 ms     drive stops, active braking pulse cancels motion
+t = 12 ms    mass at rest, silence confirms the click has ended
+
+# An ERM asked for the same effect is still spinning up at
+# t = 12 ms and keeps buzzing long after, which is why the
+# same software feels sharp on one phone and mushy on another.
+```
+
+## Game controllers: triggers, grips, and voice coils
+
+Game controllers show what haptics can do when size and power budgets relax. Traditional rumble used two ERMs of different sizes in the grips, one for low frequency thumps and one for higher buzz, a crude but effective vocabulary. Current generation controllers replaced or supplemented them with voice coil actuators in each grip, capable of wideband, precisely shaped vibration that can suggest rain, gravel, a heartbeat, or the texture of a surface, synchronized with audio. Because the actuator is essentially a speaker, developers can even derive haptic signals from sound, and some systems let players feel effects that were authored as audio waveforms.
+
+Adaptive triggers go further: in controllers such as the DualSense, a motor varies trigger resistance through its travel, so drawing a bow or firing a weapon with a distinct break point feels mechanically different. This kinesthetic feedback engages muscles and joints rather than only skin receptors, at the cost of complexity, noise, and battery drain. Voice coil actuators in the grips similarly give wideband vibration that can suggest rain, gravel, or a heartbeat, sometimes derived directly from audio waveforms.
+
+<Callout title="Vibrotactile is not kinesthetic" tone="green">
+Vibration on the skin signals events: a click, a tick, an alert. Force against a moving finger or trigger simulates mechanics: resistance, weight, a break point. The most convincing interfaces combine both, but they need different actuators and different design.
+</Callout>
+
+## Latency: the illusion lives or dies in milliseconds
+
+Haptic feedback must arrive at the same moment as the visual and auditory event it confirms, or the brain stops fusing them into one action. The budget is unforgiving. Touch sampling, operating system dispatch, application logic, driver communication, and actuator rise time all add delay, and research and platform guidance put the threshold for a convincing direct manipulation effect in the low tens of milliseconds. A keyboard tick that arrives 80 milliseconds after the key visually depresses feels disconnected and cheap, even if the waveform itself is perfect. This is why haptic drivers accept preloaded waveforms that can be triggered with a single command, why some effects are generated in the touch controller itself, and why operating systems provide low latency paths for selection and impact feedback.
+
+## Beyond vibration: friction, ultrasound, and mid-air touch
+
+Vibration is only one way to fool touch. Ultrasonic friction displays vibrate a touchscreen surface at frequencies far above hearing, tens of kilohertz, with amplitudes of a few micrometers. At those frequencies the fingertip rides on a thin squeezed air film, reducing friction, so by modulating the vibration the surface can feel slippery, sticky, or textured as the finger slides, simulating buttons, ridges, and materials on flat glass. The effect is real and demonstrable, but it needs piezoelectric elements bonded to the display, careful control, and power, and it works only while the finger moves, so it complements rather than replaces vibration.
+
+## Accessibility and the quiet uses of touch
+
+Some of the most important haptic uses are not about delight. For users who are blind or have low vision, distinct vibration patterns can confirm actions, signal errors, guide navigation with directional pulses, and identify controls without speech, preserving privacy in public. For users who are deaf or hard of hearing, patterned alerts replace sounds entirely. Wearables exploit the same channel for everyone: a watch tap is private, noticeable in a noisy street or a silent meeting, and less socially costly than a ringtone, and pattern design lets wearers distinguish a message from a calendar reminder from a navigation turn without looking. Medical and safety systems use haptics where eyes and ears are busy, from lane departure warnings in steering wheels to surgical robots that restore a sense of force the surgeon would otherwise lose.
+
+Designing for these uses demands the same discipline as any interface language: a small set of patterns, consistently assigned, distinguishable under stress and through clothing, and adjustable in intensity, with a way to turn them off. It also demands honesty about hardware variance. A pattern that is crisp on a flagship LRA may be an undifferentiated buzz on a budget ERM, so critical signals should differ in duration and rhythm, which survive poor actuators, not only in subtle frequency shading, which does not. When haptics is treated as communication rather than decoration, it earns its place in the battery budget.
+
+## What to look for in a device
+
+## Frequently asked questions
+
+### What is the difference between an ERM and an LRA?
+
+An ERM spins an unbalanced mass, so amplitude and frequency rise together and effects start and stop slowly, producing a mushy buzz. An LRA oscillates a spring mounted mass at its resonant frequency with a voice coil, so it starts and stops quickly, especially with active braking, and controls amplitude independently, producing crisp clicks and ticks. LRAs are standard in flagship phones and watches; ERMs persist in budget devices because they are cheap and simple.
+
+### Why does haptic feedback feel sharper on some phones than others?
+
+Mostly actuator size and tuning. A larger LRA with more moving mass, stiff mounting, resonance tracking in the driver, and well designed waveforms produces a short, localized, high amplitude burst that the skin reads as a click. A small actuator, an ERM, loose mounting that rattles, or generic long vibration durations produce a diffuse buzz. Software latency matters too: the same effect arriving late feels disconnected.
+
+### Does haptic feedback drain the battery?
+
+Short effects cost very little, because an LRA at resonance is efficient and a click lasts roughly ten milliseconds. Long, strong, frequent vibration, such as continuous game rumble or alerts that buzz for seconds, costs more, and ERMs are less efficient than LRAs for brief effects. In practice, disabling keyboard haptics saves a small amount of battery, while display brightness and radios dominate consumption.
+
+### Can haptics damage a phone or wear out?
+
+Actuators are rated for very large numbers of cycles and normal use will not wear them out within a device lifetime. ERMs have a spinning motor and bearings, so they are the most mechanically vulnerable, while LRAs and piezo elements have no rotating parts. A loose or damaged actuator usually announces itself as rattling or weak, uneven feedback after a drop.
+
+### How is haptic feedback used for accessibility?
+
+Distinct vibration patterns confirm actions, signal errors, and deliver alerts for users who cannot rely on sight or hearing, and watch taps provide private notifications for everyone. Effective patterns differ in rhythm and duration so they remain distinguishable even on weak actuators, are assigned consistently, and can be adjusted or disabled. Navigation pulses and control identification are growing uses as platform APIs mature.
+
+## Try these free tools
+
+Haptics work sits close to input testing and audio analysis, and these free MeridianParagon tools help check the signals and devices involved:
+
+- [Mouse Click Tester](https://meridianparagon.com/mouse-click-tester) — test clicks and input response when comparing how physical controls confirm an action.
+- [Sound Level Meter](https://meridianparagon.com/sound-level-meter) — measure how audible a vibration motor or alert is in a quiet room.
+- [Waveform Viewer](https://meridianparagon.com/waveform-viewer) — inspect waveform shapes to build intuition for envelopes, attack, and decay.
+- [Audio Info](https://meridianparagon.com/audio-info) — check sample rate, channels, and duration of audio files used alongside haptic effects.
+- [Mic Test](https://meridianparagon.com/mic-test) — verify your microphone before recording the sound of actuators, clicks, and controllers.
+
+Haptic feedback succeeds when physics disappears into perception: a spring and a mass resonating near the peak of skin sensitivity, a waveform shaped like a click, braking that ends the effect as sharply as it began, and latency low enough that sight, sound, and touch fuse into one event. Whether it is a phone confirming a tap, a trigger resisting your finger, or a watch quietly tapping your wrist, the goal is the same. Glass cannot move, but with the right actuator and honest engineering, your fingertip will swear that it did.

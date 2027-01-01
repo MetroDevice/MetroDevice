@@ -1,0 +1,124 @@
+import { Callout } from '@/components/Callout';
+
+When you load a website hosted on another continent, join a video call across an ocean, or move money between countries, your data almost certainly travels through a cable lying on the seabed. More than 99 percent of intercontinental internet traffic moves through submarine fiber optic cables, not satellites. Hundreds of these cables, together stretching well over a million kilometres, form the physical backbone of the global internet. This guide explains what is inside a submarine cable, how optical repeaters keep signals alive across thousands of kilometres of dark ocean, how landing stations connect the undersea world to terrestrial networks, how routes are surveyed and cables laid and repaired, and why physics still favours glass under water over signals through space.
+
+![submarine fiber optic cable on the ocean floor with glowing repeaters](/images/how-submarine-cables-work-undersea-internet.jpg)
+
+## Why the internet goes underwater
+
+Continents are separated by oceans, and data must cross them somehow. Radio links and satellites can do it, but fiber offers vastly more capacity at far lower cost per bit and with much lower delay. A single modern submarine cable can carry hundreds of terabits per second across multiple fiber pairs, enough for millions of simultaneous video streams, and the cost of that capacity has fallen so far that undersea fiber is now the default assumption behind cloud computing, global finance, and content delivery. When a cloud provider promises that a region on another continent responds in tens of milliseconds, a submarine cable is what makes the promise physically possible.
+
+Cables also follow geography and history. Routes connect major coastal cities and financial centres, pass through chokepoints such as the Red Sea, the Strait of Malacca, and the Luzon Strait, and land where power, terrestrial fiber, and political stability are available. That concentration creates resilience questions: a region served by many cables on diverse routes shrugs off a single break, while an island nation with one or two cables can lose most of its connectivity to a single anchor drag. Mapping the world's cables is therefore also mapping its dependencies.
+
+## Inside the cable: glass, steel, and armour
+
+The part that carries data is astonishingly thin. Each optical fiber is a strand of ultra-pure glass about the thickness of a human hair, with a core that guides light by total internal reflection. A typical cable contains several fiber pairs, each pair providing one fiber for each direction, although newer designs pack in many more pairs using thinner fibers and space-division multiplexing to raise total capacity. Around the fibers sits a protective structure: a gel or buffer to keep water and strain away from the glass, a copper or aluminium conductor that carries electrical power to the repeaters, steel wires that provide tensile strength for laying and recovery, and layers of polyethylene insulation.
+
+How much extra protection the cable gets depends on where it lies. In deep water, far from anchors and fishing gear, a lightweight cable little thicker than a garden hose is enough, because the main threats are pressure and the cable's own weight during deployment. Near shore, where anchors, trawlers, dredging, and currents threaten, cables are armoured with additional steel wire layers and often buried beneath the seabed by a plough towed from the cable ship. The engineering is a balance: armour and burial cost money and complicate repair, so designers apply them where the risk justifies it, guided by surveys of fishing activity, shipping lanes, and seabed conditions.
+
+<Callout title="Thin glass, heavy engineering" tone="blue">
+The data-carrying fibers are hair-thin strands of glass. Most of a submarine cable's bulk is protection and power: steel strength members, a copper conductor for the repeaters, insulation, and, near shore, armour and burial against anchors and fishing gear.
+</Callout>
+
+## Repeaters: keeping light alive across an ocean
+
+Light travelling through fiber gradually weakens and spreads out. Even the best fiber attenuates the signal, so after some tens of kilometres the pulses would be too faint and distorted to read. Submarine systems solve this with repeaters, sealed housings spaced typically 50 to 100 kilometres apart along the cable, each containing optical amplifiers, usually erbium-doped fiber amplifiers, that boost every wavelength channel at once without converting the signal to electricity. A transatlantic cable may contain well over a hundred repeaters, each of which must work unattended on the ocean floor for the cable's design life of around 25 years.
+
+Powering those repeaters is an elegant piece of engineering. Landing stations at each end feed a constant direct current, often thousands of volts in total, through the cable's copper conductor, with the ocean itself completing the circuit. Each repeater drops a portion of that voltage to run its amplifiers and monitoring electronics. Because the repeaters are in series, the system is designed so that a single component failure degrades gracefully rather than silencing the whole cable, and monitoring signals let operators estimate the health and location of faults from shore.
+
+Amplification is not free. Every amplifier adds a little noise, and dispersion stretches pulses as different wavelengths travel at slightly different speeds. System designers budget these impairments across the whole route, choosing fiber types, channel spacing, modulation formats, and launch power so that the signal arriving at the far shore can still be decoded with a comfortable margin. Modern coherent receivers help enormously: they measure both the amplitude and phase of the light and use digital signal processing to undo dispersion and recover many bits per symbol, which is how today's cables squeeze so much capacity from the same glass.
+
+## Wavelength division multiplexing: many colours, one fiber
+
+A fiber does not carry a single stream of light. Using wavelength division multiplexing, or WDM, operators launch dozens of separate channels, each at a slightly different wavelength or colour of infrared light, into the same fiber. Dense WDM systems space channels tightly across the low-loss windows of the fiber, and each channel carries its own high-rate data stream, commonly 100 to 400 gigabits per second or more. The repeaters amplify all colours together, and at the receiving end optical filters separate the channels again.
+
+WDM is why cable capacity can grow without laying new cable. When a system is first installed, operators may light only some channels or use modest modulation, then upgrade the terminal equipment at the landing stations years later to add channels and faster formats, multiplying capacity over the same wet plant. This upgrade path shapes the economics of the industry: the expensive, risky part is putting glass and repeaters on the seabed, while the electronics at each end can evolve with each generation of optical technology.
+
+| Component | Role | Typical detail |
+|---|---|---|
+| Optical fibers | Carry data as light | Several pairs, hair-thin glass strands |
+| Copper conductor | Powers the repeaters | Fed with DC from both landing stations |
+| Steel strength members | Survive laying and recovery | Tensile strength for deep-water deployment |
+| Armour and burial | Resist anchors and trawlers | Applied near shore and in shallow water |
+| Repeaters | Amplify the signal | Every 50 to 100 km, erbium-doped amplifiers |
+| Landing station | Connects sea to land networks | Power feed, terminals, terrestrial fiber |
+
+## Landing stations and the terrestrial handoff
+
+A submarine cable ends at a landing station, a deliberately unglamorous building near the shore where the cable comes out of the sea, often through a buried conduit and a beach manhole. Inside are the power feed equipment, the optical line terminal equipment that generates and receives the WDM channels, monitoring systems, and the connections to terrestrial fiber networks that carry traffic inland to cities and data centers. The quality of that terrestrial backhaul matters as much as the cable itself; a fast transoceanic span feeding a congested or fragile land route still gives users a slow, fragile service.
+
+Landing points are strategic assets. They need reliable power, physical security, diverse terrestrial routes so a single roadworks incident cannot isolate the cable, and regulatory permission from the coastal state. Because so much traffic funnels through a limited number of landing sites, governments increasingly treat them as critical infrastructure, and cable owners spread landings across different beaches and towns to avoid a single point of failure. The same logic applies to the routes themselves: diversity, not raw capacity, is what keeps a country online when something breaks.
+
+## Surveying, laying, and the cable ships
+
+Before a cable is laid, survey ships map the proposed route with sonar, examining seabed terrain, sediment, slopes, and hazards such as underwater canyons, seamounts, active faults, and existing cables or pipelines that must be crossed carefully. Route engineers then choose a path that balances length, because every extra kilometre adds cost and latency, against safety, avoiding steep slopes where the cable might chafe or be caught by sediment flows, and avoiding fishing grounds and anchoring areas where possible.
+
+Laying is done by specialised cable ships, which carry thousands of kilometres of cable coiled in tanks and pay it out over the stern as they steam slowly along the route, controlling tension so the cable settles on the seabed with the right amount of slack. In shallow water a plough may bury the cable as it is laid, while remotely operated vehicles inspect the result and can jet-bury sections afterwards. The whole operation is weather-sensitive and expensive, which is why the fleet of cable ships is small and booked far in advance, and why repair capacity, discussed next, is a strategic concern.
+
+```text
+# The journey of a packet across an ocean, simplified
+your device -> terrestrial fiber -> landing station A
+landing station A -> WDM channels onto fiber pairs
+fiber -> repeater -> fiber -> repeater ... (every 50-100 km)
+... -> landing station B -> terrestrial fiber -> destination
+
+# Light in fiber travels at roughly 200,000 km per second,
+# about two thirds of its speed in a vacuum, so distance
+# sets a hard floor under latency that no equipment can beat.
+```
+
+## Breaks, anchors, and repair at sea
+
+Cables break more often than most people realise, typically well over a hundred times a year worldwide, yet users rarely notice because traffic reroutes over other cables. The leading causes are human: ship anchors dragging in shallow water and fishing gear snagging cables account for the majority of faults. Natural causes include earthquakes and submarine landslides, which can sever several cables at once, as happened off Taiwan in 2006 and in the Red Sea region in several incidents, plus abrasion where currents move a cable against rock. Sharks were once blamed for biting cables, but modern designs and evidence suggest this is a minor or mythical factor compared with anchors.
+
+Repair is a skilled operation. Operators first locate the fault from shore by measuring the cable's electrical and optical characteristics, estimating the distance to the break. A cable ship sails to the site, grapples for the cable on the seabed or uses a remotely operated vehicle in shallower water, hauls the ends aboard, cuts out the damaged section, splices in a spare length, tests the joint, and lowers the repaired cable back down, often with extra slack forming a deliberate bight on the seabed. In deep water the whole process can take days, and bad weather or permits can stretch it to weeks, which is why operators maintain repair agreements and spare cable depots around the world.
+
+<Callout title="Most breaks are anchors and fishing, not sharks" tone="green">
+Human activity in shallow water causes most cable faults. Redundancy across many cables is what hides these routine breaks from users, and diversity of routes and landings is the real insurance policy.
+</Callout>
+
+## Latency physics: why distance still rules
+
+Even at light speed, distance imposes delay. Light in glass fiber travels at roughly 200,000 kilometres per second, about two thirds of its vacuum speed, because the refractive index of glass slows it. A 6,000 kilometre transatlantic route therefore has a one-way propagation time of about 30 milliseconds before any equipment, queuing, or terrestrial detour is counted, and round trips double that. Financial firms care so intensely about this floor that they have funded straighter, shorter cables and microwave links to shave milliseconds, and gamers feel it whenever a server sits on another continent.
+
+This physics also explains the satellite comparison. Geostationary satellites orbit about 36,000 kilometres up, so a signal must travel at least 72,000 kilometres up and down, adding roughly a quarter of a second of round-trip delay even before processing. That is fine for broadcast and backup, painful for interactive use. Low Earth orbit constellations fly far lower and can rival or even beat fiber on some long routes, because light travels faster in vacuum than in glass, but their total capacity is tiny beside a single submarine cable, and weather, handoffs, and ground station geometry add complications. Satellites excel at reaching ships, aircraft, remote islands, and disaster zones, and as diverse backup; for bulk intercontinental traffic, cables win on capacity, cost, and usually latency.
+
+## Who owns the cables, and why it matters
+
+Historically, submarine cables were built by consortia of telecommunications carriers who shared costs and capacity. In the last decade, large technology companies have become the dominant investors, funding or co-owning cables to connect their data centers and cloud regions, sometimes as sole owners. This shift has accelerated deployment and capacity growth, but it also concentrates control of critical infrastructure in fewer hands and raises questions for regulators about access, resilience, and national security, especially where routes pass through contested waters or land in sensitive locations.
+
+For ordinary users, the practical takeaways are simpler. The internet is not a cloud; it is glass, steel, ships, and landing stations. Its speed limits are set by physics and route geography, its reliability by diversity and repair capacity, and its growth by investments measured in hundreds of millions of dollars per cable. Understanding that physical layer explains everything from why a video call to another continent has a slight pause, to why a single anchor in a busy strait can make headlines on the other side of the world.
+
+## Frequently asked questions
+
+### Why do 99 percent of intercontinental traffic use cables instead of satellites?
+
+Because fiber offers enormously more capacity at lower cost per bit and lower delay. One modern cable carries hundreds of terabits per second, while satellite systems, especially geostationary ones, add large propagation delay and limited bandwidth. Satellites remain vital for remote areas, mobility, and backup, but bulk traffic belongs on glass.
+
+### How long does a submarine cable last?
+
+The design life is typically around 25 years. The glass and repeaters are built to operate unattended for that period, while terminal equipment at the landing stations is upgraded several times to raise capacity. Older cables are sometimes retired early when newer systems make them uneconomic, or kept for diversity.
+
+### What happens when a cable breaks?
+
+Traffic automatically reroutes over other cables where capacity allows, so most users notice nothing or only slight slowdowns. Operators locate the fault from shore, dispatch a cable ship to recover, splice, and test the cable, and return it to service, a process that can take days to weeks depending on depth, weather, and permits.
+
+### Can sharks or sea creatures damage cables?
+
+Shark bites were reported on some early cables and are often repeated in popular accounts, but with modern armouring and designs they are not a significant cause of faults. Anchors, fishing gear, earthquakes, and abrasion account for the overwhelming majority of damage.
+
+### Why is there still noticeable delay on calls to other continents?
+
+Because light in fiber travels at about two thirds of its vacuum speed, and oceans are wide. A transatlantic round trip has a physical floor of roughly 60 milliseconds from propagation alone, plus terrestrial routing and equipment delays. No upgrade can beat that floor; only shorter routes and closer servers help.
+
+## Try these free tools
+
+Exploring cable routes, capacity, and delay quickly turns into arithmetic about distance, data, and time zones, and these free MeridianParagon tools cover the conversions that come up:
+
+- [Speed Test](https://meridianparagon.com/speed-test) — measure your own connection speed and latency to compare against intercontinental figures.
+- [Subnet Calculator](https://meridianparagon.com/subnet-calculator) — work out address ranges for the terrestrial networks that landing stations feed.
+- [Length Converter](https://meridianparagon.com/length-converter) — convert cable route distances between kilometres, miles, and nautical miles.
+- [Data Size Converter](https://meridianparagon.com/data-size-converter) — convert between gigabits, terabits, and gigabytes when comparing cable capacity.
+- [Time Zone Converter](https://meridianparagon.com/time-zone-converter) — translate times between the coastal cities a cable connects.
+
+Submarine cables are among the most impressive engineering systems most people never see: hair-thin glass protected by steel and armour, amplified by repeaters powered from distant shores, surveyed and laid by specialised ships, and repaired in mid-ocean when anchors or earthquakes intervene. They carry nearly all intercontinental traffic because physics and economics both favour them, and their routes quietly shape the speed, reliability, and politics of the global internet. The next time a page from another continent loads in a blink, remember the dark, cold, carefully engineered path that blink travelled.

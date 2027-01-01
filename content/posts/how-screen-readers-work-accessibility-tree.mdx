@@ -1,0 +1,127 @@
+import { Callout } from '@/components/Callout';
+
+For a blind user, a web page is not a picture but a structure to be explored by ear and by touch. A screen reader turns that structure into speech and braille, announcing headings, links, buttons, form fields, and tables in an order the user controls, at speeds that often astonish sighted listeners. This guide explains how screen readers actually work: how the browser builds an accessibility tree from your markup, how roles, names, and states describe every element, how browse mode and focus mode differ, how people navigate by headings and landmarks rather than reading top to bottom, what ARIA can and cannot fix, how live regions announce change, and which common developer mistakes silently lock users out. It is about the interface layer that makes content navigable, which is distinct from how text-to-speech engines synthesise a voice once the words have been chosen.
+
+![screen reader user navigating a web page structure by sound waves and braille display](/images/how-screen-readers-work-accessibility-tree.jpg)
+
+## The accessibility tree: the page beneath the page
+
+Browsers maintain two parallel representations of every page. The visual rendering is what sighted users see: boxes, colours, fonts, and layout. The accessibility tree is a simplified structural version built for assistive technology, exposed through operating system APIs such as UI Automation on Windows, the Accessibility API on macOS and iOS, and AT-SPI on Linux. NVDA and JAWS on Windows, VoiceOver on Apple platforms, TalkBack on Android, and Orca on Linux all read from this tree rather than from pixels.
+
+The tree is derived from the DOM, but it is not the DOM. Decorative elements are pruned, generic containers often disappear, and each remaining node carries computed information: a role saying what the element is, an accessible name saying what it is called, a description where provided, states and properties such as checked, expanded, disabled, or required, and relationships such as which label belongs to which input. When the page changes, the browser fires accessibility events so the screen reader can update its view and announce what matters.
+
+This architecture explains a great deal. A screen reader does not care that your button is a beautiful rounded rectangle; it cares whether the accessibility tree contains a node with the button role and a meaningful name. A div styled to look exactly like a button is, to the tree, just text. Conversely, a plain native button element arrives with the correct role, keyboard focusability, and activation behaviour for free. Almost every accessibility success and failure on the web can be traced back to what ends up in this tree.
+
+## Roles, names, and states: what gets announced
+
+When a screen reader lands on an element, it typically announces some combination of name, role, and state: "Search, button", "Email address, edit text, required", "Notifications, switch, on". Each part comes from a different source, and each can go wrong independently.
+
+The role comes from the element type by default. A native link has the link role, a heading has the heading role with a level, a checkbox has the checkbox role. ARIA can override roles, which is powerful and dangerous, because changing a role changes what users expect and how they interact, without changing any actual behaviour.
+
+The accessible name is computed by a defined algorithm. For a button or link it is usually the text content; for an image it is the alt attribute; for a form field it is the associated label element; aria-label and aria-labelledby can override these sources. When computation finds nothing, the element is announced by role alone, or by a raw file name, which is why icon-only buttons without labels are among the most common and most frustrating barriers on the web.
+
+States and properties describe the current condition: checked or unchecked, expanded or collapsed, selected, pressed, disabled, invalid, busy. Screen readers announce state changes when they occur, so a toggle button that visually switches colour but never updates its pressed state leaves blind users with no confirmation that anything happened. Keeping state in the tree synchronised with state on screen is a core duty of interactive components.
+
+| Element | Role announced | Name source | State that matters |
+|---|---|---|---|
+| Native button with text | Button | Text content | Disabled, pressed for toggles |
+| Link with text | Link | Text content | Visited in some readers |
+| Image with alt text | Image or graphic | Alt attribute | None |
+| Labelled text input | Edit text | Associated label | Required, invalid, read-only |
+| Checkbox | Checkbox | Associated label | Checked, mixed, unchecked |
+| Disclosure control | Button | Text content | Expanded or collapsed |
+| Styled div with click handler | Generic or nothing | Text, if any | None, and not focusable |
+
+## Browse mode and focus mode: two ways to move
+
+Desktop screen readers such as NVDA and JAWS offer two fundamentally different navigation modes, and understanding them explains many confusing bug reports. In browse mode, sometimes called virtual cursor mode, the screen reader builds its own virtual copy of the page and lets the user move through it with reading commands: next heading, next link, next paragraph, read from here. The browser's actual focus does not move. This is how users skim articles, scan search results, and build a mental map of a page, much as sighted users glance over layout.
+
+In focus mode, sometimes called forms mode, keystrokes go to the page itself. Typing enters text in a field, arrow keys operate a slider or menu, and the screen reader announces the focused element and its changes. Screen readers switch automatically when the user tabs into an editable field or certain interactive widgets, and users can toggle manually. VoiceOver on macOS uses a related model built around its own cursor and rotor, while mobile screen readers rely on swipe gestures to move element by element and explore-by-touch to hear what is under a finger.
+
+Problems arise when a page fights these modes. Keyboard handlers that swallow arrow keys break browse-mode reading. Custom widgets that never receive real focus cannot be operated in focus mode. Content that changes under the virtual cursor without notification leaves the user's mental map stale. Designing with both modes in mind — readable structure for browsing, genuine focusable controls for interaction — is the practical heart of screen reader support.
+
+<Callout title="Users navigate by structure, not by reading everything" tone="blue">
+Screen reader users skim with heading, landmark, link, and form-field commands, jumping straight to what they need. A page with clear headings and landmarks is scannable; a page built from undifferentiated divs must be endured line by line.
+</Callout>
+
+## Headings, landmarks, and lists: the map of the page
+
+Surveys of screen reader users consistently show heading navigation as the primary strategy for finding content on an unfamiliar page. Headings act as a table of contents the user can step through or pull up as a list, provided the author used real heading elements in a sensible hierarchy. Skipping levels, using headings purely for font size, or marking up section titles as bold paragraphs destroys that map while leaving the visual page looking fine.
+
+Landmarks provide the larger geography. Header, navigation, main, complementary, and footer regions — from native elements such as header, nav, main, aside, and footer, or from ARIA landmark roles — let users jump between the major areas of a page and skip repeated navigation. A single main landmark, clearly labelled navigation regions when there are several, and a skip link for keyboard users together remove most of the friction of getting to the content.
+
+Lists, tables, and form groupings carry similar structural meaning. A real list announces how many items it contains and the user's position within it. A data table with proper header cells lets the reader announce row and column headers as the user moves cell by cell, turning an otherwise meaningless grid of numbers into readable information. Fieldsets with legends group related controls so a set of radio buttons is introduced by its question. In every case, semantic HTML is not decoration; it is the data the accessibility tree is built from.
+
+## ARIA: power, rules, and the first rule
+
+ARIA, Accessible Rich Internet Applications, is a set of attributes that can add roles, states, and properties the native platform lacks. It exists for complex widgets — tab panels, tree views, comboboxes, menus, dialogs — that HTML does not provide directly. Used well, it makes a custom widget announce itself as what it behaves like, with expanded states, selected items, and relationships between controls and the panels they operate.
+
+The first rule of ARIA is famous: do not use ARIA if a native HTML element already does the job. A native button brings focusability, keyboard activation with Enter and Space, and correct announcement without any attributes. Recreating it from a div requires adding the role, tabindex, key handlers, and state management, and forgetting any one of them creates a barrier. Studies of real websites repeatedly find that pages using more ARIA tend to have more accessibility errors, not because ARIA is bad, but because it is often applied as decoration or as a patch over non-semantic markup.
+
+Other rules follow. Never change native semantics unless you truly must, so a heading should not be given a button role. Interactive ARIA roles must be keyboard operable. Focusable elements must not be hidden from assistive technology with aria-hidden, a combination that creates invisible tab stops. And every interactive element needs an accessible name. ARIA changes only what the accessibility tree reports; it adds no behaviour, no focus, and no keyboard support by itself. That sentence, understood deeply, prevents most ARIA misuse.
+
+```html
+<!-- Native semantics: role, name, focus, and keys included -->
+<button aria-expanded="false" aria-controls="menu">Account</button>
+
+<!-- The same control rebuilt from a div needs everything by hand:
+     role, tabindex, Enter and Space handlers, state updates.
+     Miss one piece and the control breaks for someone. -->
+<div role="button" tabindex="0" aria-expanded="false">Account</div>
+```
+
+## Live regions and dynamic content
+
+Modern pages change without reloading: search results filter, items are added to a cart, chat messages arrive, toasts appear and vanish. A sighted user sees the change; a screen reader user, whose attention is wherever their cursor rests, may never know. Live regions solve this by marking an area whose changes should be announced. An aria-live value of polite queues the announcement until the user pauses, while assertive interrupts immediately and should be reserved for genuine urgency. Roles such as status and alert carry implicit live behaviour.
+
+Good live region practice is mostly restraint. Announce outcomes, not every keystroke: "Three results found" helps, narrating each character typed does not. Keep messages short, avoid moving focus unexpectedly, and remember that the region usually needs to exist in the page before its content changes, so the screen reader is already watching it. Dialogs deserve special care: focus should move into the dialog when it opens, stay contained while it is modal, and return to the invoking control when it closes, with the dialog labelled by its heading.
+
+## Braille displays: reading by touch
+
+Many screen reader users read with a refreshable braille display, a row of cells whose pins rise and fall to form braille characters, driven by the same accessibility information that feeds speech. Braille is not a niche extra. For deafblind users it is the primary channel, and for many blind users it is the precise channel: spelling, punctuation, code indentation, and formatting that speech glosses over are exact in braille. Displays range from small phone-sized units to full 80-cell desktop models, with routing keys above each cell that move the cursor to that position.
+
+Braille reinforces why text alternatives and correct semantics matter so much. An image without alt text is silent in speech and blank in braille. A table without headers is confusing in both. Conversely, well-structured text with real headings, lists, and labels works across speech, braille, magnification, and voice control, because all of them consume the same underlying structure. Accessibility done at the semantic layer pays out on every channel at once.
+
+<Callout title="Speech and braille read the same tree" tone="green">
+A refreshable braille display renders the same roles, names, and text that speech announces. Fix the accessibility tree once, with semantic HTML and honest states, and every output channel improves together.
+</Callout>
+
+## Common developer mistakes
+
+The recurring failures are well catalogued. Images with missing or useless alt text, including file names read aloud. Icon buttons with no accessible name. Form fields labelled only by placeholder text, which vanishes on input and is inconsistently announced. Colour used as the sole carrier of meaning, so an error state is invisible without vision. Focus outlines removed for aesthetics, stranding keyboard users. Click handlers on divs and spans that keyboards cannot reach. Menus and dialogs that trap or lose focus. Auto-playing media and carousels that talk over the screen reader. Infinite scroll that buries the footer and breaks position announcements. And headings chosen for size rather than structure, flattening the page map.
+
+None of these require exotic fixes. They require using native elements, labelling everything interactive, keeping state synchronised, managing focus deliberately, and testing with an actual screen reader rather than assuming. Even thirty minutes navigating your own site with NVDA or VoiceOver, eyes on the announcements instead of the screen, teaches more than any checklist, because you experience the accessibility tree your markup actually produces.
+
+## Frequently asked questions
+
+### Do screen readers read the visual layout or the code order?
+
+They follow the accessibility tree, which follows DOM order, not visual position. CSS can move elements visually while their reading and tab order stays where the markup puts them, creating a mismatch between what sighted and blind users experience. Keeping DOM order logical, and using CSS for presentation rather than reordering meaning, keeps both experiences aligned.
+
+### What is the difference between browse mode and focus mode?
+
+In browse mode the screen reader's virtual cursor moves through a copy of the page for reading, with commands for headings, links, and paragraphs, while browser focus stays put. In focus mode keystrokes go to the page, for typing and operating widgets. Readers switch automatically in form fields, and pages should support both: structure for browsing, real focusable controls for interaction.
+
+### When should I use ARIA instead of plain HTML?
+
+Only when HTML has no native element for the widget you are building, such as a tab panel, tree view, or combobox, and you are prepared to implement the full keyboard interaction and state management the role implies. For buttons, links, checkboxes, and headings, native elements already provide correct roles, names, focus, and keys, and ARIA layered on top usually makes things worse.
+
+### How do live regions help, and how can they go wrong?
+
+A live region tells the screen reader to announce changes in an area, politely or assertively, so updates like filtered results or a confirmation message are heard without moving the user's cursor. They go wrong when overused, announcing too much or interrupting constantly, or when the region is added to the page at the same moment as its content, so the change is never detected.
+
+### Are braille displays separate from screen readers?
+
+They work together. The screen reader interprets the accessibility tree and sends text to both speech synthesis and the braille display, whose pins form the characters under the user's fingers. Braille gives exact spelling and formatting, is essential for deafblind users, and depends on the same semantic markup and text alternatives that make speech output usable.
+
+## Try these free tools
+
+Building pages that work by ear starts with checking the basics of colour, code, and recorded walkthroughs, and these free MeridianParagon tools help with each:
+
+- [Contrast Checker](https://meridianparagon.com/contrast-checker) — verify text and background colour combinations meet readable contrast ratios.
+- [Color Picker](https://meridianparagon.com/color-picker) — sample exact colours from your design when auditing states and indicators.
+- [CSS Minifier](https://meridianparagon.com/css-minifier) — shrink stylesheets so accessible pages also load quickly on any connection.
+- [Voice Recorder](https://meridianparagon.com/voice-recorder) — record spoken notes while testing your site with a screen reader.
+- [Screen Recorder](https://meridianparagon.com/screen-recorder) — capture accessibility testing sessions to share findings with your team.
+
+A screen reader is best understood as a browser for structure. It reads the accessibility tree your markup creates, announces roles, names, and states, and lets users skim by heading and landmark, interact in focus mode, hear changes through live regions, and read precisely in braille. Build that tree honestly — native elements first, ARIA only where HTML runs out, labels on everything, state kept in sync — and the same page that looks right will also sound right, which is the whole point.

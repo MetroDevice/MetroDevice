@@ -1,0 +1,128 @@
+import { Callout } from '@/components/Callout';
+
+A photograph can carry a secret that no viewer can see. Hidden inside its pixels may sit an identifier naming the photographer, the customer who licensed it, the cinema screen that showed a film, or the artificial intelligence system that generated it. Digital watermarks make that possible by embedding a small signal directly into images, audio, video, documents, or text, so the mark travels with the content even after the file is copied, resized, or re-encoded. This guide explains how visible and invisible watermarks differ, how least significant bit steganography and frequency-domain embedding actually work, why robustness, capacity, and invisibility always trade against each other, how per-user fingerprinting traces leaks, how AI content watermarking and C2PA content credentials approach provenance from opposite directions, and where removal attacks set hard limits on what any watermark can promise.
+
+![invisible digital watermark pattern hidden inside a photograph revealed under ultraviolet light](/images/how-digital-watermarks-work-steganography-and-provenance.jpg)
+
+## Visible watermarks: deterrence you can see
+
+The oldest digital watermark is the one you are meant to notice. Stock photo agencies overlay a translucent logo or a repeating pattern across a preview image, document templates stamp DRAFT diagonally across every page, and broadcasters place a channel bug in the corner of the screen. A visible watermark has one job: deter casual misuse and advertise ownership. Because it deliberately degrades the content, it works best on previews, proofs, and review copies, where the audience is not supposed to receive a clean final version yet.
+
+Visible marks are simple to apply and simple to attack. Cropping removes a corner logo, inpainting tools can reconstruct a background behind a translucent overlay, and a determined user can sometimes find the same image without the mark elsewhere. Tiling the mark across the whole frame, varying its opacity with local image content, and placing it over important detail all raise the cost of removal, but they also make the preview uglier. That tension is inherent: a visible watermark protects by spoiling, so it can never protect a finished product that paying customers expect to enjoy clean.
+
+## Invisible watermarks: a signal hidden in the content
+
+An invisible watermark modifies the content itself by a tiny, carefully structured amount. A few pixel values shift by one or two levels, audio samples gain a faint pattern below the threshold of hearing, or video frames receive a repeating code spread across time. To a human, the result looks or sounds identical. To a detector that knows the embedding method and usually a secret key, the pattern stands out clearly enough to read a payload: an owner ID, a transaction number, a timestamp, or simply a yes-or-no answer to the question of whether this content came from a particular source.
+
+Three properties define every invisible watermarking scheme. Imperceptibility means the change must not noticeably damage quality. Capacity means how many bits the mark can carry, from a single flag up to hundreds of bits for a full identifier. Robustness means the mark should survive the transformations content normally undergoes: compression, resizing, cropping, format conversion, screenshots, re-recording, and printing followed by scanning. No scheme maximises all three at once, and much of watermarking research is about choosing which corner of that triangle to sacrifice.
+
+| Approach | Where the mark lives | Typical payload | Survives re-encoding | Main weakness |
+|---|---|---|---|---|
+| Visible overlay | On top of the image or page | Logo or short text | Yes, it is part of the picture | Cropping and inpainting |
+| Metadata such as EXIF | Beside the content in the file | Rich descriptive fields | Often stripped by platforms | Removed without touching pixels |
+| LSB steganography | Least significant bits of samples | Large, up to kilobytes | No, destroyed by compression | Fragile to almost any processing |
+| Robust invisible watermark | Spread through the signal structure | Tens to hundreds of bits | Designed to survive | Limited capacity, attackable |
+| C2PA content credentials | Signed manifest attached to the file | Full provenance history | Only if platforms preserve it | Stripped when manifest is removed |
+
+## LSB steganography: hiding data in the noise floor
+
+The simplest invisible technique is least significant bit, or LSB, embedding. Every pixel channel in a typical image is stored as a number from 0 to 255. Changing the final bit of that number changes its value by exactly one, a shift far below what the eye can detect in a natural photograph. If you replace the least significant bit of every red, green, and blue channel with one bit of your message, a modest one-megapixel image offers roughly three million bit positions, enough for hundreds of kilobytes of hidden data. Audio works the same way, with the lowest bit of each sample carrying the payload.
+
+LSB embedding is the classic introduction to steganography, the broader art of concealing that a message exists at all. Steganography and watermarking overlap in technique but differ in goal. A steganographer wants nobody to suspect a hidden channel; a watermarking system often assumes attackers know a mark is present and tries to make it survive anyway. LSB schemes can be made harder to detect by scattering message bits pseudo-randomly across the image using a key, and by encrypting the payload first so it looks like noise, but their fundamental weakness remains fragility.
+
+That fragility is decisive. Save an LSB-marked image as JPEG and the lossy compression rewrites pixel values wholesale, erasing the hidden bits. Resize it, blur it, screenshot it at a different scale, or convert it between formats, and the message is gone. LSB embedding is therefore excellent for teaching, for covert channels in lossless files, and for fragile watermarks that intentionally break when content is tampered with, but useless for tracing a photo that has passed through social media. Robust watermarking needs a fundamentally different place to hide.
+
+```python
+# LSB embedding in one image channel, simplified
+# Each pixel value keeps its top 7 bits; the last bit carries data.
+
+def embed(pixels, message_bits):
+    marked = []
+    for i, value in enumerate(pixels):
+        if i < len(message_bits):
+            value = (value & 0b11111110) | message_bits[i]
+        marked.append(value)
+    return marked
+
+def extract(marked, bit_count):
+    return [value & 1 for value in marked[:bit_count]]
+
+# Works perfectly on the untouched file, and fails completely
+# after JPEG compression rewrites the pixel values.
+```
+
+## Frequency-domain embedding: hiding where compression keeps data
+
+Robust watermarks hide in the parts of a signal that compression and processing are designed to preserve. The key insight comes from how JPEG and similar codecs work: they transform blocks of pixels into frequency coefficients using the discrete cosine transform, or DCT, keep the coefficients that matter most to human perception, and discard or coarsely quantise the rest. A mark placed in the discarded detail dies with the first re-encode. A mark placed in the perceptually important mid-range frequencies survives, because removing it would visibly damage the image.
+
+In a typical DCT scheme, the image is divided into blocks, each block is transformed, and selected coefficients are nudged up or down by a small amount encoding one bit or part of a spreading pattern. Wavelet transforms, used in JPEG 2000 and many watermarking systems, offer a similar multi-scale view, letting the embedder place energy at scales matched to how the eye perceives texture. Busy, textured regions can hide stronger marks than smooth skies or skin, so good embedders adapt strength to local content, a technique called perceptual masking.
+
+Spread-spectrum watermarking takes this further. Instead of putting one bit in one place, it spreads each bit across thousands of coefficients as a faint pseudo-random pattern generated from a secret key, rather like a whisper repeated across a stadium. The detector correlates the received image against the known pattern; even if cropping removes part of the image or noise corrupts individual coefficients, the correlation across the surviving majority still reveals the bit. This redundancy is what buys robustness, and it is paid for with capacity: spreading a few dozen bits across an entire image is reliable, while cramming in thousands of bits leaves each one exposed.
+
+Audio and video watermarking apply the same principles in their own domains. Audio marks hide in frequency bands masked by louder sounds, or in subtle echo patterns, and must survive MP3 and AAC encoding, volume changes, and sometimes being played through a speaker and re-recorded by a microphone. Video marks repeat across frames so that dropping frames, changing frame rate, or recording a screen with a camera still leaves enough copies to decode.
+
+<Callout title="Robustness is bought with redundancy" tone="blue">
+A fragile mark can carry kilobytes but dies at the first JPEG save. A robust mark survives compression, cropping, and re-recording by spreading a small payload across the whole signal, so damage to any one part cannot erase the message.
+</Callout>
+
+## Fingerprinting: a different mark for every recipient
+
+Ownership watermarking answers the question of whose content this is. Fingerprinting answers a sharper question: which recipient leaked this copy? When a studio sends a pre-release film to reviewers, a company shares a confidential document with partners, or an e-book store sells a title, each recipient can receive a copy carrying a unique invisible identifier. If a copy surfaces on a pirate site or in a competitor's hands, extracting the identifier names the source. The mere knowledge that copies are individually marked deters leaks before they happen, which is often the real value.
+
+Fingerprinting has a distinctive attack: collusion. If several recipients compare their copies, the places where the copies differ reveal where the marks live, and averaging or splicing copies can blur the identifiers. Anti-collusion codes address this mathematically, assigning codewords so that even a combination of several copies still points back to at least one colluder. In practice, session-based streaming fingerprinting marks each viewer's stream at delivery time by switching between two pre-marked variants of each video segment, so the sequence of variants encodes the session without re-encoding video per viewer.
+
+## Watermarking AI-generated content
+
+Generative AI has made watermarking a policy topic, because regulators and platforms want a way to tell synthetic media from captured media. Google's SynthID is the best-known example: it embeds an invisible signal into AI-generated images, audio, video, and even text, designed to survive common edits such as cropping, compression, and colour changes, with a detector that reports how likely the content is to carry the mark. For images, the signal is woven into pixel values much like a robust watermark. For text, the approach is statistical: generation choices among equally plausible words are gently biased by a keyed pattern, so a detector can later test whether a passage shows that bias.
+
+AI watermarking faces limits its advocates should state plainly. It only marks content from cooperating systems, so an open model run locally can simply not apply it. Heavy editing, paraphrasing, or passing content through another generative model can weaken or erase the signal. Detection is probabilistic, and false positives on human-made content would be serious if used as sole evidence. Watermarks are therefore best treated as one signal among several, useful for identifying content from known generators, not as a universal truth machine for everything online.
+
+## C2PA and content credentials: provenance by signature
+
+C2PA, the Coalition for Content Provenance and Authenticity, takes the opposite approach. Instead of hiding a signal in the pixels, it attaches a signed manifest to the file recording who created the content, with what device or software, what edits were made, and whether AI was involved. Each assertion is cryptographically signed, and manifests can reference earlier manifests, forming a chain from camera capture through editing to publication. Camera makers, Adobe, Microsoft, Google, and news organisations have adopted the standard under the consumer-facing name Content Credentials, and a viewer can inspect the history rather than trusting a bare claim.
+
+The strength of C2PA is richness and verifiability: a signature either validates or it does not, and the history can be detailed. Its weakness is that the manifest is separable. Screenshot the image, strip the metadata, or pass it through a platform that does not preserve credentials, and the provenance record is gone even though the picture remains. That is why the two are increasingly combined: the watermark survives stripping and can point back to the signed manifest. Watermarking answers where did this copy come from when nothing else survives; credentials answer what is the documented history of this file while the record is intact.
+
+<Callout title="Watermarks survive copying, credentials explain history" tone="green">
+A robust watermark is embedded in the signal and travels through screenshots and re-encoding, but carries only a small identifier. C2PA content credentials carry a rich signed history, but the manifest can be stripped. Used together, each covers the other's weakness.
+</Callout>
+
+## Removal attacks and honest limits
+
+Every watermark should be evaluated against an attacker who knows the scheme. Common attacks include recompression at lower quality, resizing, cropping, rotation, adding noise, blurring and re-sharpening, printing and rescanning, and re-recording through a camera or microphone — the so-called analog hole, where content must become light and sound for humans and can be recaptured without its digital mark. Modern AI tools add stronger options: diffusion-based regeneration can repaint an image closely enough to look the same while destroying embedded signals, and inpainting removes visible marks convincingly.
+
+Defenders respond with stronger embedding, marks in multiple domains at once, geometric synchronisation patterns that help detectors undo rotation and scaling, and error-correcting codes that recover payloads from partial damage. There is, however, a fundamental boundary. A mark robust enough to survive arbitrary regeneration would have to be so deeply part of the content's meaning that removing it changes what the content is. Watermarking therefore raises the cost and risk of misuse rather than making misuse impossible, and it works best as evidence within a wider system of licensing, contracts, platform enforcement, and law.
+
+## Frequently asked questions
+
+### What is the difference between steganography and watermarking?
+
+Steganography hides the existence of a message, aiming for nobody to suspect a channel is present. Watermarking embeds a mark tied to the content's owner or recipient, often assuming attackers know a mark exists and designing it to survive copying and processing. They share techniques such as LSB embedding, but their goals, and therefore their robustness requirements, differ.
+
+### Can an invisible watermark survive a screenshot or a photo of a screen?
+
+Robust frequency-domain and spread-spectrum marks are designed to survive exactly that, including resizing, compression, and moderate cropping, and cinema forensic marks survive being recorded by a camera in a theatre. Fragile marks such as plain LSB embedding do not survive even a single JPEG re-save. Survival is a property of the specific scheme, not of watermarks in general.
+
+### Does removing EXIF metadata remove a watermark?
+
+No. EXIF data sits beside the image in the file and is easily stripped, while an invisible watermark is embedded in the pixel values themselves. Removing metadata may actually be a reason to rely on watermarking, since the embedded identifier remains after platforms discard file metadata. The two should not be confused when assessing where a copy came from.
+
+### How does SynthID-style AI watermarking work for text?
+
+During generation, choices among similarly likely words or tokens are biased by a secret keyed pattern. The text reads naturally, but a detector holding the key can test whether the pattern of choices matches the bias more than chance would explain. Heavy paraphrasing weakens the signal, and it only marks output from systems that choose to apply it.
+
+### Is C2PA a replacement for watermarking?
+
+No, they are complementary. C2PA content credentials provide a rich, cryptographically signed provenance history attached to the file, but the manifest can be stripped. A robust watermark carries only a small identifier, yet survives stripping because it lives in the signal. Combining them lets the surviving identifier point back to the full signed record.
+
+## Try these free tools
+
+Whether you are marking your own work, checking what metadata a file carries, or preparing images for publication, these free MeridianParagon tools cover the practical side of watermarking:
+
+- [Add Watermark to Image](https://meridianparagon.com/add-watermark-to-image) — overlay your logo or text on photos before sharing previews and proofs.
+- [Watermark PDF](https://meridianparagon.com/watermark-pdf) — stamp documents with a visible mark for drafts, reviews, and confidential copies.
+- [EXIF Viewer and Remover](https://meridianparagon.com/exif-viewer-remover) — inspect and strip the metadata that sits beside your image content.
+- [Image Compare](https://meridianparagon.com/image-compare) — compare an original against a marked or edited copy side by side.
+- [Blur Face](https://meridianparagon.com/blur-face) — obscure faces in photos when privacy matters more than identification.
+
+Digital watermarks endure because copying is effortless and attribution is not. A visible overlay deters, an invisible signal identifies, a fingerprint names the leaker, and signed credentials document the history, while none of them survives every attack a motivated adversary can mount. Understand where the mark lives — on the surface, in the least significant bits, spread through the frequencies compression preserves, or in a signed manifest beside the file — and you can judge any watermarking claim by the only questions that matter: what does it carry, what does it survive, and what happens when someone tries to remove it.

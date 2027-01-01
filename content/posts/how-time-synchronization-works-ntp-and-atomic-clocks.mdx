@@ -1,0 +1,120 @@
+import { Callout } from '@/components/Callout';
+
+Every computer keeps time badly, and every computer believes its own clock completely. That combination is harmless when you are reading email, and dangerous when two machines must agree on which event happened first, whether a certificate is still valid, or whether a database transaction committed before another one began. Time synchronization is the quiet infrastructure that papers over this disagreement, linking the drifting crystal in your laptop to atomic clocks that would lose less than a second in millions of years. This guide explains why clocks drift, how the Network Time Protocol measures and corrects that drift, what atomic time and UTC actually are, why leap seconds exist and why engineers increasingly wish they did not, and what happens to distributed systems when clocks disagree anyway.
+
+![atomic clock and network servers synchronizing time across the globe](/images/how-time-synchronization-works-ntp-and-atomic-clocks.jpg)
+
+## Why quartz clocks drift
+
+Almost every computer tells time with a quartz crystal oscillator. Apply a voltage and the crystal vibrates at a resonant frequency, typically 32,768 cycles per second for a real-time clock chip, a number chosen because it is two raised to the fifteenth power and therefore divides neatly down to one pulse per second with simple binary counters. A faster crystal, often tens of megahertz, drives the processor and the operating system clock derived from it. Counting vibrations is counting time, provided the frequency never changes. It always changes.
+
+Quartz frequency depends on temperature, ageing, voltage, stress, and manufacturing tolerance. A typical computer crystal is accurate to perhaps 20 to 100 parts per million: 50 parts per million is about 4.3 seconds per day, roughly 26 minutes per year. Temperature swings inside a laptop bend the frequency continuously, so the error is not even a steady rate you could learn once and subtract. The clock wanders.
+
+<Callout title="Offset is not skew" tone="blue">
+Offset is the error at this instant; skew is the rate at which error accumulates. Synchronization that only resets the clock leaves the underlying drift untouched, so the error returns. Disciplining the frequency is what keeps a corrected clock correct.
+</Callout>
+
+## Atomic clocks and the definition of a second
+
+Atomic clocks escape quartz drift by counting oscillations of atoms rather than a manufactured crystal. The second is defined in the International System of Units as the duration of 9,192,631,770 periods of the radiation corresponding to the transition between two hyperfine levels of the caesium-133 atom. That oddly specific number was chosen in 1967 to match the astronomical second then in use, and it anchors every precise clock on Earth. Caesium beam clocks, hydrogen masers, and rubidium standards in national laboratories realize this definition with extraordinary fidelity, and newer optical clocks using strontium or ytterbium atoms are more precise still, though the definition of the second has not yet been rewritten around them.
+
+TAI itself is a weighted average of hundreds of atomic clocks in laboratories worldwide, computed by the International Bureau of Weights and Measures; no single clock is trusted alone. GPS satellites carry atomic clocks too, and the GPS system maintains its own continuous time scale, GPS Time, which started aligned with UTC in January 1980 and has since drifted ahead by the accumulated leap seconds because it never inserts them. A GPS receiver solving for its position also solves for its own clock error, which is why a cheap receiver becomes an excellent clock once it can hear satellites: the mathematics of trilateration forces the receiver to discover exactly how wrong its local oscillator is, many times per second. Timing receivers exploit this to deliver a pulse per second aligned to UTC within tens of nanoseconds, and they are the reference source behind many serious time servers.
+
+## TAI, UTC, and leap seconds
+
+Coordinated Universal Time, UTC, is the civil time scale the world actually uses, and it is a compromise between atomic precision and astronomy. UTC ticks at the SI second like TAI, but it is kept within 0.9 seconds of UT1, a time scale derived from the actual rotation angle of the Earth. Because Earth rotation is gradually slowing under tidal friction, and also wobbles unpredictably with winds, ocean currents, earthquakes, and movements of mass in the core, a UTC day is very slightly longer than 86,400 SI seconds on average. To stay aligned, an extra second, a leap second, is occasionally inserted at the end of June or December, announced months ahead by the International Earth Rotation and Reference Systems Service.
+
+On a leap second day, the clock reads 23:59:59, then 23:59:60, then 00:00:00. That 60 is legal in UTC and illegal in most software. Unix time, which counts seconds since the start of 1970, has no representation for it, so systems variously repeat a second, freeze, or step. Since 1972, more than two dozen leap seconds have been inserted, all positive, and as of the mid-2020s TAI runs 37 seconds ahead of UTC. The insertion rate is irregular because Earth rotation is irregular, which makes leap seconds impossible to compute far in advance; software must be told, through a leap second table or a protocol flag, that one is coming.
+
+Leap seconds have caused real outages, including a 2012 kernel bug that spun processors across many Linux servers, so large operators increasingly use leap smearing: slowing clocks slightly over hours so the extra second is absorbed gradually and no clock reads 60 or steps backward. Smear windows differ between providers, which creates its own subtle disagreement. In 2022 the international metrology community voted to relax the alignment requirement by 2035, effectively ending leap seconds for at least a century, but until then every serious system must decide how to survive them.
+
+| Time scale | Based on | Leap seconds | Typical use |
+|---|---|---|---|
+| TAI | Ensemble of atomic clocks | Never | Scientific reference, metrology |
+| UTC | Atomic seconds, aligned to Earth rotation | Inserted as needed | Civil time, computers, law |
+| UT1 | Observed Earth rotation angle | Not applicable | Astronomy, navigation |
+| GPS Time | Atomic clocks on GPS satellites | Never, offset from UTC grows | Satellite navigation, timing receivers |
+| Unix time | Seconds since 1970, ignoring leap seconds | Smeared or repeated in practice | Operating systems, programming |
+
+<Callout title="UTC is a compromise, not a pure scale" tone="green">
+TAI measures time the way physics defines it. UTC borrows that precision but bends to stay near the rotating Earth, and leap seconds are the price of the bend. Most computer bugs around time trace back to pretending UTC is as smooth as TAI.
+</Callout>
+
+## How NTP measures offset and delay
+
+The Network Time Protocol, NTP, designed by David Mills in the 1980s and now in version 4, is how the vast majority of computers learn UTC. Its central problem is fundamental: to learn the time from a server, you must send a message, and the message takes time to arrive, so the timestamp you receive is already old. NTP solves this with four timestamps. The client records when its request left, called T1. The server records when the request arrived, T2, and when its reply left, T3. The client records when the reply arrived, T4. From these four numbers, assuming the network delay is symmetric in both directions, the client computes round-trip delay as the total elapsed time minus the server processing time, and offset as the average of the two apparent differences.
+
+In symbols, delay equals (T4 minus T1) minus (T3 minus T2), and offset equals ((T2 minus T1) plus (T3 minus T4)) divided by two. If the server clock is ahead of the client, both terms lean the same way and the offset estimate captures it. The symmetry assumption is the weak point: if the request path is slower than the reply path, some of that asymmetry is mistaken for clock offset. On a local network with sub-millisecond round trips, NTP easily achieves accuracy better than a millisecond. Across the public internet, with asymmetric routing and queuing jitter, a few milliseconds to a few tens of milliseconds is typical, and that is plenty for laptops, phones, and most servers.
+
+A single exchange is never trusted. NTP clients poll multiple servers, run a selection algorithm that discards outliers and falsetickers, meaning sources that disagree with the majority, combine the survivors into a weighted estimate, and feed that estimate into a phase-locked loop that gently adjusts the local clock frequency. Small offsets are slewed, meaning the clock is sped up or slowed down slightly until it converges, so time never jumps backward. Large offsets, typically above a threshold such as 128 milliseconds at startup or far larger in modern implementations, may be stepped, set instantly, because slewing a badly wrong clock would take too long. The distinction matters to applications: a step can make timestamps repeat or skip, while a slew preserves monotonicity at the cost of the clock running at a slightly wrong rate for a while.
+
+```text
+# One NTP exchange, four timestamps
+T1 = client send time      (client clock)
+T2 = server receive time   (server clock)
+T3 = server send time      (server clock)
+T4 = client receive time   (client clock)
+
+delay  = (T4 - T1) - (T3 - T2)
+offset = ((T2 - T1) + (T3 - T4)) / 2
+
+# offset is applied to the client clock, usually by slewing
+```
+
+## Strata, pools, and reference clocks
+
+NTP organizes servers into strata, layers of distance from a reference clock. Stratum 0 devices are the reference clocks themselves: atomic clocks, GPS timing receivers, and radio time signal receivers. A server directly attached to one is stratum 1. A machine synchronizing to a stratum 1 server becomes stratum 2, and so on down to stratum 15, with stratum 16 meaning unsynchronized. Stratum is not a guarantee of accuracy, since a stratum 2 machine on a clean local network may keep better time than a distant stratum 1 server reached over a congested path, but it prevents synchronization loops and gives clients a rough quality signal. Most devices reach stratum 1 or 2 servers through volunteer pool DNS or vendor and cloud time services, often backed by GPS or atomic clocks in the data center. NTP was historically unauthenticated, so Network Time Security, standardized in 2020, adds TLS-based authentication against forged replies.
+
+## PTP and the nanosecond world
+
+Some applications need far better than milliseconds. Financial trading, industrial control, power grid phasor measurement, mobile network base stations, and scientific instruments often need synchronization within microseconds or nanoseconds, and for them the Precision Time Protocol, PTP, defined by IEEE 1588, is the tool. PTP uses the same four-timestamp idea but attacks the error sources NTP tolerates. Switches and network interfaces timestamp packets in hardware at the moment they cross the wire, eliminating operating system scheduling jitter. Boundary clocks in switches terminate and regenerate timing so error does not accumulate across hops, and transparent clocks measure and correct for the residence time of timing packets inside the switch.
+
+With hardware timestamping and a well-designed network, PTP routinely achieves sub-microsecond synchronization. NTP synchronizes the world well enough for almost everything over networks it does not control; PTP synchronizes a controlled local network extremely well, and many facilities run both.
+
+## Monotonic time versus wall clock time
+
+Operating systems expose at least two clocks, and confusing them is a classic bug source. The wall clock answers what civil time it is, aligned to UTC and adjusted by NTP and leap seconds; it can jump. The monotonic clock measures elapsed time from an arbitrary start, never jumps, and is unaffected by NTP steps. Variants include boot time, which counts suspend, and raw monotonic, which ignores frequency adjustments.
+
+The rule is absolute: measure durations, timeouts, and intervals with the monotonic clock, and use the wall clock only for timestamps meant for humans, logs, and other machines. Code that computes a timeout by adding seconds to wall time will misbehave when NTP steps the clock or a leap second smear bends it. Code that timestamps events for ordering across machines faces the harder truth that wall clocks on different machines are only approximately aligned, so a later timestamp does not prove a later event. Distributed systems that need real ordering use logical clocks, hybrid logical clocks that combine physical and logical components, or consensus protocols, rather than trusting synchronized wall time beyond its proven error bounds.
+
+<Callout title="Never measure durations with the wall clock" tone="amber">
+Wall time can step backward when synchronization corrects it, turning a five second timeout into a negative interval or an endless wait. Monotonic clocks exist precisely so elapsed time is always sane, no matter what NTP, leap seconds, or an administrator do to civil time.
+</Callout>
+
+## When clocks disagree: distributed systems failures
+
+Clock skew is not an academic concern; it breaks real systems in recognizable ways. Authentication protocols such as Kerberos and token systems based on JWT allow only a small clock tolerance, often five minutes or less, so a machine whose clock is badly wrong cannot log in and may not even be able to validate the certificate of the time server that would fix it. TLS certificates have validity windows, so a clock set years wrong makes every secure connection fail, which is why devices with dead real-time clock batteries greet their owners with certificate errors. Databases that use last-writer-wins conflict resolution will silently discard the correct update if the losing machine clock runs ahead. Lease and lock systems that assume a holder will stop after an expiry time can corrupt data if the holder clock is slow and it keeps writing after others believe the lease has ended.
+
+## Frequently asked questions
+
+### How accurate is NTP on a typical home or office computer?
+
+On a local network or a good broadband connection, NTP usually keeps a computer within a few milliseconds to a few tens of milliseconds of UTC, which is far more accurate than the quartz crystal could manage alone, since an undisciplined crystal can drift seconds per day. Accuracy degrades with asymmetric network paths and congestion, because NTP must assume the request and reply delays are equal, and any difference between them leaks into the offset estimate.
+
+### What is the difference between TAI and UTC?
+
+TAI is a continuous atomic time scale, a weighted average of hundreds of atomic clocks, ticking at the SI second with no interruptions. UTC ticks at the same rate but is kept within 0.9 seconds of Earth rotation time by inserting leap seconds, so as of the mid-2020s UTC runs 37 seconds behind TAI. Computers generally use UTC, while physics and metrology often prefer TAI because it never jumps.
+
+### Why do leap seconds break software?
+
+Because most software assumes every minute has 60 seconds and every day has 86,400, and Unix time cannot represent 23:59:60 at all. Systems repeat a second, step backward, or freeze, and code that assumes time always moves forward can loop, spin, or compute negative intervals. Leap smearing avoids the discontinuity by spreading the extra second over hours, at the cost of running slightly off true UTC during the smear window.
+
+### When do I need PTP instead of NTP?
+
+When synchronization must be better than about a millisecond and you control the local network. PTP with hardware timestamping in network interfaces and switches achieves sub-microsecond accuracy for trading systems, industrial control, power grids, and mobile networks. NTP remains the right default for general computers and servers, especially across networks you do not control.
+
+### Which clock should my code use for timeouts and intervals?
+
+Always a monotonic clock, such as the monotonic option in your language runtime or operating system, because it never jumps when NTP corrects the wall clock or a leap second is smeared. Reserve wall clock time for human-facing timestamps, log entries, and communication with other machines, and remember that even synchronized wall clocks on different machines agree only within their synchronization error.
+
+## Try these free tools
+
+Time work quickly turns into conversions and date arithmetic, and these free MeridianParagon tools handle the calculations that come up while debugging timestamps and schedules:
+
+- [Unix Timestamp Converter](https://meridianparagon.com/unix-timestamp-converter) — convert between Unix epoch seconds and human readable dates when inspecting logs and tokens.
+- [Date Difference Calculator](https://meridianparagon.com/date-difference-calculator) — find the exact gap between two dates for certificate windows, deadlines, and retention periods.
+- [Time Calculator](https://meridianparagon.com/time-calculator) — add and subtract hours, minutes, and seconds without manual carry errors.
+- [Week Number Calculator](https://meridianparagon.com/week-number-calculator) — look up ISO week numbers for schedules, sprints, and reports that use week based dates.
+- [Countdown Timer](https://meridianparagon.com/countdown-timer) — run a precise countdown for maintenance windows, launches, and timed tests.
+
+Time synchronization is one of those invisible systems that only gets attention when it fails, yet it underpins authentication, databases, finance, navigation, and the simple act of two machines agreeing on the order of events. Quartz crystals drift, networks delay, the Earth itself rotates irregularly, and still, through atomic clocks, NTP strata, careful offset mathematics, and disciplined local oscillators, your laptop knows the time to within a blink. Respect the error bars, use the right clock for each job, and your systems will keep agreeing about now, even on leap second day.

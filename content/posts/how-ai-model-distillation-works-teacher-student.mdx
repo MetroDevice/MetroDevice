@@ -1,0 +1,150 @@
+import { Callout } from '@/components/Callout';
+
+Large AI models are impressive and inconvenient in equal measure. They answer well because they contain billions of parameters, and they are expensive to run for exactly the same reason. Model distillation is one of the main techniques for escaping that trade-off: train a small, fast student model to imitate a large, capable teacher model, so that much of the teacher's behaviour survives in a package that fits on a phone, a laptop, or a modest server. This guide explains how distillation works, from the soft labels and temperature at its core to feature-based methods, self-distillation, and synthetic data, and it is honest about the limits, including inherited bias and the gap that never quite closes. It also distinguishes distillation from its neighbours, fine-tuning and quantization, which solve related problems in different ways.
+
+![large teacher neural network distilling knowledge into a small student model](/images/how-ai-model-distillation-works-teacher-student.jpg)
+
+## Why smaller models matter
+
+Serving a large model costs money on every request. Memory must hold the weights, accelerators must perform the arithmetic, and users wait for tokens or predictions to arrive. Latency budgets are unforgiving in interactive products, and many valuable settings have no data centre at all: a camera on a factory line, a phone with no signal, a browser tab that must respond instantly, or an embedded device with strict power limits.
+
+Distillation attacks this by changing the model itself rather than the hardware it runs on. A student with a tenth of the teacher's parameters can often retain most of the teacher's accuracy on a defined task, while running several times faster and fitting in a fraction of the memory. The savings compound across millions of requests, and the smaller footprint unlocks deployments that were simply impossible before. The catch is that the student must be taught well, and ordinary training labels turn out to be a surprisingly poor teacher.
+
+## Hard labels, soft labels, and dark knowledge
+
+Conventional training gives a model hard labels: this image is a cat, that sentence is positive, this token comes next. Hard labels say what the answer is but nothing about the alternatives. A teacher model, by contrast, produces a full probability distribution over possible answers. For an image of a husky, it might assign most probability to husky, some to wolf, a little to malamute, and almost none to goldfish. That distribution encodes similarity structure between classes, a kind of knowledge about how the teacher carves up the world.
+
+Geoffrey Hinton and colleagues, in their influential 2015 paper on distilling knowledge in a neural network, called this extra information dark knowledge. The insight is that the relative probabilities of wrong answers are a rich training signal. A student trained to match the teacher's full distribution learns not just the right answer but the teacher's sense of which mistakes are plausible and which are absurd, and that generalises better than hard labels alone, especially when training data is limited.
+
+The same idea applies far beyond classification. For language models, the teacher's distribution over next tokens at every position is the soft label. For ranking, speech, and vision models, scores, embeddings, or intermediate representations can all carry the teaching signal. Distillation is a general pattern: whatever the teacher knows, express it in a form the student can be trained to reproduce.
+
+<Callout title="Soft labels teach more than hard labels" tone="blue">
+A hard label says only which answer is correct. A soft label shows how the teacher spreads belief across all answers, revealing which alternatives are similar and which are not. That extra structure is the dark knowledge distillation exists to transfer.
+</Callout>
+
+## Temperature: turning up the softness
+
+Teacher distributions are often extremely peaked, with nearly all probability on one answer and the informative tail squashed to invisibility. Temperature scaling fixes this by dividing the model's raw scores, its logits, by a temperature value before converting them to probabilities. A temperature above one flattens the distribution, raising the relative visibility of the smaller probabilities so the student can learn from them. A temperature of one leaves the distribution unchanged, and lower temperatures sharpen it further.
+
+During distillation, both teacher and student use the same raised temperature, so the student is trained to match the softened distribution rather than the peaked one. At deployment, the student runs at ordinary temperature like any other model. Choosing the temperature is a tuning decision: too low and the dark knowledge stays hidden, too high and the distribution becomes so flat that the signal about the correct answer drowns. Values in the low single digits are common for classification, while language model distillation often works directly with the teacher's natural distribution or modest adjustments.
+
+Temperature also interacts with loss weighting. The standard recipe combines two objectives: a distillation loss that pulls the student toward the teacher's softened distribution, and a smaller hard-label loss that keeps the student anchored to the true answers. The balance matters. Pure imitation can faithfully reproduce the teacher's errors, while leaning too hard on hard labels throws away the benefit that made distillation attractive.
+
+## The distillation loss: matching distributions
+
+The mathematical workhorse is Kullback-Leibler divergence, a measure of how one probability distribution differs from another. Minimising the divergence between teacher and student distributions pushes the student to assign probability where the teacher does, in similar proportions. Because the softened distributions are compared at raised temperature, gradients are scaled accordingly, a detail from the original formulation that keeps the relative contribution of the distillation loss stable as temperature changes.
+
+In practice, frameworks implement this with cross-entropy style losses between softened probabilities, which is equivalent up to a constant. For language models, the vocabulary may contain tens of thousands of tokens, so storing full teacher distributions for every position is expensive. Implementations therefore compute teacher outputs on the fly, keep only the top candidate tokens per position, or sample positions, trading a little fidelity for feasibility. The principle survives these engineering compromises: the student learns from the shape of the teacher's beliefs, not merely from final answers.
+
+```python
+# Simplified distillation step for a classification student
+import torch
+import torch.nn.functional as F
+
+temperature = 3.0
+alpha = 0.8  # weight on the distillation loss
+
+with torch.no_grad():
+    teacher_logits = teacher(inputs)
+student_logits = student(inputs)
+
+soft_teacher = F.softmax(teacher_logits / temperature, dim=-1)
+soft_student = F.log_softmax(student_logits / temperature, dim=-1)
+
+distill_loss = F.kl_div(
+    soft_student, soft_teacher, reduction="batchmean"
+) * (temperature ** 2)
+hard_loss = F.cross_entropy(student_logits, labels)
+
+loss = alpha * distill_loss + (1 - alpha) * hard_loss
+loss.backward()
+```
+
+## Response, feature, and relation distillation
+
+Matching final outputs is called response-based distillation, and it is the simplest and most widely used form. It requires no access to the teacher's internals, only its predictions, which makes it usable even when the teacher is a black box behind an API, subject to the terms governing such use. Its weakness is that final outputs are a thin summary of what the teacher knows.
+
+Feature-based distillation goes deeper, training the student so that its internal representations resemble the teacher's at selected layers. Because student and teacher usually have different widths, a small learned projection maps student features into the teacher's space for comparison. This approach, with roots in work on training thin networks with hints from deeper ones, can transfer more of the teacher's internal structure and often helps when the student is much smaller. Attention maps, which show where a model focuses, can be distilled in the same spirit for vision and transformer models.
+
+Relation-based distillation matches relationships rather than values: how similar different examples' representations are to one another, or how instances cluster in the teacher's feature space. The student is encouraged to organise its own space with the same geometry. These methods are more complex to implement and tune, and response-based distillation remains the default starting point, but the deeper variants earn their keep when squeezing maximum quality from a small student is the priority.
+
+| Approach | What the student matches | Teacher access needed | Typical use |
+|---|---|---|---|
+| Response-based | Final output distribution | Predictions only | Default choice, black-box teachers |
+| Feature-based | Internal layer representations | Internal activations | Much smaller students, vision models |
+| Relation-based | Similarities between examples | Internal activations | Preserving feature-space structure |
+| Data distillation | Teacher outputs on synthetic inputs | Predictions, plus data generation | When real training data is scarce |
+
+## Self-distillation and born-again networks
+
+Distillation does not require the teacher to be bigger. In self-distillation, a model teaches a fresh copy of itself, or its own earlier layers teach later ones, or an ensemble of models is distilled into a single model of the same size. The surprising finding, documented in work on born-again neural networks, is that the student can match or even exceed the teacher, because soft labels act as a powerful regulariser and the retraining process effectively refines the solution.
+
+## Data distillation and synthetic training data
+
+Sometimes the bottleneck is not model size but training data. Data distillation uses the teacher to label large quantities of unlabelled or synthetically generated inputs, creating a training set far bigger than the original labelled one. The student then learns from teacher labels on data that covers the input space more thoroughly, including regions where no human labels exist. Transfer-set methods from early distillation research already exploited this: unlabelled data, labelled by the teacher, carried knowledge into the student.
+
+Modern language model practice extends the idea to generating the inputs themselves. A strong teacher can produce explanations, reasoning traces, code solutions, and dialogue that become training material for a smaller student, a pattern behind many compact open models that punch above their weight. Quality control is essential, because synthetic data can amplify the teacher's habits and errors, and filtering, deduplication, and mixing with genuine human data usually determine whether the result is excellent or merely fluent. Licensing and terms of service also matter when the teacher is a commercial system, and responsible projects check them before building on generated output.
+
+<Callout title="Distillation transfers behaviour, not understanding" tone="green">
+A student learns to reproduce the teacher's outputs on the kind of inputs it was shown. Outside that distribution it may fail in ways the teacher would not, so the choice and coverage of distillation data quietly define what the student actually knows.
+</Callout>
+
+## Distillation versus fine-tuning and quantization
+
+These three techniques are often mentioned together but do different jobs. Fine-tuning continues training an existing model on task-specific data, changing what the model is good at while keeping its size. Distillation trains a different, usually smaller model to imitate a teacher, changing the size while trying to preserve behaviour. A common pipeline uses both: fine-tune a large model for a task, then distil it into a small specialist for deployment.
+
+Quantization keeps the same model architecture but stores its weights, and sometimes its activations, at lower numerical precision, shrinking memory and speeding arithmetic. It is complementary to distillation rather than competing: a distilled student can also be quantized, and the combination is standard for on-device deployment. Pruning, which removes weights or whole structures, is another neighbour, and pruned models are often fine-tuned or distilled afterwards to recover accuracy. Choosing among these tools starts with identifying the constraint: if the model is too big, distil or prune; if it is big but must stay identical, quantize; if it is the wrong speciality, fine-tune.
+
+## Limits: the gap, inherited bias, and capacity
+
+Distillation narrows the gap between teacher and student but rarely closes it, and the gap widens as the student shrinks. There is a capacity floor below which the student simply cannot represent the teacher's function, and pushing past it yields a model that is small, fast, and noticeably worse. Honest evaluation on held-out data that resembles real deployment, not just the distillation set, is how teams find that floor.
+
+Students also inherit the teacher's flaws. Biases in the teacher's outputs, systematic errors, and blind spots transfer along with the knowledge, sometimes amplified because the student fits the teacher's quirks more single-mindedly than the truth. If the teacher was trained on data with demographic skew or historical inequities, the student will reproduce the resulting behaviour, and distillation provides no cleansing step. Auditing the student with the same rigour as the teacher is therefore not optional, particularly in sensitive applications.
+
+## Where distilled models shine: edge and high-volume serving
+
+The clearest wins are at the edge. Phones, browsers, cameras, vehicles, and industrial sensors all benefit from models that run locally with low latency, work offline, and keep data on the device for privacy. Distilled vision models classify and detect in real time on modest hardware, distilled speech models transcribe without a network round trip, and distilled language models handle autocomplete, summarisation, and classification where a full-size model would be absurd.
+
+High-volume serving is the other natural home. When a service answers millions of similar requests, replacing a large general model with a distilled specialist for the common case, and escalating only hard cases to the teacher, can cut costs dramatically while keeping quality where it matters. This tiered pattern, small model first with a confident fallback, is increasingly the architecture of production AI systems rather than a single model doing everything.
+
+<Callout title="Combine distillation with quantization for deployment" tone="amber">
+Distillation shrinks the architecture and quantization shrinks the numbers inside it. Used together, with careful evaluation after each step, they routinely deliver models that run on hardware the original teacher could never fit on.
+</Callout>
+
+## A practical distillation workflow
+
+Train with a combined loss, tuning temperature and the balance between soft and hard targets on validation data. Compare the student against both the teacher and a same-size model trained conventionally, because distillation should beat the latter clearly to justify itself. Then quantize if needed, re-evaluate, and audit for bias and failure modes before shipping. Finally, monitor the student in production and refresh the distillation when the teacher improves or the input distribution drifts, treating the student as a maintained product rather than a one-off artefact.
+
+## Frequently asked questions
+
+### How much accuracy does a distilled student usually retain?
+
+It depends on the size ratio and the task, but retaining most of the teacher's accuracy at a fraction of the size is common when the task is well defined and distillation data covers it well. Broad general capability is harder to compress than a narrow speciality, so expectations should be set by evaluation on representative data rather than by headline claims.
+
+### Why does temperature help if the student runs without it later?
+
+Raised temperature during training exposes the relative probabilities among non-winning answers, which carry the dark knowledge about similarity between classes or tokens. The student internalises that structure into its weights, and at deployment it produces ordinary sharp predictions informed by the richer training signal.
+
+### Can distillation work when I only have API access to the teacher?
+
+Response-based and data distillation need only teacher outputs, so they are technically feasible with API access. Whether they are permitted depends on the provider's terms, which sometimes restrict using outputs to train competing models. Check the terms before building a product on distilled output from a commercial teacher.
+
+### Is distillation the same as fine-tuning a smaller model?
+
+No. Fine-tuning trains a model on task labels, while distillation trains it on a teacher's softened output distributions, usually combined with some hard labels. The soft targets are the distinguishing ingredient, and they typically let a small model reach quality that hard-label training alone does not.
+
+### Does the student inherit the teacher's biases?
+
+Yes, to a large extent. The student is trained to reproduce the teacher's behaviour, including systematic errors and biases present in its outputs. Distillation data choices can soften or sharpen particular behaviours, but the student needs its own bias and safety evaluation before deployment.
+
+## Try these free tools
+
+Working with distilled models often means extracting text for training data and measuring how compact outputs remain readable, and these free MeridianParagon tools support that surrounding work:
+
+- [Reading Time Calculator](https://meridianparagon.com/reading-time-calculator) — estimate how long generated or summarised text takes to read at typical speeds.
+- [Image to Text](https://meridianparagon.com/image-to-text) — extract text from images when preparing document data for smaller models.
+- [Image Caption Generator](https://meridianparagon.com/image-caption-generator) — produce captions that can serve as training pairs for compact vision models.
+- [OCR PDF](https://meridianparagon.com/ocr-pdf) — turn scanned PDF pages into usable text for datasets and evaluation sets.
+- [Scientific Calculator](https://meridianparagon.com/scientific-calculator) — handle the exponentials and logarithms that appear in temperature and divergence calculations.
+
+Distillation endures because it captures something true about learning: a good teacher conveys far more than correct answers, and a student exposed to the teacher's uncertainty, similarities, and near misses learns faster and generalises better than one shown answers alone. Used with representative data, honest evaluation, and respect for its limits, it turns oversized capability into deployable form. The teacher remains the source of knowledge, but the student is what users actually meet, fast, local, and good enough in the places where good enough, delivered instantly, beats perfect delivered late.
