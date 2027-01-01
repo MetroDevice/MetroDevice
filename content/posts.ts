@@ -191,6 +191,14 @@ import HowEsimWorks from './posts/how-esim-works-embedded-sim-profiles.mdx';
 import HowHomomorphicEncryptionWorks from './posts/how-homomorphic-encryption-works-computing-on-encrypted-data.mdx';
 import HowStreamProcessingWorks from './posts/how-stream-processing-works-kafka-and-flink.mdx';
 import HowGenomeSequencingWorks from './posts/how-genome-sequencing-works-sequencing-by-synthesis.mdx';
+import HowCtScannersWork from './posts/how-ct-scanners-work-computed-tomography.mdx';
+import HowSlamWorks from './posts/how-slam-works-simultaneous-localization-and-mapping.mdx';
+import HowMixtureOfExpertsWorks from './posts/how-mixture-of-experts-works-moe-models.mdx';
+import HowPostQuantumCryptographyWorks from './posts/how-post-quantum-cryptography-works-ml-kem.mdx';
+import HowPackageManagersWork from './posts/how-package-managers-work-dependency-resolution.mdx';
+import HowObservabilityWorks from './posts/how-observability-works-logs-metrics-traces.mdx';
+import HowDataCentersWork from './posts/how-data-centers-work-power-cooling-and-pue.mdx';
+import HowEthernetSwitchesWork from './posts/how-ethernet-switches-work-mac-address-table.mdx';
 
 export type Category =
   | 'Artificial Intelligence'
@@ -1756,6 +1764,70 @@ export const posts: Post[] = [
     description: 'Flow cells, fluorescent bases, paired-end reads, Phred scores, alignment, variant calling and long-read sequencing compared.',
     category: 'Systems & Hardware', date: '2027-01-01', readTime: 14, author: AUTHOR,
     authorInitials: INITIALS, image: '/images/how-genome-sequencing-works-sequencing-by-synthesis.jpg', popular: 85, Content: HowGenomeSequencingWorks,
+  },
+  {
+    slug: 'how-ct-scanners-work-computed-tomography',
+    tags: ['CT scanner','computed tomography','Hounsfield units','medical imaging'],
+    title: 'How CT Scanners Work: X-Ray Gantry, Detectors, Hounsfield Units and Image Reconstruction Explained',
+    description: 'Rotating gantries, helical scanning, sinograms, filtered back projection, iterative reconstruction and radiation dose inside a CT scanner.',
+    category: 'Systems & Hardware', date: '2027-01-01', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-ct-scanners-work-computed-tomography.jpg', popular: 84, Content: HowCtScannersWork,
+  },
+  {
+    slug: 'how-slam-works-simultaneous-localization-and-mapping',
+    tags: ['SLAM','robotics','loop closure','pose graph'],
+    title: 'How SLAM Works: Simultaneous Localization and Mapping, Loop Closure and Robot Perception Explained',
+    description: 'Odometry drift, landmarks, EKF and graph SLAM, loop closure, visual and lidar SLAM: how robots map rooms while locating themselves.',
+    category: 'Artificial Intelligence', date: '2027-01-01', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-slam-works-simultaneous-localization-and-mapping.jpg', popular: 83, Content: HowSlamWorks,
+  },
+  {
+    slug: 'how-mixture-of-experts-works-moe-models',
+    tags: ['mixture of experts','MoE','sparse models','LLM routing'],
+    title: 'How Mixture of Experts Works: Sparse MoE Models, Routing, Expert Parallelism and Why LLMs Scale Cheaper',
+    description: 'Top-k routing, load balancing, expert collapse, capacity factor and expert parallelism in sparse mixture-of-experts language models.',
+    category: 'Artificial Intelligence', date: '2027-01-01', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-mixture-of-experts-works-moe-models.jpg', popular: 82, Content: HowMixtureOfExpertsWorks,
+  },
+  {
+    slug: 'how-post-quantum-cryptography-works-ml-kem',
+    tags: ['post-quantum cryptography','ML-KEM','lattices','hybrid TLS'],
+    title: 'How Post-Quantum Cryptography Works: ML-KEM, Lattice Problems, Hybrid TLS and Harvest-Now-Decrypt-Later Explained',
+    description: 'Shor and Grover, NIST ML-KEM and ML-DSA, lattice problems, hybrid TLS key exchange and migrating before quantum computers arrive.',
+    category: 'Cybersecurity', date: '2027-01-01', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-post-quantum-cryptography-works-ml-kem.jpg', popular: 81, Content: HowPostQuantumCryptographyWorks,
+  },
+  {
+    slug: 'how-package-managers-work-dependency-resolution',
+    tags: ['package managers','dependency resolution','lockfiles','semantic versioning'],
+    title: 'How Package Managers Work: Dependency Resolution, Lockfiles, Semantic Versioning and Supply-Chain Security Explained',
+    description: 'Registries, semver ranges, PubGrub solving, diamond dependencies, lockfiles, content-addressable stores and supply-chain attacks.',
+    category: 'Programming', date: '2027-01-01', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-package-managers-work-dependency-resolution.jpg', popular: 80, Content: HowPackageManagersWork,
+  },
+  {
+    slug: 'how-observability-works-logs-metrics-traces',
+    tags: ['observability','OpenTelemetry','distributed tracing','SLO'],
+    title: 'How Observability Works: Logs, Metrics, Traces, OpenTelemetry and Debugging Distributed Systems Explained',
+    description: 'Structured logs, RED and USE metrics, trace spans and sampling, OpenTelemetry pipelines, SLOs and alerting without the noise.',
+    category: 'Web Development', date: '2027-01-01', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-observability-works-logs-metrics-traces.jpg', popular: 79, Content: HowObservabilityWorks,
+  },
+  {
+    slug: 'how-data-centers-work-power-cooling-and-pue',
+    tags: ['data centers','PUE','cooling','UPS redundancy'],
+    title: 'How Data Centers Work: Power, Cooling, PUE, Redundancy Tiers and the Buildings Behind the Cloud Explained',
+    description: 'Utility, UPS and generator power chains, N+1 redundancy, hot-aisle containment, liquid cooling, PUE and AI-era rack density.',
+    category: 'Systems & Hardware', date: '2027-01-01', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-data-centers-work-power-cooling-and-pue.jpg', popular: 78, Content: HowDataCentersWork,
+  },
+  {
+    slug: 'how-ethernet-switches-work-mac-address-table',
+    tags: ['Ethernet switch','MAC address table','VLAN','spanning tree'],
+    title: 'How Ethernet Switches Work: MAC Address Tables, VLANs, Spanning Tree and Full-Duplex Forwarding Explained',
+    description: 'MAC learning, flooding and forwarding, CAM tables, VLAN trunking, spanning tree, link aggregation and Layer 2 vs Layer 3.',
+    category: 'Web Development', date: '2027-01-01', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-ethernet-switches-work-mac-address-table.jpg', popular: 77, Content: HowEthernetSwitchesWork,
   },
 ];
 
