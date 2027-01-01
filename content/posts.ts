@@ -183,6 +183,14 @@ import HowDataWarehousesWork from './posts/how-data-warehouses-work-columnar-sto
 import HowAudioCodecsWork from './posts/how-audio-codecs-work-mp3-aac-opus.mdx';
 import HowMatchingEnginesWork from './posts/how-stock-exchange-matching-engines-work.mdx';
 import HowBrainComputerInterfacesWork from './posts/how-brain-computer-interfaces-work.mdx';
+import HowWebRtcWorks from './posts/how-webrtc-works-peer-to-peer-video-calls.mdx';
+import HowNvmeWorks from './posts/how-nvme-works-pcie-ssd-protocol.mdx';
+import HowWebGpuWorks from './posts/how-webgpu-works-graphics-and-compute-in-the-browser.mdx';
+import HowKalmanFiltersWork from './posts/how-kalman-filters-work-sensor-fusion.mdx';
+import HowEsimWorks from './posts/how-esim-works-embedded-sim-profiles.mdx';
+import HowHomomorphicEncryptionWorks from './posts/how-homomorphic-encryption-works-computing-on-encrypted-data.mdx';
+import HowStreamProcessingWorks from './posts/how-stream-processing-works-kafka-and-flink.mdx';
+import HowGenomeSequencingWorks from './posts/how-genome-sequencing-works-sequencing-by-synthesis.mdx';
 
 export type Category =
   | 'Artificial Intelligence'
@@ -1684,6 +1692,70 @@ export const posts: Post[] = [
     description: 'EEG, ECoG and intracortical arrays, signal chains and machine learning decoders: turning neural activity into cursor movement and speech.',
     category: 'Artificial Intelligence', date: '2027-01-01', readTime: 14, author: AUTHOR,
     authorInitials: INITIALS, image: '/images/how-brain-computer-interfaces-work.jpg', popular: 94, Content: HowBrainComputerInterfacesWork,
+  },
+  {
+    slug: 'how-webrtc-works-peer-to-peer-video-calls',
+    tags: ['WebRTC','video calls','ICE','peer-to-peer'],
+    title: 'How WebRTC Works: Peer-to-Peer Video Calls, ICE, STUN/TURN, DTLS-SRTP and Signaling Explained',
+    description: 'SDP offer/answer, ICE candidates, NAT traversal, DTLS-SRTP encryption, codecs, simulcast and SFU scaling for browser video calls.',
+    category: 'Web Development', date: '2027-01-01', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-webrtc-works-peer-to-peer-video-calls.jpg', popular: 93, Content: HowWebRtcWorks,
+  },
+  {
+    slug: 'how-nvme-works-pcie-ssd-protocol',
+    tags: ['NVMe','PCIe','SSD','storage'],
+    title: 'How NVMe Works: PCIe Lanes, Queues, Submission/Completion Rings and Why NVMe SSDs Are So Fast',
+    description: 'PCIe lanes, 64K queue pairs, doorbell registers, MSI-X interrupts, TRIM and thermal throttling inside the NVMe storage protocol.',
+    category: 'Systems & Hardware', date: '2027-01-01', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-nvme-works-pcie-ssd-protocol.jpg', popular: 91, Content: HowNvmeWorks,
+  },
+  {
+    slug: 'how-webgpu-works-graphics-and-compute-in-the-browser',
+    tags: ['WebGPU','WGSL','GPU compute','browser graphics'],
+    title: 'How WebGPU Works: GPU Graphics and Compute in the Browser, WGSL Shaders, Pipelines and Buffers Explained',
+    description: 'Adapters, devices, WGSL shaders, render and compute pipelines, bind groups and validation bringing modern GPU access to the web.',
+    category: 'Web Development', date: '2027-01-01', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-webgpu-works-graphics-and-compute-in-the-browser.jpg', popular: 90, Content: HowWebGpuWorks,
+  },
+  {
+    slug: 'how-kalman-filters-work-sensor-fusion',
+    tags: ['Kalman filter','sensor fusion','GPS','IMU'],
+    title: 'How Kalman Filters Work: Prediction, Update, Covariance and Sensor Fusion Explained',
+    description: 'State vectors, covariance, Kalman gain, process and measurement noise, and GPS+IMU fusion for tracking moving systems.',
+    category: 'Artificial Intelligence', date: '2027-01-01', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-kalman-filters-work-sensor-fusion.jpg', popular: 88, Content: HowKalmanFiltersWork,
+  },
+  {
+    slug: 'how-esim-works-embedded-sim-profiles',
+    tags: ['eSIM','eUICC','mobile networks','remote provisioning'],
+    title: 'How eSIM Works: Embedded SIM Profiles, Remote Provisioning, QR Activation and Carrier Switching Explained',
+    description: 'eUICC chips, SM-DP+ provisioning, QR activation codes, multiple profiles, travel eSIMs and carrier switching without a plastic SIM.',
+    category: 'Systems & Hardware', date: '2027-01-01', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-esim-works-embedded-sim-profiles.jpg', popular: 89, Content: HowEsimWorks,
+  },
+  {
+    slug: 'how-homomorphic-encryption-works-computing-on-encrypted-data',
+    tags: ['homomorphic encryption','privacy','CKKS','cryptography'],
+    title: 'How Homomorphic Encryption Works: Computing on Encrypted Data, Noise Budgets, Bootstrapping and Real-World Limits',
+    description: 'Lattice schemes CKKS, BFV and TFHE, noise growth, bootstrapping, packing and where encrypted computation is practical today.',
+    category: 'Cybersecurity', date: '2027-01-01', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-homomorphic-encryption-works-computing-on-encrypted-data.jpg', popular: 87, Content: HowHomomorphicEncryptionWorks,
+  },
+  {
+    slug: 'how-stream-processing-works-kafka-and-flink',
+    tags: ['stream processing','Kafka','Flink','event time'],
+    title: 'How Stream Processing Works: Event Time, Watermarks, Windows, State and Exactly-Once in Kafka and Flink',
+    description: 'Event time, watermarks, windows, stateful operators, checkpointing and honest exactly-once semantics in streaming systems.',
+    category: 'Data & Databases', date: '2027-01-01', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-stream-processing-works-kafka-and-flink.jpg', popular: 86, Content: HowStreamProcessingWorks,
+  },
+  {
+    slug: 'how-genome-sequencing-works-sequencing-by-synthesis',
+    tags: ['genome sequencing','DNA','bioinformatics','variant calling'],
+    title: 'How Genome Sequencing Works: Sequencing by Synthesis, Reads, Alignment, Variant Calling and Why Costs Collapsed',
+    description: 'Flow cells, fluorescent bases, paired-end reads, Phred scores, alignment, variant calling and long-read sequencing compared.',
+    category: 'Systems & Hardware', date: '2027-01-01', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-genome-sequencing-works-sequencing-by-synthesis.jpg', popular: 85, Content: HowGenomeSequencingWorks,
   },
 ];
 
