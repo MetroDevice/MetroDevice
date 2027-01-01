@@ -199,6 +199,14 @@ import HowPackageManagersWork from './posts/how-package-managers-work-dependency
 import HowObservabilityWorks from './posts/how-observability-works-logs-metrics-traces.mdx';
 import HowDataCentersWork from './posts/how-data-centers-work-power-cooling-and-pue.mdx';
 import HowEthernetSwitchesWork from './posts/how-ethernet-switches-work-mac-address-table.mdx';
+import HowHashTablesWork from './posts/how-hash-tables-work-collisions-and-resizing.mdx';
+import HowSubmarineCablesWork from './posts/how-submarine-cables-work-undersea-internet.mdx';
+import HowQueryPlannersWork from './posts/how-database-query-planners-work-cost-based-optimization.mdx';
+import HowModelDistillationWorks from './posts/how-ai-model-distillation-works-teacher-student.mdx';
+import HowTimeSynchronizationWorks from './posts/how-time-synchronization-works-ntp-and-atomic-clocks.mdx';
+import HowHapticFeedbackWorks from './posts/how-haptic-feedback-works-linear-resonant-actuators.mdx';
+import HowDigitalWatermarksWork from './posts/how-digital-watermarks-work-steganography-and-provenance.mdx';
+import HowScreenReadersWork from './posts/how-screen-readers-work-accessibility-tree.mdx';
 
 export type Category =
   | 'Artificial Intelligence'
@@ -1828,6 +1836,70 @@ export const posts: Post[] = [
     description: 'MAC learning, flooding and forwarding, CAM tables, VLAN trunking, spanning tree, link aggregation and Layer 2 vs Layer 3.',
     category: 'Web Development', date: '2027-01-01', readTime: 14, author: AUTHOR,
     authorInitials: INITIALS, image: '/images/how-ethernet-switches-work-mac-address-table.jpg', popular: 77, Content: HowEthernetSwitchesWork,
+  },
+  {
+    slug: 'how-hash-tables-work-collisions-and-resizing',
+    tags: ['hash table','collisions','load factor','data structures'],
+    title: 'How Hash Tables Work: Hash Functions, Collisions, Load Factor and Resizing Explained',
+    description: 'Buckets, chaining vs open addressing, Robin Hood hashing, load factor, rehashing, hash flooding and how Python, Java and Go maps really work.',
+    category: 'Programming', date: '2027-01-02', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-hash-tables-work-collisions-and-resizing.jpg', popular: 84, Content: HowHashTablesWork,
+  },
+  {
+    slug: 'how-submarine-cables-work-undersea-internet',
+    tags: ['submarine cables','undersea fiber','repeaters','internet infrastructure'],
+    title: 'How Submarine Cables Work: Undersea Fiber, Repeaters, Landing Stations and Why 99% of Intercontinental Traffic Goes Underwater',
+    description: 'Armored undersea fiber, optical repeaters, WDM, landing stations, cable ships, repair operations and the physics of intercontinental latency.',
+    category: 'Systems & Hardware', date: '2027-01-02', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-submarine-cables-work-undersea-internet.jpg', popular: 83, Content: HowSubmarineCablesWork,
+  },
+  {
+    slug: 'how-database-query-planners-work-cost-based-optimization',
+    tags: ['query planner','cost-based optimization','EXPLAIN','join order'],
+    title: 'How Database Query Planners Work: Cost-Based Optimization, Statistics, Join Order and EXPLAIN Plans Explained',
+    description: 'Statistics, selectivity, scan choices, join algorithms, join-order search and reading EXPLAIN ANALYZE to fix slow queries.',
+    category: 'Data & Databases', date: '2027-01-02', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-database-query-planners-work-cost-based-optimization.jpg', popular: 82, Content: HowQueryPlannersWork,
+  },
+  {
+    slug: 'how-ai-model-distillation-works-teacher-student',
+    tags: ['model distillation','teacher student','soft labels','small models'],
+    title: 'How AI Model Distillation Works: Teacher-Student Training, Soft Labels, Temperature and Smaller Faster Models Explained',
+    description: 'Dark knowledge, temperature-scaled soft targets, KL divergence, feature distillation, synthetic data and the limits of student models.',
+    category: 'Artificial Intelligence', date: '2027-01-02', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-ai-model-distillation-works-teacher-student.jpg', popular: 81, Content: HowModelDistillationWorks,
+  },
+  {
+    slug: 'how-time-synchronization-works-ntp-and-atomic-clocks',
+    tags: ['NTP','atomic clocks','time synchronization','leap seconds'],
+    title: 'How Time Synchronization Works: NTP, Atomic Clocks, Leap Seconds and Why Computers Disagree About Now',
+    description: 'Quartz drift, NTP strata and offset math, PTP, GPS time, TAI vs UTC, leap-second smearing and clock-skew failures.',
+    category: 'Systems & Hardware', date: '2027-01-02', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-time-synchronization-works-ntp-and-atomic-clocks.jpg', popular: 80, Content: HowTimeSynchronizationWorks,
+  },
+  {
+    slug: 'how-haptic-feedback-works-linear-resonant-actuators',
+    tags: ['haptic feedback','LRA','Taptic Engine','touch'],
+    title: 'How Haptic Feedback Works: Linear Resonant Actuators, Piezo Motors and the Illusion of Touch on Glass',
+    description: 'ERM vs LRA vs piezo actuators, resonant frequency, haptic waveforms, game-controller triggers and ultrasonic friction displays.',
+    category: 'Systems & Hardware', date: '2027-01-02', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-haptic-feedback-works-linear-resonant-actuators.jpg', popular: 79, Content: HowHapticFeedbackWorks,
+  },
+  {
+    slug: 'how-digital-watermarks-work-steganography-and-provenance',
+    tags: ['digital watermark','steganography','C2PA','content provenance'],
+    title: 'How Digital Watermarks Work: Steganography, Invisible Fingerprints, C2PA Provenance and Tracing Leaks Explained',
+    description: 'LSB steganography, frequency-domain embedding, per-user fingerprinting, AI watermarking, C2PA credentials and removal attacks.',
+    category: 'Cybersecurity', date: '2027-01-02', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-digital-watermarks-work-steganography-and-provenance.jpg', popular: 78, Content: HowDigitalWatermarksWork,
+  },
+  {
+    slug: 'how-screen-readers-work-accessibility-tree',
+    tags: ['screen readers','accessibility tree','ARIA','semantic HTML'],
+    title: 'How Screen Readers Work: The Accessibility Tree, Semantic HTML, ARIA and Navigating the Web by Ear',
+    description: 'Roles, names and states, browse vs focus mode, landmarks, live regions, braille displays and the developer mistakes that break access.',
+    category: 'Web Development', date: '2027-01-02', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-screen-readers-work-accessibility-tree.jpg', popular: 77, Content: HowScreenReadersWork,
   },
 ];
 
