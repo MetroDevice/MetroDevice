@@ -1,0 +1,174 @@
+import { Callout } from '@/components/Callout';
+
+For more than a decade, WebGL was the way web pages talked to the graphics processing unit, and it did remarkable things: interactive maps, 3D product viewers, data visualizations, and full games running in a browser tab. Yet WebGL is built on OpenGL ES, an API designed for an earlier generation of hardware, and its state-machine style forces drivers to do a great deal of guessing and checking behind the scenes. Modern GPUs are massively parallel processors that can do far more than draw triangles, but WebGL gives developers almost no access to general-purpose compute, and its implicit global state makes large applications hard to reason about and hard to optimize. WebGPU is the successor designed to fix those problems. It is a modern, explicit, low-level graphics and compute API for the web, modeled on the ideas behind Vulkan, Metal, and Direct3D 12, with its own shader language called WGSL, first-class compute shaders, and a design that lets browsers validate work efficiently without trusting the page. This guide explains how WebGPU works from first principles: adapters, devices, and queues, WGSL shaders, render and compute pipelines, bind groups, buffers and textures, command encoders, validation and synchronization, what compute shaders unlock for machine learning and image processing, how to fall back gracefully, and how the security model keeps all of this safe inside a browser tab.
+
+![Illustration of a browser window connected to a GPU chip, with parallel shader cores processing graphics triangles and compute work side by side](/images/how-webgpu-works-graphics-and-compute-in-the-browser.jpg)
+
+## Why WebGL reached its limits
+
+WebGL inherited the OpenGL model: a single global state machine where you bind objects, set flags, and issue draw calls that depend on everything you set before. That design was reasonable when GPUs were fixed-function and drivers were expected to smooth over differences between vendors. On modern hardware it creates three problems. First, the driver cannot know what you intend to do next, so it must validate state at draw time, often on the CPU, which adds overhead exactly where games and visualizations can least afford it. Second, many concepts that modern GPUs expose natively, such as compute shaders, storage buffers, and explicit synchronization between passes, are either missing in WebGL or available only through extensions with uneven support. WebGL 2 added useful features like transform feedback and uniform buffer objects, but general compute never arrived. Third, the shading language, GLSL ES, carries decades of legacy, and compiling it safely across vendors required browsers to insert a translation and validation layer that could behave subtly differently from one platform to another.
+
+| Aspect | WebGL | WebGPU |
+| --- | --- | --- |
+| Design model | Global state machine, implicit | Explicit objects, pipelines, command buffers |
+| Shader language | GLSL ES | WGSL |
+| Compute shaders | Not available | First-class |
+| Validation timing | Mostly at draw time | At object creation and encoding time |
+| Synchronization | Largely implicit | Explicit through command ordering and barriers handled by the implementation |
+| Error handling | Synchronous error flags | Asynchronous error scopes and device loss events |
+
+## Adapters, devices, and queues
+
+A WebGPU program begins by asking the browser for an adapter, which represents a physical GPU (or a software implementation) together with its capabilities and limits. Calling `navigator.gpu.requestAdapter()` returns a promise; you can hint whether you prefer a high-performance discrete GPU or a low-power integrated one, which matters on laptops with two GPUs. From the adapter you request a device with `adapter.requestDevice()`, optionally asking for specific features and higher limits than the defaults. The device is your main handle: it creates buffers, textures, shader modules, pipelines, and command encoders. Each device also has a queue, `device.queue`, which is the single ordered channel through which finished command buffers are submitted for execution and through which you can write data into buffers and textures.
+
+This split between adapter and device is deliberate. The adapter describes what the hardware can do; the device is a logical connection with the subset of features you negotiated. If the GPU is reset by the operating system, or the tab uses too much memory, the device can be lost, and the API surfaces this through `device.lost`, a promise that resolves with a reason. Well-written WebGPU code treats device loss as a recoverable event: recreate the device and rebuild resources, rather than assuming the GPU lasts forever.
+
+<Callout title="Feature detection, not browser detection" tone="blue">
+WebGPU support varies by browser, operating system, and hardware, and it continues to expand. Always check for `navigator.gpu`, handle a null adapter, and query adapter features and limits at runtime instead of assuming a particular browser or version. A page that degrades gracefully will keep working as support spreads.
+</Callout>
+
+## WGSL: a shader language designed for the web
+
+Shaders in WebGPU are written in WGSL, the WebGPU Shading Language. WGSL looks a little like Rust: variables are declared with `var` and `let`, types are explicit, functions use `fn`, and entry points are marked with attributes such as `@vertex`, `@fragment`, and `@compute`. Unlike GLSL, WGSL was designed from scratch for safety and portability. It has no implicit conversions that surprise you, array accesses are bounds-checked in the sense that out-of-bounds behavior is defined rather than undefined, and pointers are restricted to well-defined address spaces such as `uniform`, `storage`, `workgroup`, and `private`. That strictness is what allows a browser to accept shader code from an untrusted web page and compile it to Vulkan SPIR-V, Metal Shading Language, or Direct3D HLSL underneath, with predictable behavior on every platform.
+
+Here is a small fragment of WGSL: a vertex shader that passes through positions, and a compute shader that doubles every value in a storage buffer.
+
+```wgsl
+struct VertexOut {
+  @builtin(position) position: vec4<f32>,
+  @location(0) color: vec3<f32>,
+};
+
+@vertex
+fn vertex_main(@location(0) pos: vec2<f32>,
+               @location(1) color: vec3<f32>) -> VertexOut {
+  var out: VertexOut;
+  out.position = vec4<f32>(pos, 0.0, 1.0);
+  out.color = color;
+  return out;
+}
+
+@group(0) @binding(0) var<storage, read_write> data: array<f32>;
+
+@compute @workgroup_size(64)
+fn compute_main(@builtin(global_invocation_id) id: vec3<u32>) {
+  let i = id.x;
+  if (i < arrayLength(&data)) {
+    data[i] = data[i] * 2.0;
+  }
+}
+```
+
+## Pipelines: describing the whole job up front
+
+In WebGPU, a pipeline is an immutable object that bundles everything needed to execute a stage of work. A render pipeline combines a vertex shader, a fragment shader, the layout of vertex buffers, primitive topology (triangles, lines, points), depth and stencil state, blending, and the format of the render targets. A compute pipeline is simpler: a compute shader plus its bind group layout. Creating a pipeline is where most validation happens, and it can be done asynchronously with `createRenderPipelineAsync` so shader compilation does not block the main thread.
+
+## Bind groups, buffers, and textures
+
+Data reaches shaders through bind groups: immutable collections of resources, such as uniform buffers, storage buffers, sampled textures, and samplers, that match the layout a pipeline declares. You create a bind group from a layout and a list of entries, then set it on a pass encoder with an index. Grouping resources this way lets the implementation prepare descriptor sets in advance, and it encourages a natural organization: one bind group for per-frame data like camera matrices, one for per-material data like textures, and one for per-object data.
+
+Buffers are blocks of GPU memory created with a size and usage flags that declare how they will be used: `VERTEX`, `INDEX`, `UNIFORM`, `STORAGE`, `COPY_SRC`, `COPY_DST`, and others. Usage flags are not decoration; they let the implementation place memory appropriately and enforce that a buffer meant only for uniforms is not written by a compute shader. Textures are images with dimensions, a format such as `rgba8unorm` or `depth24plus`, mip levels, and usage flags for sampling, rendering, or storage. A texture view selects a part of a texture, for example one mip level or one array layer, to use as a render target or shader input. The canvas itself participates through a special texture obtained from the WebGPU canvas context each frame, configured with the preferred format for the display.
+
+<Callout title="Usage flags are a contract" tone="orange">
+Declaring the smallest set of usage flags you actually need is both a performance hint and a safety feature. If you later need a buffer for a new purpose, create a new buffer or plan the flags in advance; trying to use a resource outside its declared usage produces a validation error rather than undefined behavior.
+</Callout>
+
+## Command encoders: recording work, then submitting it
+
+WebGPU separates recording work from executing it. You create a command encoder from the device, begin render or compute passes on it, record draw and dispatch commands, finish the encoder into a command buffer, and submit that buffer to the queue. Nothing runs on the GPU until submission, and submitted command buffers execute in order. This model mirrors modern native APIs and has several benefits: encoding can happen ahead of time, validation can check the whole sequence before anything executes, and the browser can hand the finished buffer to the GPU process efficiently.
+
+A render pass describes its color and depth attachments, how to load and store them, and then records draws: set a pipeline, set bind groups, set vertex and index buffers, and call `draw` or `drawIndexed`. A compute pass records dispatches: set a compute pipeline and bind groups, then call `dispatchWorkgroups(x, y, z)` to launch a three-dimensional grid of workgroups, each containing the number of invocations declared by `@workgroup_size` in the shader. Between passes, the implementation inserts the necessary memory barriers so that, for example, a compute shader that writes a texture finishes before a render pass samples it. You express intent through ordering; the implementation handles the low-level synchronization that native APIs would make you spell out.
+
+```js
+const adapter = await navigator.gpu?.requestAdapter();
+if (!adapter) throw new Error("WebGPU is not available");
+const device = await adapter.requestDevice();
+
+const values = new Float32Array([1, 2, 3, 4, 5, 6, 7, 8]);
+const buffer = device.createBuffer({
+  size: values.byteLength,
+  usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC |
+         GPUBufferUsage.COPY_DST,
+});
+device.queue.writeBuffer(buffer, 0, values);
+
+const module = device.createShaderModule({ code: computeShaderWGSL });
+const pipeline = device.createComputePipeline({
+  layout: "auto",
+  compute: { module, entryPoint: "compute_main" },
+});
+const bindGroup = device.createBindGroup({
+  layout: pipeline.getBindGroupLayout(0),
+  entries: [{ binding: 0, resource: { buffer } }],
+});
+
+const encoder = device.createCommandEncoder();
+const pass = encoder.beginComputePass();
+pass.setPipeline(pipeline);
+pass.setBindGroup(0, bindGroup);
+pass.dispatchWorkgroups(Math.ceil(values.length / 64));
+pass.end();
+device.queue.submit([encoder.finish()]);
+```
+
+Reading results back requires copying to a buffer with `MAP_READ` usage and awaiting `mapAsync`, which is deliberately asynchronous: the CPU never blocks waiting for the GPU, it is notified when data is ready. This is a recurring theme. WebGPU APIs that could stall are promise-based, so a busy GPU slows down results, not the page's responsiveness.
+
+## Validation and explicit synchronization
+
+Because WebGPU is explicit, it can also be strict. Creating objects with inconsistent parameters, binding resources that do not match a layout, or recording commands that violate usage rules generates validation errors. These are reported asynchronously through error scopes (`device.pushErrorScope` and `popErrorScope`) and an `uncapturederror` event, rather than throwing synchronously and breaking the recording flow. During development, checking error scopes around pipeline creation and submission turns mysterious blank canvases into readable messages. Synchronization is explicit in structure: command buffers and the passes inside them execute in submission order, usage rules prevent conflicting simultaneous access within a pass, and the implementation inserts memory barriers between passes so data written by one pass is visible to the next.
+
+<Callout title="Think in passes" tone="green">
+Structure each frame as a sequence of passes with clear inputs and outputs: update simulation in a compute pass, render the scene, then apply post-processing. Ordering passes correctly is how you synchronize in WebGPU, and it makes dependencies easy to see and debug.
+</Callout>
+
+## Compute shaders: the GPU as a general processor
+
+The most consequential addition over WebGL is compute. A compute shader is a program that runs over a grid of invocations, reads and writes storage buffers and storage textures, and can share fast workgroup memory between invocations in the same workgroup. That is enough to implement a wide range of algorithms: image filters such as blur and edge detection, particle systems, cloth and fluid simulation, sorting and prefix sums, and the matrix multiplications at the heart of machine learning.
+
+For ML in the browser, WebGPU is a turning point. Libraries for in-browser inference can run transformer and diffusion model kernels on the GPU instead of the CPU, keeping data on the user's device, which is good for both latency and privacy. The same applies to media: video effects, background removal, and upscaling can run as compute passes at interactive rates. The pattern is always the same: upload data once, chain compute passes that transform buffers in place, and read back only the small final result, because copying data between CPU and GPU every step would erase the speed advantage.
+
+## Fallback, support, and graceful degradation
+
+WebGPU support has rolled out progressively across browsers and platforms, and it is not universal yet: some browsers, older operating systems, and certain hardware or driver combinations still lack it, and availability can differ between desktop and mobile. Treat support as a runtime question. Check `navigator.gpu`, request an adapter, and if either step fails, fall back to a WebGL renderer, a simpler 2D canvas visualization, or a clear message, depending on what your application needs. Many libraries now offer both backends behind one scene API, so application code stays the same and only the renderer changes.
+
+## Security: why browsers can offer this safely
+
+Handing web pages a low-level GPU API sounds dangerous, and the design takes that seriously. WGSL is memory-safe in the ways that matter: array accesses have defined out-of-bounds behavior, pointers cannot be forged, and shaders can only touch resources explicitly bound to them. Validation ensures a page cannot read another tab's textures, the browser's own UI, or arbitrary GPU memory. Work runs in a GPU process separated from the page, with watchdogs that can reset a hung GPU and surface device loss instead of freezing the machine. Timing side channels are constrained by making features such as precise timestamp queries opt-in and subject to browser policy. The overall approach is the same one that made WebGL acceptable, applied more rigorously: the page describes work in a checked, portable form, and the browser retains control over execution.
+
+<Callout title="Safety is a feature, not overhead" tone="purple">
+WebGPU's strict validation and safe shader language are what allow browsers to expose modern GPU power to any website. When you hit a validation error, read it as the system protecting portability and security, and fix the description of your work rather than looking for a way around the check.
+</Callout>
+
+## Frequently asked questions
+
+### Is WebGPU a replacement for WebGL?
+
+Yes, it is the successor API, though WebGL remains widely supported and appropriate for simpler 2D and 3D content. WebGPU adds compute shaders, explicit pipelines and bind groups, and a safer shader language. New demanding projects should consider WebGPU with a WebGL fallback; existing WebGL applications do not need to be rewritten unless they need compute or the performance headroom.
+
+### What is WGSL and why not keep GLSL?
+
+WGSL is WebGPU's shader language, designed for safety and portability across Vulkan, Metal, and Direct3D backends. It has explicit types, defined out-of-bounds behavior, and restricted pointers, which let browsers validate untrusted shader code reliably. GLSL's legacy and undefined behaviors made that much harder, so a clean language was chosen despite the learning cost.
+
+### What can compute shaders do that fragment shaders could not?
+
+Compute shaders can read and write arbitrary storage buffers, share workgroup memory, and launch over flexible grids unrelated to screen pixels. That enables machine learning inference, physics and particle simulation, image processing pipelines, sorting, and GPU-driven rendering. Fragment-shader tricks could imitate some of this through textures, but awkwardly and with strict limits.
+
+### How do I handle browsers without WebGPU?
+
+Feature-detect at runtime: check `navigator.gpu` and whether `requestAdapter()` returns an adapter. If WebGPU is unavailable, fall back to WebGL, a reduced 2D experience, or an explanatory message. Also handle device loss during a session by recreating the device and resources, since GPU resets can happen on any platform.
+
+### Is WebGPU safe to expose to arbitrary websites?
+
+The design assumes pages are untrusted. WGSL is memory-safe with defined bounds behavior, validation restricts shaders to explicitly bound resources, work runs in a separate GPU process with watchdogs, and sensitive features are opt-in. A page cannot read other tabs' data or arbitrary GPU memory through the API.
+
+## Try these free tools
+
+Building and debugging GPU graphics often means checking colors, contrast, and display quality before you ship. These free MeridianParagon tools run in your browser:
+
+- [Color Picker](https://meridianparagon.com/color-picker) — pick and convert exact colors for materials, lights, and UI overlays in your scene.
+- [Contrast Checker](https://meridianparagon.com/contrast-checker) — verify that text and interface colors stay readable over rendered backgrounds.
+- [Gradient Maker](https://meridianparagon.com/gradient-maker) — design smooth color gradients for skies, fog, and shader-driven effects.
+- [Placeholder Image Generator](https://meridianparagon.com/placeholder-image-generator) — create stand-in textures and layout images while real assets are in production.
+- [Dead Pixel Test](https://meridianparagon.com/dead-pixel-test) — check a display for dead or stuck pixels before blaming your renderer for artifacts.
+
+WebGPU brings the modern GPU into the browser under a safe, explicit API; learning its pipelines, bind groups, and compute passes is learning how web graphics will be built for years to come.

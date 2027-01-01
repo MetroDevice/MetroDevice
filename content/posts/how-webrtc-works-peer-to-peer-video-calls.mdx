@@ -1,0 +1,149 @@
+import { Callout } from '@/components/Callout';
+
+When you click a meeting link and your face appears on someone else's screen a second later, an enormous amount of engineering has happened quietly in between. Your browser has asked permission to use your camera and microphone, negotiated video and audio codecs with the other side, found a network path through home routers and firewalls that were never designed to accept incoming connections, agreed on encryption keys, and started sending a live stream that adapts every fraction of a second to the condition of the network. The technology that makes this possible in every modern browser, without plugins or installed software, is WebRTC — Web Real-Time Communication. It powers video meetings, browser-based phone calls, live support chats, screen sharing, multiplayer games, and file transfer between devices. This guide explains how WebRTC actually works — capture, SDP, signaling, ICE, STUN and TURN, DTLS-SRTP encryption, codecs, and group-call scaling — and why a call that works on one network can fail completely on another.
+
+![Diagram of two laptops exchanging encrypted video streams directly through NAT routers with help from STUN and TURN servers](/images/how-webrtc-works-peer-to-peer-video-calls.jpg)
+
+## What WebRTC is, and what it is not
+
+WebRTC is a set of browser APIs and underlying protocols, standardised by the W3C and the IETF, for real-time audio, video, and arbitrary data between peers. Three APIs do most of the work: `getUserMedia` captures camera and microphone tracks, `RTCPeerConnection` handles negotiation, network traversal, encryption, and transport, and `RTCDataChannel` sends arbitrary data over the same connection. Underneath is a stack of protocols: ICE for finding a path, DTLS for key exchange, SRTP for encrypted media, SCTP for data channels, and RTP/RTCP for carrying and monitoring media.
+
+Equally important is what WebRTC does not include: signaling. There is no standard way for two browsers to find each other and exchange connection descriptions; that is your application's job, usually over WebSocket or HTTPS. The separation is deliberate — a meeting app, a phone system, and a game have different ideas about rooms and identity, so WebRTC standardises the hard, reusable parts and leaves application logic to you.
+
+<Callout title="Peer-to-peer does not mean server-free" tone="blue">
+Even a pure two-person WebRTC call needs servers: a signaling server to exchange messages, usually a STUN server to discover public addresses, and sometimes a TURN relay when a direct path is impossible. The media itself flows directly between peers whenever the network allows it, which is where the latency and cost advantages come from.
+</Callout>
+
+## Capturing media with getUserMedia
+
+Every call starts with capture. Calling `navigator.mediaDevices.getUserMedia({ video: true, audio: true })` prompts the user for permission and returns a `MediaStream` containing one video track and one audio track. The constraints object lets you ask for more: a preferred resolution and frame rate, a specific camera via `deviceId`, or audio processing options such as echo cancellation, noise suppression, and automatic gain control. Constraints are expressed as wishes with `ideal` values or hard requirements with `min`, `max`, and `exact`, and the browser negotiates what the hardware can actually deliver.
+
+Those audio features solve a brutal problem: your microphone hears your loudspeakers. Without echo cancellation, the other person's voice would loop back delayed, making conversation nearly impossible; browser echo cancellation, noise suppression, and gain control are why laptop calls without headphones work at all. Screen sharing uses `getDisplayMedia`, returning a screen, window, or tab track that can replace the camera track in an existing connection.
+
+## Describing the call: SDP offer and answer
+
+Before media can flow, both sides must agree on what they are sending and receiving. WebRTC uses SDP, the Session Description Protocol, for this. One peer creates an *offer* — a text document listing its media sections (audio, video, data), the codecs it supports in preference order, encryption fingerprints, and network candidates — and sends it through the signaling channel. The other peer sets that as its remote description, creates an *answer* selecting compatible options, and sends it back. When both sides have applied each other's descriptions, the shape of the call is agreed.
+
+SDP structure is regular: a session section, then one `m=` section per media kind with attribute lines for codec payload types, `rtpmap` codec names, `fmtp` parameters, and ICE candidates, although candidates are usually trickled separately. In practice you rarely parse SDP by hand; you pass it between `createOffer`, `setLocalDescription`, and `setRemoteDescription`. Advanced cases like forcing a codec preference may rewrite SDP before applying it.
+
+## Signaling: the part you build yourself
+
+Signaling is the exchange of offers, answers, and ICE candidates, plus whatever call-control messages your application needs: join a room, ring, accept, reject, hang up, mute. Because it is not standardised, you choose the transport. WebSockets are the most common choice because they give a persistent, bidirectional channel with low latency, but plain HTTPS polling works for simple cases, and established telephony systems bridge WebRTC to SIP. The signaling server never sees the media; it is a post office for small JSON messages.
+
+```js
+// Minimal signaling flow between two browsers via a WebSocket
+const pc = new RTCPeerConnection({
+  iceServers: [{ urls: 'stun:stun.example.com:19302' }]
+});
+
+const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+stream.getTracks().forEach(track => pc.addTrack(track, stream));
+
+pc.onicecandidate = event => {
+  if (event.candidate) socket.send(JSON.stringify({ type: 'candidate', candidate: event.candidate }));
+};
+
+const offer = await pc.createOffer();
+await pc.setLocalDescription(offer);
+socket.send(JSON.stringify({ type: 'offer', sdp: pc.localDescription }));
+
+socket.onmessage = async event => {
+  const msg = JSON.parse(event.data);
+  if (msg.type === 'answer') await pc.setRemoteDescription(msg.sdp);
+  if (msg.type === 'candidate') await pc.addIceCandidate(msg.candidate);
+};
+```
+
+The answering side mirrors this, and both sides exchange ICE candidates as they are gathered — trickle ICE — so connection attempts begin before every candidate is known. Handling simultaneous offers (glare) and renegotiation when tracks change is where most application bugs live, which is why libraries exist to absorb the complexity; the underlying dance is always offer, answer, candidates.
+
+## Finding a path: ICE, STUN, TURN, and NAT
+
+The hardest problem in peer-to-peer communication is that most devices sit behind NAT, network address translation. Your laptop typically has a private address like 192.168.1.20, which is meaningless on the public internet, and your router rewrites outgoing packets to its own public address. Incoming packets that do not match an existing outgoing flow are dropped. Two laptops behind two routers therefore cannot simply send packets to each other; each needs to know the public address and port the other's router will use, and both routers need to see outgoing traffic first so they let replies back in.
+
+ICE — Interactive Connectivity Establishment — is the framework that solves this. Each peer gathers *candidates*: possible address-and-port combinations where it might be reachable. Host candidates are its local interface addresses. Server-reflexive candidates are its public address as seen from outside, discovered by asking a STUN server, which simply reports the address it observed. Relay candidates come from a TURN server, which allocates a public address and forwards traffic between the peers. The peers exchange candidates through signaling, then systematically test pairs of them with connectivity checks, nominating the best working pair — usually preferring direct host or reflexive paths and falling back to relay only when necessary.
+
+| Candidate type | What it is | When it is used |
+| --- | --- | --- |
+| Host | Local network address of the device | Same LAN, or no NAT in the way |
+| Server-reflexive (srflx) | Public address seen by a STUN server | Typical home NAT, direct path possible |
+| Relay | Address allocated on a TURN server | Strict NAT or firewall blocks direct paths |
+
+Whether a direct path exists depends on NAT behaviour. Friendly NATs reuse the same public port for any destination, so the STUN-learned address works for the peer. Strict, symmetric NATs — common on corporate networks and some mobile carriers — assign a different port per destination, so only a TURN relay works. Firewalls blocking UDP force TURN over TCP or TLS on port 443. Services therefore run TURN in several regions, since relaying adds latency and cost. Most consumer calls connect directly, but the minority needing relay is why TURN is not optional in production.
+
+<Callout title="Why calls fail on office networks" tone="orange">
+Corporate firewalls often block outbound UDP, and symmetric NAT breaks STUN-based discovery. If a call connects at home but not at work, the usual fix is TURN over TLS on port 443, which traverses almost any network that allows web browsing — at the cost of relaying all media through your servers.
+</Callout>
+
+## Encryption: DTLS-SRTP on every call
+
+WebRTC media is always encrypted; there is no unencrypted mode. Once ICE finds a path, the peers run a DTLS handshake — TLS adapted for datagram transport — over that path to authenticate each other and derive keys. The certificate fingerprints exchanged earlier in SDP bind the DTLS handshake to the signaling, so a network attacker cannot substitute their own endpoint without also compromising the signaling channel. The derived keys then protect the media with SRTP, the Secure Real-time Transport Protocol, which encrypts and authenticates each RTP packet with low overhead suitable for real-time audio and video. Data channels get the same DTLS protection.
+
+Even a TURN relay forwards encrypted packets it cannot read. Call security therefore depends on trustworthy signaling — typically HTTPS and secure WebSockets — because whoever controls signaling controls the fingerprints. In group calls, a forwarding server decrypts and re-encrypts each leg unless end-to-end encryption such as insertable streams is layered on top.
+
+## Codecs: VP8, VP9, AV1, H.264, and Opus
+
+A codec compresses raw camera frames and microphone samples into a bitstream small enough for the network. For video, WebRTC browsers are required to support VP8 and H.264, and most also support VP9 and increasingly AV1. VP8 is the dependable baseline; VP9 and AV1 squeeze noticeably better quality from the same bitrate, at the cost of more encoding computation, which is why hardware acceleration matters so much on laptops and phones. H.264 remains important for interoperability with hardware endpoints, cameras, and conferencing systems. During SDP negotiation the peers pick a codec both support, ordered by the offerer's preference.
+
+For audio, Opus is near-universal: one codec scaling from low-bitrate speech to stereo music, adapting bitrate dynamically, with in-band forward error correction so a lost packet can be partially reconstructed from the next. Around the codecs sits a control loop estimating bandwidth from RTCP feedback and adjusting encoder bitrate, resolution, and frame rate. When bandwidth collapses, a good stack protects audio first and may freeze video rather than letting the call fall apart.
+
+## RTP, RTCP, jitter buffers, and loss
+
+Media travels as RTP packets over UDP. UDP is chosen deliberately: for live conversation, a late packet is worthless, so there is no retransmission-and-waiting as in TCP; instead, the receiver conceals losses and moves on. Each RTP packet carries sequence numbers and timestamps so the receiver can order packets and synchronise audio with video. RTCP, the control companion, carries receiver reports, sender reports, and feedback messages such as requests for a keyframe or notifications of packet loss, closing the loop that drives adaptation.
+
+Between network and ears sits the jitter buffer, holding unevenly arriving packets briefly to smooth playback, trading a little delay for continuity. Adaptive buffers grow on erratic networks and shrink on clean ones, since every extra millisecond is conversational delay. Packet loss concealment fills audio gaps, and video decoders conceal missing regions until the next keyframe. These mechanisms, more than raw bandwidth, decide whether a call feels natural.
+
+## Scaling beyond two people: mesh, SFU, and MCU
+
+A two-person call is a single peer connection. Group calls need an architecture. In a *mesh*, every participant connects directly to every other, which is simple and server-light but collapses quickly: with six people, each device uploads its video five times, saturating home uplinks and batteries. Mesh is fine for two to four participants and little more.
+
+Most services use an *SFU* (Selective Forwarding Unit): each participant uploads one stream, and the SFU forwards copies, choosing the quality layer each receiver gets. This pairs with *simulcast* (encoding several resolutions at once) and *SVC* (one layered stream). The SFU sends a large tile to a full-screen viewer, thumbnails to others, and stops forwarding unwatched video. The older *MCU* decodes everyone, composites one grid, and re-encodes — suiting weak clients and recording, but costing far more computation and adding latency, which is why SFUs dominate.
+
+<Callout title="Simulcast is the SFU's superpower" tone="green">
+When a sender uploads three layers of the same video, the SFU never has to transcode; it simply forwards the layer that fits each receiver's screen and bandwidth. That one idea is what makes large browser meetings affordable to operate.
+</Callout>
+
+## Data channels: more than video
+
+`RTCDataChannel` sends arbitrary messages over SCTP inside the DTLS connection, with configurable reliability and ordering — from TCP-like delivery to UDP-like datagrams. Multiplayer game state, collaborative editing, file transfer, and low-latency telemetry all ride on data channels, inheriting NAT traversal and encryption for free, and can be synchronised precisely with media.
+
+## Troubleshooting a broken call
+
+Work the stack in order. Capture: does `getUserMedia` succeed with the right devices and permissions? Signaling: do offer, answer, and candidates reach the other side in order? ICE: `iceConnectionState` stuck at `checking` then `failed` means no working candidate pair — NAT, firewall, or missing TURN. Media: connected but no picture suggests codec mismatch, a muted track, or a remote stream never attached to a video element. Quality: freezing despite good bandwidth often means Wi-Fi interference, a saturated uplink, or a CPU-bound encoder, visible in `getStats()` as loss, jitter, and dropped frames. Browser WebRTC internals pages list candidate pairs and statistics and are the fastest route from guessing to knowing.
+
+## Conclusion
+
+WebRTC turns the browser into a real-time communications endpoint by combining media capture, SDP negotiation, application-built signaling, ICE with STUN and TURN for NAT traversal, DTLS-SRTP encryption, modern codecs like Opus, VP9, and AV1, and an RTP transport tuned for conversation rather than perfection. Group calls scale by forwarding layered streams through an SFU instead of meshing everyone together, and data channels extend the same connection to arbitrary application data. None of the pieces is magic, but together they explain both the effortless meeting link and the occasional mysterious failure on a strict network. Understand the stack, and you can build — and debug — real-time features with confidence.
+
+## Frequently asked questions
+
+### Is WebRTC really peer-to-peer?
+
+For two participants, media normally flows directly between the devices once a path is found, so yes. Servers still help with signaling, address discovery, and sometimes relaying when NAT or firewalls block direct paths. Group calls usually route media through an SFU server for scalability, so those are peer-to-server-to-peer rather than purely peer-to-peer.
+
+### Why does WebRTC not include signaling?
+
+Because call control differs too much between applications: meeting rooms, phone numbers, game lobbies, and support queues all need different messages and identity models. WebRTC standardises capture, codecs, NAT traversal, and encryption, and leaves signaling to a WebSocket or HTTPS channel you control.
+
+### What is the difference between STUN and TURN?
+
+STUN is a lightweight discovery service that tells a device its public address as seen from the internet, enabling direct connections through friendly NATs. TURN is a relay that forwards the actual media when no direct path exists. STUN is cheap and used on nearly every call; TURN costs bandwidth and is the fallback.
+
+### Is WebRTC encrypted?
+
+Yes, always. Peers perform a DTLS handshake bound to certificate fingerprints exchanged in signaling, then protect audio and video with SRTP and data channels with DTLS. Even a TURN relay forwards only encrypted packets. In group calls, an SFU decrypts and re-encrypts each leg unless additional end-to-end encryption is used.
+
+### Why does my video freeze while audio continues?
+
+WebRTC protects audio first when bandwidth drops, because intelligible speech matters more than picture. Freezing usually means the encoder or network cannot sustain video: weak Wi-Fi, a saturated uplink, packet loss, or a CPU struggling to encode. Lowering resolution, moving closer to the router, or pausing large uploads typically restores motion.
+
+## Try these free tools
+
+Before joining or building a call, it helps to verify your camera, microphone, and recording setup locally. These free tools from MeridianParagon run in your browser and make quick checks easy.
+
+- [Camera Test](https://meridianparagon.com/camera-test)
+- [Mic Test](https://meridianparagon.com/mic-test)
+- [Webcam Recorder](https://meridianparagon.com/webcam-recorder)
+- [Screen Recorder](https://meridianparagon.com/screen-recorder)
+- [Video Info](https://meridianparagon.com/video-info)
+
+Test that your camera produces a clear picture, confirm your microphone level and echo behaviour, record a short webcam or screen clip to check framing and audio sync, and inspect a recorded file's resolution, codecs, and duration before you share it or debug a call further.

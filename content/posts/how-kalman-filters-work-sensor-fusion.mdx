@@ -1,0 +1,151 @@
+import { Callout } from '@/components/Callout';
+
+Every sensor lies a little. A GPS receiver reports a position that jumps around by several meters even when you stand still. An accelerometer drifts, a gyroscope accumulates error, a camera measurement is quantized to pixels, and a thermometer responds slowly to the temperature you actually care about. Yet drones hover steadily, phones draw smooth navigation arrows, spacecraft navigate deep space, and robots track moving objects, all by combining imperfect measurements with a model of how the world behaves. The classic tool for that combination is the Kalman filter, published by Rudolf Kálmán in 1960 and used famously in the Apollo program's navigation. It is an algorithm for estimating the hidden state of a system, such as position and velocity, from noisy observations over time, while also tracking how uncertain that estimate is. This guide explains how Kalman filters work from first principles: the predict and update cycle, state vectors and covariance, the intuition behind the Kalman gain, process noise versus measurement noise, the linear assumption and its extended and unscented variants, sensor fusion with GPS and inertial sensors, object tracking, how to tune the noise matrices, common failure modes, and a small worked implementation you can adapt.
+
+![Diagram of a Kalman filter loop showing a prediction step from a motion model and an update step from a noisy sensor measurement merging into a refined estimate](/images/how-kalman-filters-work-sensor-fusion.jpg)
+
+## The state estimation problem
+
+Suppose you want to know where a moving robot is and how fast it is going. You cannot observe position and velocity perfectly and continuously. Instead you have two imperfect sources of information. The first is a motion model: if the robot was at a certain place moving at a certain speed a moment ago, physics tells you roughly where it should be now, unless it accelerated, hit a bump, or was pushed. The second is measurement: a sensor reports something related to the state, such as a GPS position or a wheel encoder count, but corrupted by noise and possibly measuring only part of the state. GPS, for example, measures position but not velocity directly; a gyroscope measures rotation rate but not orientation.
+
+State estimation is the art of merging those two sources optimally over time. The Kalman filter does this under specific assumptions: the dynamics and measurements are linear, and the noises are Gaussian, meaning bell-shaped, fully described by a mean and a covariance. Under those assumptions the filter is not merely a heuristic; it is the optimal estimator in the mean-squared-error sense, and it computes the exact posterior distribution of the state given all measurements so far. Because a Gaussian stays Gaussian under linear transformations, the whole distribution can be summarized by two things: a mean vector, which is the best estimate, and a covariance matrix, which describes uncertainty and how errors in different components are correlated.
+
+<Callout title="Estimate plus uncertainty" tone="blue">
+A Kalman filter never just says where something is. It says where it probably is and how unsure it is, expressed as a covariance. That uncertainty is not decoration; it is what lets the filter decide how much to trust the next measurement.
+</Callout>
+
+## The state vector and the models
+
+The state vector, usually written x, collects every quantity you want to estimate. For tracking a vehicle in a plane it might be position and velocity in two axes: x, y, vx, vy. For a drone it might include orientation and angular velocity; for a battery it might include charge and internal resistance. Choosing the state is a modeling decision: include quantities that evolve predictably and that you need, but remember that every extra dimension adds computation and tuning burden.
+
+Two matrices describe how the state relates to the world. The state transition matrix, F, encodes the motion model: multiplying the previous state by F gives the predicted next state. For constant-velocity motion over a time step dt, position increases by velocity times dt while velocity stays the same, which F expresses exactly. Control inputs, such as commanded acceleration, enter through a control matrix B and input vector u. The measurement matrix, H, encodes what the sensor sees: multiplying the state by H gives the expected measurement. If GPS measures only x and y from a four-element state, H simply selects those two components. If a sensor measures a sum or a rotated combination of state components, H contains those coefficients.
+
+## Predict: projecting the estimate forward
+
+Each cycle begins with prediction. The predicted state is the previous estimate pushed through the motion model: x predicted equals F times x previous, plus B times u if there is a control input. Just as important, the covariance is projected forward too: P predicted equals F times P previous times F transposed, plus Q, the process noise covariance. The term with F says that existing uncertainty transforms with the dynamics; if velocity is uncertain, position uncertainty grows over time because an error in velocity integrates into position. Adding Q says the model itself is imperfect: unknown accelerations, wind gusts, wheel slip, and other disturbances inject fresh uncertainty at every step.
+
+## Update: correcting with a measurement
+
+When a measurement z arrives, the filter first predicts what the measurement should look like, H times x predicted, and computes the innovation, the difference between the actual measurement and the predicted one. The innovation is the new information; everything else was already expected. Then the filter computes the Kalman gain, K, which decides how much of the innovation to apply to each state component. The updated estimate is x predicted plus K times the innovation. The covariance also shrinks: P updated equals (I minus K H) times P predicted, reflecting that a measurement, even a noisy one, reduces uncertainty.
+
+The gain formula balances the two uncertainty sources. In matrix form, K equals P predicted times H transposed, divided by (H P predicted H transposed plus R), where R is the measurement noise covariance. You do not need to memorize it; the intuition matters more. If the prediction is very uncertain (large P) and the sensor is accurate (small R), the gain is close to one for the measured components: trust the measurement. If the prediction is confident and the sensor is noisy, the gain is small: mostly ignore the measurement. In between, the filter blends optimally, weighting each source by the inverse of its variance, which is the statistically correct way to combine Gaussian information.
+
+<Callout title="The Kalman gain in one sentence" tone="green">
+The Kalman gain is a trust dial computed from relative uncertainty: the more uncertain the prediction compared with the sensor, the more the estimate moves toward the measurement, and vice versa, separately for every state component and every correlation between them.
+</Callout>
+
+## Process noise Q and measurement noise R
+
+Two tuning matrices govern behavior. Q, the process noise covariance, describes how much the true state deviates from the motion model each step. R, the measurement noise covariance, describes sensor error. Their ratio matters more than their absolute values. Large Q relative to R makes the filter responsive and trusting of measurements: it tracks maneuvers quickly but lets sensor noise through, producing jittery estimates. Small Q relative to R makes it smooth and model-trusting: estimates look clean but lag behind real changes and can become overconfident.
+
+## A one-dimensional intuition
+
+Strip away matrices and consider estimating a constant temperature with a noisy thermometer, where the state is a single number. Prediction does nothing except add a little process noise to the variance, expressing that the temperature might have drifted. Each measurement updates the estimate by a gain between zero and one: new estimate equals old estimate plus K times (measurement minus old estimate). If measurements are precise, K is large and the estimate jumps to each reading; if they are noisy, K is small and the estimate moves slowly, effectively averaging many readings with weights that decay over time. As measurements accumulate, variance shrinks, K shrinks with it, and the filter naturally becomes more conservative, which is exactly the behavior of a running average that knows how much data it has seen. The full matrix filter is this idea generalized to many coupled quantities.
+
+## The linear assumption: extended and unscented variants
+
+Real systems are often nonlinear. A robot's motion involves sines and cosines of heading; a radar measures range and bearing, which are nonlinear functions of position; orientation lives on rotations, not flat vectors. The classic Kalman filter assumes linear dynamics and measurements, so variants handle nonlinearity in different ways.
+
+The Extended Kalman Filter, or EKF, linearizes the nonlinear functions around the current estimate using Jacobians, matrices of partial derivatives, then applies the standard predict and update equations with those local linear approximations. It is widely used in navigation and robotics, but linearization can introduce errors when uncertainty is large or functions are strongly curved, and a poor initial estimate can cause divergence. The Unscented Kalman Filter, or UKF, instead propagates a small set of carefully chosen sample points, called sigma points, through the true nonlinear functions and reconstructs mean and covariance from the results. This often captures nonlinear effects more accurately without computing Jacobians, at modest extra cost. Beyond those, particle filters represent the distribution with many random samples and handle strongly non-Gaussian, multimodal uncertainty, such as a robot unsure which of two corridors it is in, at much higher computational cost.
+
+| Filter | Handles nonlinearity | Distribution assumed | Typical cost | Good for |
+| --- | --- | --- | --- | --- |
+| Complementary filter | Limited, hand-designed | None explicit | Very low | Attitude from gyro and accelerometer |
+| Kalman filter | No, linear only | Gaussian | Low | Linear tracking, smoothing |
+| Extended Kalman filter | Yes, via Jacobians | Gaussian approx. | Low to moderate | GPS/IMU navigation, robotics |
+| Unscented Kalman filter | Yes, via sigma points | Gaussian approx. | Moderate | Strongly nonlinear dynamics |
+| Particle filter | Yes, general | Arbitrary, sampled | High | Multimodal localization |
+
+## Sensor fusion: GPS plus IMU
+
+The canonical application is fusing GPS with an inertial measurement unit. An IMU, containing accelerometers and gyroscopes, reports motion at high rate, often hundreds of times per second, but integrating its signals accumulates drift within seconds to minutes. GPS reports absolute position at low rate, typically once per second, with meter-level noise, and disappears in tunnels and urban canyons. Neither alone gives a good navigation solution; together, inside an EKF whose state includes position, velocity, orientation, and sensor biases, they are excellent. The IMU drives prediction between GPS fixes, giving smooth high-rate output; each GPS measurement updates the state and, through correlations, also estimates and cancels the IMU biases that cause drift. When GPS drops out, the filter coasts on inertial prediction while covariance honestly grows, then snaps back into alignment, gently, when GPS returns. The same pattern fuses wheel odometry, magnetometers, barometers, cameras, and lidar in phones, drones, cars, and spacecraft.
+
+## Tracking and other applications
+
+Object tracking is the other classic use: radar, lidar, or camera detections arrive as noisy positions, and a Kalman filter per track maintains position and velocity, predicts where the object should appear next, and gates new detections against that prediction, which also helps decide which detection belongs to which object. Beyond navigation and tracking, Kalman filters smooth financial time series, estimate battery state of charge, control chemical processes, denoise signals in audio and biomedical devices, and appear inside simultaneous localization and mapping systems in robotics. Wherever a hidden quantity evolves predictably and is observed noisily, the predict-update pattern applies.
+
+<Callout title="Fusion is about complementary weaknesses" tone="purple">
+Good sensor fusion pairs sensors whose errors differ: one fast but drifting, one slow but absolute; one precise but narrow, one coarse but wide. The Kalman filter is the bookkeeping system that exploits those differences optimally, weighting each source moment by moment according to its current uncertainty.
+</Callout>
+
+## Tuning and failure modes
+
+Most Kalman filter problems in practice are modeling problems. Divergence, where the estimate wanders away and ignores measurements, usually means Q is too small: covariance collapsed, the gain fell to near zero, and the filter became certain of a wrong answer. Jitter means R is too small or Q too large, so noise passes straight through. Lag in maneuvers means the motion model is too rigid, for example constant velocity for an object that accelerates; remedies include adding acceleration to the state, increasing Q, or switching between motion models. Outliers are another hazard: a single wildly wrong GPS fix can yank the estimate, so production systems gate measurements, rejecting innovations that are implausibly large relative to their predicted covariance, or use robust update rules. Numerical issues appear in long-running filters if covariance loses symmetry or positive definiteness; the Joseph form of the covariance update and square-root implementations exist to keep the arithmetic stable. Finally, timing matters: measurements must be applied at the time they were taken, not when they arrive, so serious systems timestamp everything and can reprocess or compensate for latency.
+
+## A small implementation
+
+The following Python-style pseudocode implements a two-dimensional constant-velocity tracker with position measurements. It is deliberately compact; production code would add gating, bias states, and careful initialization.
+
+```python
+import numpy as np
+
+dt = 0.1
+# State: [x, y, vx, vy]
+F = np.array([[1, 0, dt, 0],
+              [0, 1, 0, dt],
+              [0, 0, 1, 0],
+              [0, 0, 0, 1]], dtype=float)
+H = np.array([[1, 0, 0, 0],
+              [0, 1, 0, 0]], dtype=float)   # GPS measures position
+Q = np.eye(4) * 0.01        # process noise: model imperfection
+R = np.eye(2) * 4.0         # measurement noise: GPS variance (m^2)
+
+x = np.zeros(4)             # initial estimate
+P = np.eye(4) * 100.0       # initial uncertainty: large
+
+def predict(x, P):
+    x = F @ x
+    P = F @ P @ F.T + Q
+    return x, P
+
+def update(x, P, z):
+    innovation = z - H @ x
+    S = H @ P @ H.T + R
+    K = P @ H.T @ np.linalg.inv(S)
+    x = x + K @ innovation
+    P = (np.eye(4) - K @ H) @ P
+    return x, P
+
+for measurement in gps_stream:      # z = [x_meas, y_meas]
+    x, P = predict(x, P)
+    x, P = update(x, P, measurement)
+    print("position", x[:2], "velocity", x[2:])
+```
+
+<Callout title="Start honest, then tune" tone="orange">
+Initialize covariance to reflect genuine ignorance, set R from the sensor's actual error statistics, and set Q from how violently the real system can maneuver. A filter that starts with honest uncertainty converges gracefully; one that starts overconfident may never recover from a bad first guess.
+</Callout>
+
+## Frequently asked questions
+
+### What does a Kalman filter actually estimate?
+
+It estimates the hidden state of a system, such as position and velocity, together with a covariance matrix describing uncertainty. It combines a motion model prediction with noisy measurements, weighting each by its relative uncertainty through the Kalman gain, and under linear Gaussian assumptions this estimate is optimal.
+
+### What is the difference between Q and R?
+
+Q is process noise covariance: how much the true state deviates from your motion model each step. R is measurement noise covariance: how inaccurate the sensor is. Their ratio controls responsiveness; relatively large Q trusts measurements and tracks maneuvers with more jitter, while relatively large R trusts the model and smooths more but lags.
+
+### When should I use an extended or unscented Kalman filter?
+
+Use them when dynamics or measurements are nonlinear, as in GPS and IMU fusion where orientation enters through trigonometric functions. The extended filter linearizes with Jacobians; the unscented filter propagates sigma points through the true nonlinear functions. For strongly non-Gaussian or multimodal uncertainty, consider a particle filter instead.
+
+### Why does my Kalman filter diverge or ignore measurements?
+
+Usually covariance has collapsed because Q is too small or the initial covariance was overconfident, driving the gain toward zero. Model mismatch, unhandled sensor bias, outliers, and wrong timestamps also cause divergence. Increase Q, initialize honestly, gate implausible measurements, and check that innovations match their predicted magnitude.
+
+### How is a Kalman filter different from a complementary filter?
+
+A complementary filter blends sensors with fixed weights, typically trusting a gyroscope short-term and an accelerometer long-term, with no explicit uncertainty. A Kalman filter computes its weights continuously from covariances, handles many coupled state components, and lets measurements correct correlated quantities they did not directly observe, at the cost of more modeling and tuning.
+
+## Try these free tools
+
+Working with estimates, noise, and statistics means constant small calculations. These free MeridianParagon tools run in your browser:
+
+- [Average Mean Median Mode Calculator](https://meridianparagon.com/average-mean-median-mode-calculator) — summarize measurement samples and innovation errors when tuning a filter.
+- [Standard Deviation Calculator](https://meridianparagon.com/standard-deviation-calculator) — measure sensor noise spread to set measurement covariance values honestly.
+- [Scientific Calculator](https://meridianparagon.com/scientific-calculator) — evaluate matrix-free gain formulas, variances, and unit conversions quickly.
+- [Ratio Calculator](https://meridianparagon.com/ratio-calculator) — compare process and measurement noise ratios while balancing responsiveness against smoothness.
+- [Fraction Calculator](https://meridianparagon.com/fraction-calculator) — simplify exact fractions that appear in gain and weighting calculations.
+
+Predict, update, and keep honest score of uncertainty: that simple loop turns lying sensors and imperfect models into estimates good enough to navigate by.

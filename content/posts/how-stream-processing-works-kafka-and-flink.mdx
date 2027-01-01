@@ -1,0 +1,156 @@
+import { Callout } from '@/components/Callout';
+
+Every second, a payment service authorises transactions, a fleet of vehicles reports positions, a website records clicks, and sensors in a factory report temperatures that must never cross a threshold. None of these systems can wait until midnight to learn what happened. Yet the data does not arrive as a tidy table: events show up out of order, a phone reconnects and uploads an hour of buffered readings at once, a producer retries and sends the same record twice, and a downstream service slows down just when traffic spikes. Stream processing is the discipline of computing correct, useful answers from such an endless, imperfect flow, while the data is still moving. This guide explains how stream processing works in practice — event time, watermarks, windows, state, checkpointing, and the honest meaning of exactly-once — using Apache Kafka, Kafka Streams, and Apache Flink as the reference systems.
+
+![Illustration of a river of glowing event packets flowing through processing stages with clocks, windows, and checkpoints along the stream](/images/how-stream-processing-works-kafka-and-flink.jpg)
+
+## Batch, micro-batch, and true streaming
+
+Batch processing is the older and simpler model. Data accumulates in files or tables, and a job runs over a bounded dataset: all of yesterday's orders, all of last month's logs. Because the input is complete, the job can sort freely, join everything, and rerun from scratch if it fails. Latency is measured in minutes or hours, but correctness is comparatively easy to reason about, and throughput is excellent because the system can optimise a known workload.
+
+Streaming inverts those assumptions. The input is unbounded — there is no final record — and results are wanted continuously, ideally within seconds or milliseconds of an event occurring. A streaming job is therefore a long-running program that maintains state as events pass through operators such as filters, maps, aggregations, and joins. It never finishes; it is deployed, upgraded, and recovered, more like a service than a script.
+
+Between the two sits micro-batching, popularised by early Spark Streaming: collect events for a short interval, say one second, then run a tiny batch job. Micro-batching reuses batch machinery and simplifies recovery, but latency can never go below the batch interval plus processing time, and event-by-event reactions are impossible. True streaming engines such as Flink and Kafka Streams process each record as it arrives, which enables lower latency and finer-grained time handling, at the cost of more intricate state and failure management.
+
+| Approach | Input | Typical latency | Ordering and time handling | Recovery model |
+|---|---|---|---|---|
+| Batch | Bounded files or tables | Minutes to hours | Full sort possible; time is just a column | Rerun the whole job |
+| Micro-batch | Short slices of a stream | Seconds | Time handled per slice; late data is awkward | Replay the slice from a durable log |
+| True streaming | Unbounded event flow | Milliseconds to seconds | Event time, watermarks, and windows are first-class | Checkpoint state and replay from offsets |
+
+<Callout title="Streaming is about bounded lateness, not zero latency" tone="blue">
+A streaming system does not promise instant answers. It promises answers that keep improving as data arrives, with explicit rules for how long to wait for late events before finalising a result. The engineering is in choosing those rules deliberately rather than discovering them during an incident.
+</Callout>
+
+## Event time versus processing time
+
+Every event carries, explicitly or implicitly, several different times. Event time is when the thing actually happened: when the customer tapped pay, when the sensor took its reading. Processing time is when the streaming system happens to handle the record. Ingestion time, when a broker first received it, sits in between. In a quiet system the three are close. In a real system they diverge constantly: a mobile app goes offline in a tunnel and syncs later, a producer buffers during a network partition, a consumer falls behind during a traffic spike and works through a backlog.
+
+If a report groups events by processing time, its results depend on accidents of infrastructure. The same stream replayed after an outage produces different hourly totals, because events land in different hours. That makes results non-reproducible and debugging miserable. Grouping by event time instead asks the question the business actually cares about — how many payments occurred between 10:00 and 11:00 — regardless of when the records arrived. The price is that the system can never be sure it has seen every event for 10:00 to 11:00, because a straggler might still be in transit. Handling that uncertainty is the central problem of stream processing, and watermarks are the standard answer.
+
+## Watermarks and late data
+
+A watermark is a declaration of progress in event time. When an operator's watermark reaches 11:00, it is asserting: I believe all events with event time earlier than 11:00 have now arrived, or at least that any further arrivals are late enough to be treated specially. Watermarks typically advance as the maximum event time seen so far minus an allowed out-of-orderness bound. If events are usually at most thirty seconds late, the watermark trails the newest event by thirty seconds, trading a small delay for far fewer late arrivals.
+
+When a window's end passes the watermark, the window fires and emits its result. Events arriving after that are late. Systems offer several policies: drop them, route them to a side output for later reconciliation, or allow a grace period during which the window stays open and re-emits updated results when late data lands. Kafka Streams calls this the grace period; Flink offers allowed lateness with side outputs. None of these policies is universally correct. A fraud alert that arrives an hour late is useless, so dropping is fine. A billing aggregate must eventually be exact, so late data needs a correction path, perhaps a downstream batch reconciliation.
+
+Idle sources complicate watermarks: a quiet partition stalls the combined watermark, which is the minimum across inputs, so engines provide idleness detection to stop a silent source holding back progress.
+
+<Callout title="Choose lateness policy per use case, not per platform" tone="orange">
+Dropping late data, emitting updates during a grace period, and side-outputting stragglers for reconciliation are all legitimate. The mistake is accepting a default without asking what a late event means for the consumer of the result: an alert, a dashboard, and an invoice need different answers.
+</Callout>
+
+## Windows: tumbling, sliding, and session
+
+Aggregations over an unbounded stream need boundaries, and windows provide them. A tumbling window divides time into fixed, non-overlapping buckets: every five minutes, count the payments. Each event belongs to exactly one window. Tumbling windows suit periodic reporting and are cheap to maintain.
+
+A sliding window has a fixed size but advances in smaller steps — a ten-minute window evaluated every minute. Each event belongs to many overlapping windows, producing a smoother view at higher state and compute cost.
+
+Session windows are defined by activity, not the clock: events separated by gaps smaller than a timeout form one session, which ends after inactivity. Sessions have variable length, can merge when a late event bridges two of them, and suit user behaviour analysis.
+
+## Stateful operators and state stores
+
+Stateless operators — filter, map, enrich from a lookup — are easy to scale and recover. Stateful operators are where streaming earns its keep: counting per key, joining two streams, detecting a pattern such as three failed logins followed by a success, or maintaining a running session. State must live somewhere durable enough to survive a crash yet fast enough to update per event. Flink typically keeps state in an embedded key-value store such as RocksDB on local disk, with incremental checkpoints uploading changes to remote storage. Kafka Streams keeps state in local stores backed by changelog topics in Kafka itself, so state can be rebuilt by replaying the changelog.
+
+Keying is the organising principle. Events are partitioned by key — customer id, device id, account number — so all events for one key reach the same operator instance, in order, where state for that key resides. This is why Kafka topics are partitioned and why choosing a key with good cardinality matters: a hot key concentrates load on one instance while others idle, and no amount of parallelism fixes a single indivisible key.
+
+State also grows, so production systems set time-to-live policies and monitor state size per operator, treating unbounded state as a bug waiting for a disk to fill.
+
+## Checkpointing and recovery
+
+A streaming job that crashes must resume without losing or double-counting work. The mechanism is checkpointing: periodically, the engine takes a consistent snapshot of all operator state together with the input positions — Kafka offsets — that produced it. On failure, the job restarts from the last completed checkpoint and replays input from the recorded offsets, arriving back at exactly the state it had. Flink's checkpointing is based on the Chandy–Lamport distributed snapshot algorithm, using barrier markers that flow through the dataflow so each operator snapshots when the barrier passes, without pausing the whole job.
+
+Kafka Streams takes a different route that fits its library model: state stores write every change to changelog topics, and input offsets are committed transactionally with output records. Recovery replays changelogs to rebuild stores, which can be slow for large state, mitigated by standby replicas that keep warm copies on other instances.
+
+Checkpoint interval trades replay time after failure against overhead during normal operation; incremental checkpoints, uploading only changed state, have made frequent checkpointing far cheaper.
+
+## Exactly-once, honestly
+
+Few phrases in data engineering are more abused than exactly-once. No system can guarantee that an external side effect — sending an email, charging a card — happens exactly once in the presence of crashes, because the crash can occur after the effect but before recording that it happened. What streaming systems actually provide is exactly-once processing semantics within their transactional boundary: each input record's effect on state and on output topics is applied once, even across failures, typically by combining checkpointed state with transactional writes. Kafka's transactions let a producer write output records and commit input offsets atomically, so a downstream consumer reading committed data sees each result once. Flink can participate through two-phase-commit sinks.
+
+The honest summary: exactly-once holds between systems that cooperate transactionally. The moment results leave that boundary — into a database without idempotent writes, an HTTP API, a notification service — the application must defend itself with idempotency keys, deduplication, or upserts. At-least-once with idempotent consumers is often the pragmatic sweet spot, and at-most-once is acceptable only where losing data is genuinely harmless, such as sampled metrics.
+
+<Callout title="Exactly-once ends at the transaction boundary" tone="purple">
+Checkpointing plus transactional sinks give exactly-once effects inside Kafka and Flink. Side effects outside that boundary still need idempotency keys or deduplication in the receiving system. Any architecture diagram that shows exactly-once end to end without those defences is hiding the hard part.
+</Callout>
+
+## Kafka Streams versus Flink architecture
+
+Kafka Streams is a library, not a cluster. You write a Java application, deploy as many instances as you like, and Kafka itself provides partitioning, fault tolerance, and state changelog storage. There is no separate resource manager to operate, which makes it attractive for teams already running Kafka who need stream processing inside microservices. Its SQL and table abstractions, including stream-table duality — a table is the current state of a stream, a stream is the changelog of a table — are conceptually elegant.
+
+Flink is a standalone distributed engine with its own job management, scheduling, and resource handling, reading from and writing to many systems beyond Kafka. It offers richer time semantics, complex event processing, and a SQL API, and it scales to very large state and throughput. The cost is operational: another cluster to run, upgrade, and monitor, unless a managed service absorbs that burden.
+
+The choice is rarely about raw capability; it is about where state should live and what the team can operate. Many organisations use both: Kafka Streams inside applications, Flink for central pipelines.
+
+## Backpressure, schema evolution, and operations
+
+Backpressure is what happens when a downstream operator cannot keep up. A well-behaved system propagates the slowdown upstream — pausing consumption, buffering in Kafka, shedding load deliberately — rather than accumulating unbounded queues in memory until it dies. Kafka's durable log is itself a superb shock absorber: producers keep writing while consumers catch up, and consumer lag becomes the key health metric. In Flink, credit-based flow control between operators serves the same purpose within the job.
+
+Schema evolution is the quiet long-term risk. A schema registry with compatibility rules prevents a producer deploy from breaking downstream jobs; formats with explicit schemas, such as Avro or Protobuf, make this enforceable, while free-form JSON makes it a matter of hope.
+
+Operationally, mature teams watch consumer lag, watermark delay, checkpoint duration, state size, and late-event rates, and design for reprocessing by replaying the durable log into idempotent sinks.
+
+## A small code sketch
+
+The following pseudocode shows the shape of a windowed aggregation with event time and a grace period. The details differ between Kafka Streams and Flink, but the structure — key, window, aggregate, emit — is universal.
+
+```java
+// Count payments per account in 5-minute tumbling windows,
+// using event time, allowing 1 minute of lateness.
+KStream<String, Payment> payments = builder.stream("payments");
+
+payments
+  .groupByKey()                                   // key = account id
+  .windowedBy(TimeWindows.ofSizeWithNoGrace(Duration.ofMinutes(5))
+                         .grace(Duration.ofMinutes(1)))
+  .count()                                        // stateful aggregation
+  .toStream()
+  .filter((windowedKey, count) -> count > 20)     // possible abuse signal
+  .to("payment-velocity-alerts");
+
+// Watermark strategy (Flink-style):
+// watermark = maxEventTimeSeen - 30s allowed out-of-orderness
+// late events beyond grace -> side output for reconciliation
+```
+
+Real code adds serialisation, state store settings, and poison-pill handling: unparseable records go to a dead-letter topic rather than crash-looping the job.
+
+## Where streaming genuinely pays off
+
+Fraud detection is the canonical case: velocity checks and pattern matching must happen while a transaction can still be declined. Operational alerting, personalisation, logistics tracking, and industrial monitoring share the shape: the value of the answer decays quickly with time.
+
+Equally important is knowing when not to stream: if a decision is made daily, batch is simpler and cheaper. Many healthy architectures combine streaming for immediacy with batch for completeness and correction.
+
+## Frequently asked questions
+
+### What is the difference between Kafka and Flink?
+
+Kafka is a durable, partitioned event log with strong delivery and storage guarantees; it moves and retains data. Flink is a processing engine that computes over streams from Kafka and other sources. Kafka Streams blurs the line by adding processing as a library on top of Kafka, but Kafka itself does not run your aggregations or joins.
+
+### Why do watermarks cause results to be delayed?
+
+A window cannot finalise until the watermark passes its end, and the watermark deliberately trails the newest event by the allowed out-of-orderness bound. That delay is the price of completeness: waiting thirty seconds means most late events are included in the first result instead of arriving as corrections afterward.
+
+### Can a streaming job join a stream with a database table?
+
+Yes. The common patterns are a stream-table join, where the table is materialised from a changelog topic and kept current in state, and asynchronous enrichment, where the job looks up an external service with caching and timeouts. The changelog approach is more consistent and replayable; external lookups are simpler but couple the job's availability to the lookup service.
+
+### How much state can a streaming job hold?
+
+Large jobs hold state measured in terabytes across a cluster, stored in embedded key-value stores and checkpointed incrementally to remote storage. The practical limits are checkpoint duration, recovery time, and cost. State time-to-live policies and window cleanup are essential so state reflects active keys rather than all of history.
+
+### When should I choose micro-batching instead of true streaming?
+
+When latency of a few seconds is acceptable, the team already operates a batch engine such as Spark, and the workload is closer to repeated small batches than to per-event reactions. Micro-batching simplifies some operational concerns, but event-time handling and late data are generally less graceful than in a true streaming engine.
+
+## Try these free tools
+
+Streaming pipelines live on structured events, schemas, timestamps, and test data, and these free MeridianParagon tools help with the everyday data chores around building them:
+
+- [CSV to JSON](https://meridianparagon.com/csv-to-json) — convert tabular sample data into JSON events you can feed into a test stream.
+- [JSON to CSV](https://meridianparagon.com/json-to-csv) — flatten captured event payloads into spreadsheets for inspection and analysis.
+- [JSON Schema Generator](https://meridianparagon.com/json-schema-generator) — draft a schema from example events before registering it for compatibility checks.
+- [Fake Data Generator](https://meridianparagon.com/fake-data-generator) — produce realistic synthetic records to load-test windows, joins, and aggregations.
+- [Unix Timestamp Converter](https://meridianparagon.com/unix-timestamp-converter) — translate epoch timestamps to readable dates when debugging event time and watermarks.
+
+Stream processing looks deceptively simple in demos — filter, window, count — and reveals its depth in production, where time is fuzzy, data is late, state is large, and failures are routine. The concepts in this guide are the tools for taming that reality: event time for reproducibility, watermarks for progress, windows for aggregation, checkpointing for recovery, and an honest understanding of exactly-once for correctness. Master those, whether in Kafka Streams inside your services or Flink as a central platform, and the endless flow of events becomes something your systems can reason about rather than merely survive.

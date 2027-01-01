@@ -1,0 +1,145 @@
+import { Callout } from '@/components/Callout';
+
+Ordinary encryption protects data at rest and in transit, but computing on it — searching, summing, running a model — usually requires decrypting first, exposing plaintext to whatever machine does the work. Homomorphic encryption breaks that assumption: it allows arithmetic directly on ciphertexts, so decrypting the result matches computing on the original data. A server can total encrypted salaries, evaluate an encrypted medical query, or run inference on an encrypted image without seeing the values or holding the key. For decades this was a theoretical curiosity, too slow and too noise-prone for practice. Modern lattice-based schemes, packing, and faster bootstrapping have made it usable for carefully chosen problems. This guide explains how it works, where the noise budget comes from, what CKKS, BFV, and TFHE each do well, and where the honest limits lie.
+
+![Illustration of encrypted data blocks flowing through a mathematical circuit of glowing addition and multiplication gates, emerging as an encrypted result that only a key holder can open](/images/how-homomorphic-encryption-works-computing-on-encrypted-data.jpg)
+
+## The core idea: arithmetic that survives encryption
+
+A homomorphic encryption scheme has the usual key generation, encryption, and decryption operations, plus an evaluation operation that takes ciphertexts and a function and produces a new ciphertext. The defining property is that decrypting the evaluated ciphertext gives the function applied to the original plaintexts. If one ciphertext encrypts the number 7 and another encrypts 5, an evaluator who knows neither value can still produce a ciphertext that decrypts to 12, or to 35, depending on which operation it applies. The evaluator learns the structure of the computation, and usually the size of the inputs, but not the values themselves.
+
+That property separates who computes from who can see. A data owner encrypts inputs under a public key, sends ciphertexts to an untrusted server with a description of the computation, and receives an encrypted result only the secret-key holder can open. The server needs no plaintext and no trusted hardware; privacy is guaranteed by mathematics, not policy. The catch is cost: ciphertexts are much larger than plaintexts, operations are far slower than ordinary arithmetic, and each operation consumes part of a finite noise budget that must be managed like a resource.
+
+<Callout title="Homomorphic means structure-preserving" tone="blue">
+The word comes from algebra: a homomorphism preserves operations. Encrypt, then add the ciphertexts, and you get the same result as adding the plaintexts and then encrypting. Homomorphic encryption is encryption designed so that this diagram commutes for the operations you care about.
+</Callout>
+
+## Partially, somewhat, and fully homomorphic
+
+Not all schemes support the same operations. Partially homomorphic encryption supports one operation type unlimited times — unlimited additions, or unlimited multiplications, but not both — enough for tallying encrypted votes or summing counters, and comparatively efficient. Somewhat homomorphic encryption supports both, but only for a limited depth of circuit before errors overwhelm the result. Fully homomorphic encryption removes the bound, supporting arbitrary computation, typically via bootstrapping, which refreshes a ciphertext when it grows too noisy.
+
+Multiplication is the expensive, noise-growing operation, so multiplicative depth — how many multiplications chain in sequence — drives cost more than total operation count. Much of the practical art is rewriting computations to minimize depth: approximating comparisons and activation functions with low-degree polynomials, and arranging multiplications in parallel rather than in sequence.
+
+## Why lattices, and where the noise comes from
+
+Modern schemes rest on lattice problems, questions about high-dimensional grids of points believed hard even for quantum computers. The workhorse assumption is Learning With Errors and its ring variant, Ring-LWE. Roughly, a ciphertext hides the message inside a noisy algebraic structure: the message is scaled up, a small random error added, and everything embedded in a polynomial modulo a large number. Decryption uses the secret key to remove the masking and round away the error. Without the key, the ciphertext looks like random noise.
+
+The error term provides security, but it grows. Adding ciphertexts adds their errors, which is manageable; multiplying multiplies errors too, so noise grows far faster. Every ciphertext has a noise budget — the margin between its current error and the maximum decryption can tolerate. Spend it, and rounding during decryption lands on the wrong value. Parameters such as polynomial degree and modulus size balance security, capacity, and how much computation a fresh ciphertext supports.
+
+## The main scheme families: CKKS, BFV and BGV, and TFHE
+
+Several scheme families dominate practice, optimized for different kinds of data. BFV and BGV are exact integer schemes: they encrypt integers (or vectors of integers modulo a plaintext modulus) and return exact results, which suits counting, sums, and database-style arithmetic where approximation is unacceptable. CKKS, by contrast, encrypts approximate real or complex numbers and deliberately tolerates small errors, much like floating-point arithmetic. That makes CKKS the natural fit for machine-learning inference and signal processing, where tiny numerical deviations do not change the answer's usefulness, and it is efficient at evaluating polynomial approximations over packed vectors of values.
+
+TFHE instead centers on fast bootstrapping of individual bits or small integers and evaluation of logic gates and lookup tables. That makes it comparatively good at comparisons and branching, which are painful for polynomial schemes, but operating bit by bit is expensive for large numeric workloads. Choosing a scheme is first a question of computation shape — exact integers, approximate reals, or logic — and only then of speed. Parameters must follow current security guidance, since plausible-looking choices can quietly fall below accepted levels.
+
+<Callout title="Pick the scheme by the shape of the computation" tone="purple">
+Exact integer arithmetic points to BFV or BGV, approximate real-number workloads such as ML inference point to CKKS, and logic-heavy or comparison-heavy work points to TFHE. Using the wrong family can cost orders of magnitude more than any micro-optimization within the right one.
+</Callout>
+
+## Noise budgets, modulus switching, and bootstrapping
+
+Managing noise is the central engineering discipline of homomorphic encryption. One tool is modulus switching, used in BGV and CKKS: as computation proceeds, the ciphertext modulus is gradually reduced in steps, which scales the noise down along with the modulus and keeps the noise-to-modulus ratio under control. You plan a chain of moduli in advance, sized for the multiplicative depth of your circuit, and each multiplication consumes a level of the chain. This is sometimes called leveled homomorphic encryption: no bootstrapping, but a fixed depth budget chosen at parameter time. For many applications, leveled evaluation is the sweet spot, because it avoids bootstrapping's cost entirely.
+
+When the budget runs out, bootstrapping refreshes the ciphertext: the evaluator homomorphically runs the decryption circuit itself, using an encryption of the secret key provided for this purpose, producing a fresh ciphertext of the same plaintext with reset noise. It is encryption evaluating its own decryption, under encryption, and it is what makes schemes fully homomorphic — but it is expensive, historically the dominant cost. TFHE made bootstrapping fast enough to apply after every gate; CKKS bootstrapping keeps improving but remains a major cost. Good design still bootstraps rarely, or never.
+
+## Packing: many values in one ciphertext
+
+A single ciphertext in a ring-based scheme is a large polynomial, and it would be wasteful to store one number in it. Packing, also called batching, encodes many plaintext values into the slots of one ciphertext — potentially thousands, depending on parameters — so that one homomorphic addition or multiplication operates on all slots simultaneously, in the style of SIMD instructions on a CPU. This transforms the economics: the per-value cost drops dramatically when the workload is wide and parallel, which is why encrypted inference over batches, or statistics over many records, can be feasible while encrypting one small value at a time is not.
+
+Packing comes with constraints. Operations apply slot-wise by default, so summing across slots requires rotations, an operation that cyclically shifts the slots, combined with additions in a tree pattern. Rotations need special evaluation keys and are themselves nontrivial in cost, so algorithms are designed to minimize them and to arrange data layouts that make the needed reductions cheap. Data layout becomes a first-class design decision, much as it is in GPU programming: the same mathematical computation can differ enormously in cost depending on how values are packed and how often slots must be shuffled.
+
+## A small example in pseudocode
+
+The following sketch shows the shape of a leveled CKKS-style computation: a client encrypts a vector of values, a server evaluates a polynomial without the secret key, and the client decrypts an approximate result. Real code must also choose parameters for a target security level, generate evaluation and rotation keys, and handle scaling and rescaling after multiplications.
+
+```text
+# Client side
+keys        = generate_keys(security = 128-bit, scheme = CKKS)
+ciphertext  = encrypt(keys.public, [3.0, 1.5, 9.25, ...])   # packed slots
+send_to_server(ciphertext, keys.evaluation)                  # no secret key
+
+# Server side (never sees plaintext)
+a = multiply(ciphertext, ciphertext)      # slots squared; noise grows
+a = rescale(a)                            # consume one modulus level
+b = multiply_by_constant(ciphertext, 2.0)
+result = add(a, b)                        # x^2 + 2x, slot by slot
+return result
+
+# Client side
+values = decrypt(keys.secret, result)     # approx [15.0, 5.25, 104.06, ...]
+```
+
+Notice what the server needed: the ciphertext, public evaluation material, and the circuit. Notice also what it did not need and never received: the secret key or the plaintext. The result is approximate, because CKKS arithmetic is approximate, and the depth of the circuit — here a single multiplication — had to fit within the parameter budget chosen before encryption began.
+
+## Where it is used: private queries, encrypted inference, sensitive data
+
+Convincing applications share a pattern: valuable computation on data the computer must not see. Private information retrieval lets a client fetch a database record without the server learning which one, by applying an encrypted selection vector across the data. Encrypted machine-learning inference lets a user submit an encrypted input to a hosted model, with polynomial approximations standing in for activation functions. In healthcare and genomics, the techniques suit statistics or risk scores over encrypted patient data, where computations are structured and batchable.
+
+Financial and governmental settings offer similar shapes: aggregating encrypted reports from multiple institutions, computing over encrypted bids or ballots, or letting citizens query services without revealing query contents. In each case the value proposition is not that homomorphic encryption is fast, but that it changes who must be trusted. The server can be a commodity cloud provider, the computation can be outsourced, and confidentiality rests on the encryption scheme and key custody rather than on contracts, audits, and perimeter security alone. That said, homomorphic encryption protects confidentiality of inputs and outputs; it does not by itself guarantee the server computed correctly, which requires additional verification techniques if correctness against a malicious server matters.
+
+<Callout title="Confidentiality is not correctness" tone="orange">
+Homomorphic encryption hides data from the evaluator, but a malicious or faulty evaluator could return a ciphertext encrypting the wrong answer. If you need proof the computation was done correctly, combine it with verifiable computation or check results through redundant evaluation.
+</Callout>
+
+## Performance: the honest overhead
+
+Performance has improved enormously since the first fully homomorphic construction in 2009, a proof of concept rather than a tool. Still, homomorphic operations remain far costlier than plaintext ones: ciphertexts are orders of magnitude larger than the values they encrypt, multiplication involves large polynomial arithmetic and key switching, and bootstrapping can dominate runtime. Exact figures depend on parameters, hardware, library, and circuit shape, so any benchmark without those details is meaningless. The structural truths are reliable: depth is expensive, packing is essential, and wide, shallow, batchable workloads fare best.
+
+Hardware acceleration is an active frontier, with GPUs and specialized accelerators targeting the polynomial arithmetic at the heart of these schemes, and algorithmic improvements continue to shave constants. But the practical guidance today is to treat homomorphic encryption as a specialized tool for computations whose privacy requirements justify a large overhead, not as a drop-in replacement for ordinary encrypted storage or TLS. If your threat model allows a trusted execution environment or a trusted server, those will be much faster. Homomorphic encryption earns its cost when no such trust is available or acceptable.
+
+## Standards, parameters, and security assumptions
+
+Because parameters determine both security and performance, and lattice cryptanalysis evolves, practitioners rely on community guidance. The Homomorphic Encryption Standard, maintained by researchers and industry participants, publishes recommended parameters for target security levels across scheme families. Following it, and using maintained libraries rather than hand-rolled implementations, separates a defensible security claim from accidental weakness. Side channels, randomness, and key custody deserve the usual care; an encrypted computation is only as safe as the secret key.
+
+It is also worth being precise about what the security guarantee covers. Standard schemes provide semantic security: ciphertexts reveal nothing about plaintexts beyond size, assuming the underlying problem is hard. They do not hide access patterns in general, the timing or shape of the computation, or the fact that a computation occurred. Applications with those requirements layer additional techniques on top, or choose a different tool altogether.
+
+## How it compares with enclaves, MPC, and differential privacy
+
+Homomorphic encryption is one of several privacy technologies solving different problems. Secure enclaves run ordinary code on plaintext inside hardware-isolated regions — fast and flexible, but trusting the hardware vendor and attestation chain, with side-channel exposure. Secure multiparty computation lets several parties compute over combined inputs without revealing them to each other, but parties typically stay online and communicate throughout. Differential privacy protects statistical outputs with calibrated noise; it does not hide inputs during computation. The tools compose, but they are not interchangeable.
+
+| Approach | What it protects | Who must be trusted | Main cost or limit |
+| --- | --- | --- | --- |
+| Homomorphic encryption | Inputs and outputs during computation | Key holder; mathematics | Large overhead, depth budget |
+| Secure enclave | Data inside isolated hardware | Hardware vendor, attestation | Side channels, vendor trust |
+| Multiparty computation | Each party's input from the others | Protocol threshold of parties | Interaction, online parties |
+| Differential privacy | Individuals in statistical outputs | Curator adding noise | Accuracy loss, aggregate-only |
+
+## Limits and when not to use it
+
+Homomorphic encryption fits poorly when computation is deep, branchy, and sequential, when latency is tight and inputs small, or when a simpler trust arrangement suffices. Comparisons, sorting, and data-dependent branching are expensive because the evaluator cannot see values to branch on; both paths must be computed and selected obliviously. General-purpose computing under encryption remains a research goal. Deploy it where the circuit is known in advance, data packs well, depth is modest or bootstrapping is budgeted, and the privacy gain is decisive.
+
+## Frequently asked questions
+
+### Can a server really compute on data it cannot see?
+
+Yes. The server applies homomorphic operations to ciphertexts, producing a ciphertext that decrypts to the result of the same computation on the plaintexts. It needs public evaluation material, not the secret key, and learns nothing about the values under standard security assumptions.
+
+### Why does noise limit how much I can compute?
+
+Ciphertexts contain a small error term that provides security and grows with operations, especially multiplication. Once error exceeds what decryption can round away, results corrupt. Leveled parameters budget for a fixed depth, and bootstrapping refreshes ciphertexts when more depth is needed.
+
+### What is the difference between CKKS and BFV?
+
+BFV computes exactly on integers, suiting counting and database arithmetic. CKKS computes approximately on real numbers, suiting machine learning and signal processing where small errors are acceptable. The choice follows the data type and precision your application needs.
+
+### Is homomorphic encryption quantum-resistant?
+
+Mainstream schemes rest on lattice problems believed hard for quantum computers, which is why they appear in post-quantum cryptography discussions. That belief, like all such assumptions, depends on parameters following current cryptanalysis and standards guidance.
+
+### Is it fast enough for everyday applications?
+
+For narrow, well-shaped problems — packed batches, shallow circuits, high privacy value — it can be practical today. For general-purpose computing it remains far slower than plaintext or enclave-based approaches, so it is chosen when its trust properties justify the overhead.
+
+## Try these free tools
+
+If you are exploring the cryptographic building blocks around this topic, these free MeridianParagon tools are a useful hands-on starting point.
+
+- [Bcrypt Generator](https://meridianparagon.com/bcrypt-generator)
+- [HMAC Generator](https://meridianparagon.com/hmac-generator)
+- [SSL Checker](https://meridianparagon.com/ssl-checker)
+- [JWT Decoder](https://meridianparagon.com/jwt-decoder)
+- [Basic Auth Header Generator](https://meridianparagon.com/basic-auth-header-generator)
+
+Hash a password, generate an HMAC, inspect a site's TLS configuration, or decode a token, and you will be handling the everyday cryptography that homomorphic encryption extends into far stranger territory.
+
+Homomorphic encryption hides plaintext inside noisy lattice structures whose algebraic form survives addition and multiplication, letting an untrusted evaluator compute without decrypting. Noise growth imposes a budget, managed by modulus switching in leveled schemes or refreshed by bootstrapping, while packing many values per ciphertext makes throughput practical. CKKS, BFV and BGV, and TFHE cover approximate, exact, and logic-shaped computations, each demanding circuit design rather than naive translation of ordinary code. Where confidentiality during computation is worth a large overhead — private queries, encrypted inference, sensitive statistics — it is a genuine capability, and one of the most interesting tools modern cryptography offers.

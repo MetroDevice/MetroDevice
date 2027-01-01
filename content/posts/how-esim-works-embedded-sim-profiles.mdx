@@ -1,0 +1,146 @@
+import { Callout } from '@/components/Callout';
+
+For decades, changing carriers meant a ritual with a tray, a pin, and a fingernail-sized piece of plastic. The eSIM removes that ritual: instead of swapping a card, you download a carrier profile onto a chip already soldered inside your phone, watch, tablet, or car, and join a new network minutes later. Behind a simple QR code scan sits a chain of trusted servers, certificates, and standardized messages ensuring a profile meant for your device cannot be intercepted or copied onto someone else's phone. Understanding eSIM means understanding what a SIM does, what changes when it becomes an embedded, reprogrammable chip, how remote provisioning delivers profiles safely, and where limits remain — carrier locks, transfer rules, and regional variants.
+
+![Illustration of a smartphone with a glowing embedded eUICC chip inside, receiving a downloadable carrier profile from a cloud server via a QR code, beside a traditional physical SIM card for comparison](/images/how-esim-works-embedded-sim-profiles.jpg)
+
+## What a SIM actually does
+
+A SIM, short for Subscriber Identity Module, is not your phone number. Its core job is authentication. Inside sits a secret key, plus identifiers such as the IMSI, the International Mobile Subscriber Identity, telling the network which subscription wants to connect. The network sends a random challenge; the SIM answers using its secret key in a cryptographic algorithm; the network, holding the matching key, checks the response. The secret never travels over the air, so copying visible numbers off a card does not clone a subscription.
+
+A SIM also stores roaming preferences, forbidden network lists, service tables, and sometimes small carrier applications. The plastic card is really just a carrier for a small secure computer: a microcontroller, protected memory, and an operating system enforcing strict access rules. An eSIM is that same secure computer, miniaturized and soldered down, plus a standardized way to load new subscriptions remotely.
+
+<Callout title="The SIM is a key, not a phone number" tone="blue">
+Your number lives in the carrier's systems, mapped to your subscription there. The SIM holds the secret that proves the subscription is yours. That is why a carrier can move your number to a new SIM or eSIM profile without changing the number itself.
+</Callout>
+
+## From plastic card to eUICC: the embedded chip
+
+The chip is called an eUICC, an embedded Universal Integrated Circuit Card. It descends from the removable UICC — the technical name for a modern SIM — but is designed to be reprogrammed with new operator profiles after manufacture. Soldered to the board as a tiny package, it saves space, removes the tray and its seals, and eases waterproofing. For watches, trackers, vehicles, and sensors, where swapping a card is impractical, that permanence is the point.
+
+The crucial difference is the profile model. A traditional SIM is personalized once with one operator's credentials, effectively fixed for the life of the card. An eUICC holds one or more profiles, each a complete subscription package: its own IMSI, authentication keys, network preferences, and applications, isolated from the others. Only one profile is normally enabled at a time on a single-radio device, and enabling one means the eUICC presents that subscription to the modem, exactly as if you had inserted that carrier's card. The rest sit dormant in secure storage, ready to be switched on.
+
+Every eUICC has a permanent identifier, the EID, assigned at manufacture, identifying the chip itself. It matters during provisioning because a profile can be bound to a specific EID so only that chip can install it. Each profile has its own ICCID, the subscription package's serial number, like the number printed on a physical SIM. EID for the chip, ICCID for the profile, IMSI for the identity shown to the network — keeping these straight makes activation far less confusing.
+
+## The provisioning machinery: SM-DP+, SM-DS, and the LPA
+
+Downloading a profile must solve a hard trust problem. A profile contains secret authentication keys. It must travel over the public internet to exactly one chip, in a form only that chip can open, with assurance it came from the carrier it claims and was not altered. The GSMA, the mobile industry association, standardized this in its Remote SIM Provisioning specifications, with architectures for machine-to-machine devices and for consumer devices such as phones. Consumer provisioning, the kind behind a QR code scan, rests on three components.
+
+The SM-DP+ (Subscription Manager Data Preparation) server is where a carrier's profile is prepared, encrypted, bound to a target eUICC, and downloaded from. The SM-DS (Subscription Manager Discovery Server) is a rendezvous directory: a carrier registers that a profile waits for a particular EID, and the device checks there instead of the user typing server addresses. On the device, the LPA (Local Profile Assistant) is software that talks to the eUICC, contacts the servers, shows activation screens, and manages profiles.
+
+Trust comes from a public key infrastructure. eUICCs are manufactured with certificates rooted in a GSMA-managed trust anchor, and provisioning servers present certificates chaining to the same root. When your phone contacts an SM-DP+, server and chip authenticate each other. The profile package is encrypted with keys established for that specific eUICC, so even if captured in transit, another chip could not install it. The LPA is essentially a courier and user interface; sensitive cryptographic operations happen inside the eUICC, so a compromised app cannot extract profile keys.
+
+<Callout title="Why profiles cannot just be copied" tone="purple">
+A downloaded profile is cryptographically bound to one eUICC's EID and encrypted for that chip. Copying the QR code or downloaded package to another phone does not clone the subscription. Moving service means the carrier issues a new profile, not that you copy the old one.
+</Callout>
+
+## QR activation, step by step
+
+The visible part of eSIM is the activation code, usually a QR code, sometimes a typed string, and increasingly a one-tap link in a carrier app. The underlying information is modest: the address of the SM-DP+ server holding your profile, a matching identifier telling the server which prepared profile is yours, and optionally a confirmation code you must enter as an extra check. The QR code does not contain your subscription secrets. It is closer to a claim ticket than to the profile itself.
+
+You scan the code and the LPA extracts the server address and matching ID. The phone, needing internet over Wi-Fi or another line, contacts the SM-DP+ over TLS. Server and eUICC mutually authenticate with certificates. The eUICC sends a signed request identifying itself by EID, the server verifies the matching ID and returns the encrypted profile package, and the eUICC checks its integrity and origin, decrypts it internally, and installs it disabled. Enabling it switches the modem to the new subscription, the phone registers, and the carrier associates your number and plan with the profile's ICCID.
+
+```text
+Activation code (what the QR code actually carries)
+
+LPA:1$<SM-DP+ server address>$<matching ID>$<optional confirmation code>
+
+1. Phone scans code; LPA reads server address + matching ID
+2. Phone connects to SM-DP+ (Wi-Fi or another line)
+3. Server and eUICC authenticate each other with certificates
+4. eUICC requests the profile, bound to its EID
+5. Server returns the encrypted, signed profile package
+6. eUICC verifies, decrypts internally, installs the profile
+7. User enables it; modem registers on the new network
+```
+
+Two consequences follow. Activation needs connectivity independent of the profile being installed, which is why setup insists on Wi-Fi when no other line works. And many activation codes are single-use: once downloaded, the matching ID is consumed, and scanning the same code on another phone fails. That is a security feature, but it surprises people who delete a profile expecting to reinstall from the same code. Whether a deleted profile can be reissued depends on the carrier's policies.
+
+## Multiple profiles and carrier switching
+
+An eUICC can store several profiles — consumer phones commonly hold a handful or more — with only one or two enabled simultaneously. Many phones combine a physical slot with an eSIM, or support two active eSIMs, sharing radio resources in dual-SIM dual-standby mode. Settings let you assign one line for voice and messages and another for data, label work and personal lines, and switch the data line in seconds when crossing a border.
+
+Switching the enabled profile is fast because nothing physical changes: the eUICC deactivates one profile's credentials, activates another's, and the modem re-registers after a brief interruption. Deleting a profile, by contrast, is destructive. The credentials are erased, and restoring that subscription requires the carrier to provision a new profile. Before deleting, confirm the line is truly finished, especially for a primary number.
+
+## Travel eSIMs: the use case that sold the technology
+
+Travel eSIM services made the technology visible. Instead of buying a local SIM at an airport kiosk or paying home-carrier roaming rates, you buy a data plan for your destination, scan a QR code before departure or on arrival, and land already connected. Providers are typically resellers or aggregators working with local carriers or roaming partners; the profile is an ordinary carrier profile, often data-only, sometimes with a number from a third country, and performance depends on which local networks it may use and how traffic is routed.
+
+Routing explains much of the variation in quality. Some profiles connect you as a local subscriber, with traffic breaking out in the country you are visiting, giving low latency and a local IP address. Others route traffic back to a distant home network, as in traditional roaming, adding delay. Allowances, validity windows, throttling, and tethering rules vary by plan; none of that is inherent to eSIM, it reflects the commercial deal behind the profile.
+
+Not every regional variant has eSIM hardware, and a phone bought in one market may lack bands a destination carrier uses. Checking support, bands, and lock status before buying prevents most disappointments.
+
+<Callout title="Before you fly: three checks" tone="green">
+Confirm your phone supports eSIM and is carrier-unlocked, install the travel profile on Wi-Fi before departure while following the provider's guidance on when to enable it, and decide in advance which line handles data, calls, and messages. Most travel eSIM problems are settings or lock problems, not profile problems.
+</Callout>
+
+## Carrier lock, transfer, and remaining friction
+
+eSIM does not abolish carrier locking. A locked phone refuses other carriers' profiles just as it would refuse their physical SIMs, because the lock is enforced against the subscription's network identity, not the form factor. Locks are usually released when the device is paid off and carrier conditions are met. Checking lock status in settings, where exposed, is a sensible first step before blaming a QR code.
+
+Transferring between phones is the other friction point: profiles are bound to a chip, so the new phone must receive a fresh one. Modern operating systems smooth this over — the new phone requests a transfer, the old phone approves, and the carrier provisions a new profile while deactivating the old, sometimes without a QR code. Where carriers lack that flow, you request a new activation code. This prevents silent cloning, but makes the carrier a participant in what used to be purely physical.
+
+Remote issuance also raises the stakes of account security. SIM-swap fraud, where an attacker convinces a carrier to move a victim's number to a SIM they control, predates eSIM, but remote provisioning makes weak carrier-account authentication more dangerous. Strong passwords, app-based or hardware-backed authentication where offered, and carrier account PINs are worthwhile, and sudden loss of service is a reason to contact your carrier promptly through a trusted channel.
+
+## Security properties and honest limits
+
+Provisioning security is genuinely strong: profiles are encrypted for one chip, servers and chips authenticate via certificates chained to an industry trust anchor, the LPA cannot read profile secrets, and the eUICC is a tamper-resistant secure element like those in payment cards. Removing the tray also prevents casual SIM theft from a stolen phone, helping location and remote-wipe features.
+
+The limits sit at the edges. The system trusts carrier and server processes: if an attacker socially engineers a carrier into issuing your number's profile to their device, the cryptography faithfully protects the wrong person. Activation codes are claim tickets and must be kept private. Availability depends on servers and connectivity; a provisioning outage, or a phone with no Wi-Fi and no working line, cannot complete activation. eSIM improves the mechanics of trust; it does not replace account security.
+
+## iSIM: the next step inward
+
+If eSIM moved the SIM from tray to soldered chip, iSIM moves it into the main processor or modem chip, running in a secure enclave rather than on a discrete component. That saves board space, cost, and power — valuable for tiny wearables and vast numbers of IoT devices. The challenge is certification: the integrated environment must meet the same security assurance as a standalone secure element. For users it should feel identical to eSIM, with the same profiles and activation; expect it first where space and cost dominate.
+
+## eSIM, physical SIM, and iSIM compared
+
+| Aspect | Physical SIM | eSIM (eUICC) | iSIM |
+| --- | --- | --- | --- |
+| Where credentials live | Removable card | Soldered secure chip | Secure area in main processor |
+| Changing carrier | Swap the card | Download and enable a profile | Download and enable a profile |
+| Multiple subscriptions | One card per slot | Several stored, one or two active | Several stored |
+| Moving to a new phone | Move the card | Carrier issues a new profile | Carrier issues a new profile |
+| Space and sealing | Tray, contacts, openings | Small chip, no tray | No separate chip |
+| Typical devices | Older and budget phones | Phones, watches, tablets, cars | Small wearables and IoT first |
+
+## Troubleshooting activation and switching
+
+Work from the outside in. Connectivity first: join Wi-Fi and confirm it passes traffic, since activation needs internet independent of the new profile. Then the code: right QR code, not already used, confirmation code exact. Then the device: eSIM support on your exact regional model, lock status, and an up-to-date operating system, since LPA bugs get fixed in updates. Then profile state: installed but not enabled, data line still pointing at the old line, or data roaming off for a travel profile. Toggling airplane mode after enabling forces fresh registration and fixes many stuck states.
+
+If the profile installs but the network rejects registration, the cause is usually carrier-side — an unactivated line, a plan not yet started, or a profile provisioned for a different device — and only the carrier can fix it. Having the EID, the profile's ICCID, and the exact error ready shortens that conversation. Avoid deleting and reinstalling as a first resort; deletion destroys credentials and may burn a single-use code, turning a settings problem into a support ticket.
+
+## Frequently asked questions
+
+### Does eSIM work without internet?
+
+Installing a new profile requires internet, because the phone must contact the provisioning server and download the encrypted package. Once installed, the profile works like any SIM, and enabling an already-installed profile needs no internet, though radio coverage is still required to register.
+
+### Can I have two numbers on one eSIM phone?
+
+Yes, if the device supports dual SIM, as many modern phones do through two eSIMs or an eSIM plus a physical card. You can store more profiles than you can use at once, but typically only two lines are active simultaneously, with settings controlling data, calls, and messages.
+
+### What happens to my eSIM when I sell or reset my phone?
+
+A factory reset may offer to erase eSIM profiles or keep them, depending on the device and your choices. Before selling, remove your profiles and account, and confirm with your carrier how your number will be provisioned on your next phone.
+
+### Is eSIM safer than a physical SIM?
+
+In several ways, yes: profiles are encrypted for one chip, cannot be casually copied or stolen from a tray, and arrive through mutually authenticated servers. The main risks shift to account security and carrier processes, so strong carrier-account authentication still matters.
+
+### Why did my activation QR code stop working?
+
+Many codes are single-use and are consumed when the profile downloads, and some expire. If you deleted the profile or changed phones, the carrier usually must issue a fresh code or approve a transfer rather than you rescanning the original.
+
+## Try these free tools
+
+Activation involves QR codes and device details, so these free MeridianParagon tools are handy companions while you set up or troubleshoot a line.
+
+- [QR Code Generator](https://meridianparagon.com/qr-code-generator)
+- [Dynamic QR](https://meridianparagon.com/dynamic-qr)
+- [Barcode Generator](https://meridianparagon.com/barcode-generator)
+- [User Agent Detector](https://meridianparagon.com/user-agent-detector)
+- [ASN Lookup](https://meridianparagon.com/asn-lookup)
+
+Generate a QR code, check how your browser identifies your device, or look up the operator behind an IP address.
+
+An eSIM is the same secure subscription computer you have always carried, freed from its plastic card and given a standardized, encrypted way to receive new identities over the internet. The eUICC holds profiles, the SM-DP+ delivers them, the SM-DS helps devices discover them, and the LPA conducts the exchange, bound by certificates and an EID tying each profile to one chip. Keep activation codes private, check lock status before traveling, and treat your carrier account as the security boundary it has become.
