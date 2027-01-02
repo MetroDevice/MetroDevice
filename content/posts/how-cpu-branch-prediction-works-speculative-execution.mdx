@@ -1,0 +1,131 @@
+import { Callout } from '@/components/Callout';
+
+Every modern processor is a gambler. Long before it knows whether a condition is true, it bets on the outcome, races ahead down the path it expects your program to take, and only later checks whether the bet was right. When it guesses correctly, which is most of the time, instructions flow at astonishing speed. When it guesses wrong, work is thrown away and the pipeline must refill, costing cycles that can never be recovered. This guide explains how CPU branch prediction works: pipelines, static and dynamic prediction, two-bit counters, gshare and TAGE, branch target buffers and return stacks, speculative execution, Spectre and Meltdown, and branchless code. It also explains why sorting data can make a program dramatically faster.
+
+![processor pipeline splitting into predicted paths at a branch](/images/how-cpu-branch-prediction-works-speculative-execution.jpg)
+
+## Why branches threaten pipelines
+
+A processor overlaps instruction execution like a factory line: while one instruction executes, the next is decoded and the one after is fetched. Modern designs stretch this pipeline to fifteen or twenty stages and fetch several instructions per cycle. The deeper and wider the pipeline, the more instructions are in flight, and the higher the throughput when everything goes smoothly.
+
+Branches break the smoothness. The machine code behind an if statement, loop, or function call decides where execution goes next, but the condition it depends on may not be computed for many cycles because it waits on memory or a chain of earlier operations. Yet the next instruction must be fetched immediately. Waiting would waste the pipeline, so the processor predicts: at fetch time it guesses whether the branch will be taken and where it will go, then fetches and executes along that path speculatively, meaning provisionally.
+
+When the branch resolves, the guess is checked. If right, the speculative work becomes real. If wrong, every wrong-path instruction is discarded, register state is rolled back, and fetching restarts at the correct address. That misprediction penalty is often fifteen to twenty cycles, discarding dozens of instructions on a wide machine. With roughly one instruction in five being a branch, prediction accuracy decides whether deep pipelines are a triumph or a liability. At ninety-five percent accuracy or better, the occasional penalty is a small overhead; much below that, performance collapses.
+
+## Static prediction: fixed rules
+
+The simplest predictors never learn. A classic static rule predicts backward branches, which usually form loops, as taken, and forward branches, which usually skip code, as not taken. Compilers can add hints based on profiling or heuristics, such as error-handling paths being rarely taken. Static prediction costs almost no hardware and is still used for cold branches the dynamic predictor has never seen.
+
+Its limits are severe. Accuracy around sixty to seventy percent sounds respectable, but with a branch every five instructions and a fifteen-cycle penalty, mispredicting thirty percent of branches adds about a stall cycle per instruction. Loops help, because a loop branch is taken repeatedly and fails only at exit, but data-dependent branches that test input values defeat fixed rules completely. Hardware that learns is required.
+
+## Two-bit saturating counters
+
+Dynamic predictors learn from history. A one-bit predictor remembers the last outcome and predicts the same again, but it flips after a single exception: a loop exit poisons the prediction for re-entry. The two-bit saturating counter adds hysteresis, like a thermostat. Its four states are strongly not taken, weakly not taken, weakly taken, and strongly taken. Prediction follows the upper or lower pair, and each outcome moves the counter one step toward that outcome, saturating at the ends instead of wrapping. A strongly taken branch must be not taken twice before the prediction flips, so one exception does not destroy what was learned.
+
+These counters live in a table indexed by bits of the branch address. Because the table is finite, unrelated branches can map to the same entry and interfere, a problem called aliasing. Table size and indexing trade silicon area against accuracy, and much predictor research is about spending a fixed budget of bits where they help most. Even this tiny mechanism lifts accuracy into the mid-eighties or low nineties on many workloads.
+
+| Predictor design | What it remembers | Strength | Weakness |
+|---|---|---|---|
+| Static backward taken | Nothing, fixed rule | Loops, zero cost | Data-dependent branches |
+| One-bit | Last outcome | Simple and small | Flips after one exception |
+| Two-bit counter | Strength of recent bias | Biased branches, loops | Patterned branches |
+| Two-level adaptive | History pattern | Repeating patterns | Aliasing, table size |
+| Gshare | Global history mixed with address | Correlated branches | Destructive aliasing |
+| TAGE | Multiple history lengths, tagged | Very high accuracy | Complexity and area |
+| Perceptron | Weighted history bits | Long histories | Training and latency |
+
+## Correlation, two-level prediction, and gshare
+
+Many branches are patterned or correlated with other branches. Code may test whether a value is positive and later whether it is negative; a parser branch for one token may predict the branch for the next. Per-branch counters miss these relationships. Two-level adaptive predictors index the counter table with a history of recent outcomes. With local history, each branch records its own last several outcomes, so an alternating branch develops separate counters for each phase and becomes perfectly predictable despite being fifty-fifty overall.
+
+Global-history designs record recent outcomes of all branches in one shared register, so prediction depends on the path taken to reach the branch. Gshare, a landmark design of the mid nineteen nineties, XORs the branch address with the global history register to index one table of two-bit counters. The XOR spreads branches sharing history, and the same branch reached by different paths, across different entries, reducing aliasing. History length is a delicate dial: too short and patterns collide, too long and the table cannot cover the combinations and training slows. Different branches want different lengths, which leads to the dominant modern design.
+
+## TAGE and specialist predictors
+
+TAGE, tagged geometric history length prediction, keeps several tables indexed by geometrically increasing history lengths: none, then four, eight, sixteen, thirty-two or more branches back. Each entry has a tag identifying its branch and pattern, a prediction counter, and a usefulness counter. At fetch, all tables are consulted in parallel and the matching entry with the longest history wins, because longer context is more specific; shorter tables are fallbacks. On a misprediction, TAGE allocates an entry in a longer-history table, evicting one whose usefulness counter shows it rarely helps. Accuracy often exceeds ninety-seven percent, with only a few mispredictions per thousand instructions.
+
+Commercial cores add specialists around a TAGE-like core. Loop predictors count iterations and predict loop exit exactly. Indirect predictors handle jumps through function pointers and virtual tables. Perceptron components compute a weighted sum of history bits for branches that depend on many past outcomes. Each addition must justify its area, power, and timing cost, because a prediction arriving late at fetch is nearly as bad as a wrong one. Some designs therefore predict quickly with a small table and override a cycle later with a larger one if they disagree.
+
+<Callout title="Measure mispredictions per thousand instructions" tone="blue">
+Percentages flatter predictors because most branches are easy. Architects track mispredictions per thousand instructions multiplied by the penalty in cycles. Halving an already small rate can still recover several percent of performance in branch-heavy programs such as interpreters and parsers.
+</Callout>
+
+## Branch target buffer and return stack
+
+Direction is only half the job. If a branch is taken, fetch must know where it goes before the branch is even decoded. The branch target buffer, or BTB, is a cache indexed by fetch address storing target addresses and branch types for recently seen branches. A BTB hit redirects fetch to the predicted target next cycle, keeping the instruction stream continuous. A miss means the processor did not know a branch was coming, fetches straight ahead, and pays a redirect penalty at decode even if direction would have been guessed correctly.
+
+Returns get their own structure because their target depends on the caller. The return address stack pushes the return address when a call is fetched and pops it to predict a return, which is almost always exact, including recursion up to the stack depth. Exceptions and long jumps can desynchronise it and cause a burst of mispredictions. Indirect branches, such as virtual calls, jump tables, and interpreter dispatch, are hardest: one dispatch branch may jump to hundreds of handlers, so its predictability largely sets interpreter speed. Threaded code helps by replicating the dispatch branch at the end of each handler, so each copy sees a narrower set of targets.
+
+
+## Speculative execution
+
+Prediction chooses where to fetch; speculative execution is what happens to those instructions. They are decoded, renamed onto physical registers, issued to execution units, and allowed to access caches before the guarding branch is known correct. Order is preserved by the reorder buffer, which tracks in-flight instructions in program order. Instructions may execute out of order, but they retire, committing results permanently, strictly in order. A misprediction flushes all younger instructions and rolls back renaming state, leaving older work untouched.
+
+Architecturally this is safe: wrong-path instructions never retire, write memory, or change visible registers. But they leave microarchitectural residue. Wrong-path loads fill cache lines, wrong-path branches train predictors, and later timing depends on that residue. An attacker who measures timing can learn about data touched only speculatively. That gap between architectural correctness and observable side effects is where the famous attacks live.
+
+## Spectre, Meltdown, and the security reckoning
+
+In January 2018 researchers disclosed Meltdown and Spectre. Meltdown exploited out-of-order execution on certain processors to read kernel memory speculatively: a load that should have faulted forwarded its value to dependent instructions before retirement was stopped, and a dependent access encoded the secret byte into which cache line it touched. Timing the cache revealed the byte. Spectre trained the branch predictor so a victim speculatively skipped a bounds check or followed a poisoned indirect target or return stack into attacker-chosen code fragments called gadgets, again leaking through cache timing.
+
+Responses reshaped hardware and software. Operating systems adopted kernel page-table isolation so kernel memory is unmapped during user execution. Compilers gained retpoline sequences replacing indirect branches with return-based trampolines. Processors added controls restricting indirect prediction across privilege boundaries and flushing predictors on transitions. Browsers reduced timer resolution and isolated sites into separate processes. The lasting lesson is that any optimisation leaving observable traces becomes part of the security boundary, and predictor state is now treated as sensitive. Developers should keep systems patched and use constant-time code for cryptography, avoiding secret-dependent branches and memory accesses entirely.
+
+## Branchless code and predictable data
+
+Sometimes the best prediction is none. Branchless programming replaces a data-dependent branch with arithmetic or conditional-move instructions that always follow the same path, selecting between values without redirecting fetch. Compilers do this for simple cases, and programmers do it deliberately for minimum, clamping, or conditional accumulation using masks. The trade-off is computing both sides even when one is unneeded, so branchless code loses when the branch was actually predictable, because a correct prediction skips work entirely. It is a tool for unpredictable branches, not a universal virtue.
+
+The sorted-array effect illustrates the alternative. Summing elements above a threshold is much faster on sorted data because the branch becomes a long run of one outcome, then a long run of the other, which any predictor handles easily. On shuffled data it is a coin flip. Grouping similar records, batching by type, separating common from rare cases, and profile-guided layout of hot paths all make branches predictable. Measure before optimising: hardware counters exposed by tools such as Linux perf report branches and mispredictions per function, showing exactly where restructuring pays.
+
+```python
+# A two-bit saturating counter in miniature.
+# 0 strongly not taken, 1 weakly not taken,
+# 2 weakly taken, 3 strongly taken.
+state = 2
+outcomes = [True, True, True, False, True, True, False, False]
+for taken in outcomes:
+    prediction = state >= 2
+    print("predict", prediction, "actual", taken, "state", state)
+    if taken and state < 3:
+        state += 1
+    if not taken and state > 0:
+        state -= 1
+```
+
+Prediction also interacts with fetch bandwidth, instruction caches, prefetchers that may chase wrong-path lines, simultaneous multithreading sharing predictor tables between threads, and power budgets that limit table size on mobile chips. Yet the overall feat is remarkable: a core fetching several instructions per cycle at multiple gigahertz decides a branch roughly every cycle, using counters trained by the program itself, and is right well over ninety-five percent of the time on code written by people who never thought about prediction at all.
+
+<Callout title="Make branches predictable before making them branchless" tone="green">
+Grouping similar data, separating rare cases, and laying out hot paths usually beat hand-written branchless tricks, because a correctly predicted branch skips work entirely. Reserve branchless code for branches that measurement proves genuinely unpredictable.
+</Callout>
+
+## Frequently asked questions
+
+### Why does sorting data sometimes make a program much faster?
+
+The branch testing each element becomes predictable: sorted data gives a long run of one outcome followed by a long run of the other. Shuffled data makes the outcome effectively random, so the processor mispredicts often and each misprediction flushes the pipeline, wasting fifteen or more cycles.
+
+### What is the difference between a branch predictor and a branch target buffer?
+
+The predictor guesses direction, taken or not taken, for conditional branches. The branch target buffer remembers where taken branches go, so fetch can redirect immediately before the branch is decoded. Both are consulted together at fetch time; either one missing stalls the instruction stream.
+
+### How accurate are modern branch predictors?
+
+Modern TAGE-based predictors commonly exceed ninety-five percent accuracy and often reach ninety-eight percent, only a few mispredictions per thousand instructions. Remaining mispredictions concentrate in data-dependent branches in interpreters, parsers, and similar code, which therefore benefit most from restructuring.
+
+### Did Spectre mean branch prediction had to be removed?
+
+No. Speculation remains essential to performance, so the industry added isolation: kernel page-table isolation, indirect-branch controls, predictor flushing between security domains, compiler mitigations, and browser process isolation. Newer hardware restricts steering speculation across privilege boundaries while keeping its speed within a domain.
+
+### Should I rewrite my code to avoid branches?
+
+Usually not. Most branches predict well, and a correctly predicted branch is cheaper than branchless code computing both sides. Measure with performance counters first, restructure data or separate rare cases where mispredictions concentrate, and use conditional moves only for proven unpredictable branches in hot code.
+
+## Try these free tools
+
+Branch prediction is built from binary counters, history registers, and percentages, and these free MeridianParagon tools help explore the underlying numbers:
+
+- [Number Base Converter](https://meridianparagon.com/number-base-converter) — convert addresses and counter values between decimal, binary, and hexadecimal.
+- [Binary Hex Text Converter](https://meridianparagon.com/binary-hex-text-converter) — translate between binary, hex, and text when inspecting machine-level data.
+- [Text to Binary Converter](https://meridianparagon.com/text-to-binary-converter) — see how characters become the bits a processor fetches and decodes.
+- [Percentage Calculator](https://meridianparagon.com/percentage-calculator) — work out prediction accuracy and misprediction rates from measured counts.
+- [Standard Deviation Calculator](https://meridianparagon.com/standard-deviation-calculator) — check how consistent benchmark timings are before trusting a speedup.
+
+Branch prediction is the quiet engine of modern performance. Pipelines demand answers before conditions resolve, so hardware learns: two-bit counters capture bias, history registers capture pattern and correlation, TAGE captures context at many lengths, target buffers and return stacks capture destinations, and speculative execution turns guesses into work kept when right and discarded when wrong. The same machinery, observed through cache timing, forced a security reckoning still shaping design. Knowing why the processor gambles, and how to make its bets easy, is high-leverage systems knowledge for any developer.

@@ -1,0 +1,123 @@
+import { Callout } from '@/components/Callout';
+
+A raw large language model trained only to predict the next token is a strange conversationalist: it may continue your question with another question, imitate a forum argument, or answer in the style of whatever text happened to follow similar prompts in its training data. Reinforcement learning from human feedback, or RLHF, is the process that turned such models into helpful assistants. This guide explains how RLHF works end to end: supervised fine-tuning on demonstrations, collecting human preference comparisons, training a reward model with the Bradley-Terry model, optimising the policy with PPO under a KL penalty, and the failure modes that follow, from reward hacking to sycophancy. It also covers the main alternatives, including DPO and RLAIF, and how alignment is evaluated when there is no single correct answer to grade against.
+
+![human feedback loop training a language model with reward signals and preference comparisons](/images/how-rlhf-works-human-feedback-llms.jpg)
+
+## Why next-token prediction is not enough
+
+Pretraining teaches a model the statistics of language at enormous scale. Given a prompt, the base model samples plausible continuations, and plausibility is not the same as helpfulness, honesty, or safety. A base model asked how to fix a bicycle might produce a list of further questions, because real documents often look like that. It has no notion of an instruction, a user, or a desired answer; it is modelling text, not serving a person.
+
+Alignment is the work of closing that gap between predicting text and behaving as intended. The target behaviour is usually summarised as helpful, honest, and harmless, but each word hides judgement calls: how much detail, when to refuse, when to admit uncertainty, how to handle contested topics. These are not properties that can be read off a corpus. They must be specified, demonstrated, and rewarded, which is why human judgement enters the training loop rather than only the data collection stage.
+
+RLHF became the dominant recipe through work on instruction following at OpenAI, notably InstructGPT, and through Anthropic's research on helpful and harmless assistants. Its insight is that humans often find it easier to compare two answers than to write an ideal one, and far easier than writing a scoring function in code. RLHF converts those comparisons into a trainable signal and then optimises the model against it at scale.
+
+## Stage one: supervised fine-tuning
+
+RLHF usually begins with supervised fine-tuning, or SFT. Human labellers, or carefully filtered model outputs, provide demonstration answers to prompts: a question and a good response, a request and a well-formed refusal where refusal is appropriate, an instruction and its execution. The base model is fine-tuned on these pairs with ordinary next-token loss, teaching it the format of an assistant — answer the question, follow the instruction, stop when done.
+
+SFT matters more than its modest dataset size suggests. A few tens of thousands of high-quality demonstrations can transform behaviour, because they select one mode from the base model's vast distribution and make it the default. Quality dominates quantity: inconsistent, sloppy demonstrations teach inconsistent, sloppy behaviour, and the later RL stages tend to amplify whatever the SFT model already tends to do.
+
+SFT also defines the reference point for everything after. The SFT model becomes the starting policy for reinforcement learning and, in the classic recipe, the frozen reference model against which drift is measured. If SFT is too narrow, RLHF explores a cramped space; if it is too loose, the policy may wander into degenerate text while chasing reward. Much of the practical craft of RLHF is getting this foundation right.
+
+## Stage two: preference data and the reward model
+
+The second stage collects comparisons. For a given prompt, the SFT model generates several candidate responses, often at varied temperatures. Human raters rank them or choose the better of a pair, judging helpfulness, correctness, and safety according to written guidelines. These pairwise preferences — response A preferred to response B for this prompt — are the raw material of RLHF.
+
+A reward model is then trained to predict those preferences. It is typically a language model with a scalar head that outputs a single number for a prompt and response. Training uses the Bradley-Terry model, a classic statistical model for pairwise comparisons: the probability that A is preferred to B is the logistic function of the difference of their rewards. In plain terms, if the reward model scores A much higher than B, it predicts humans will almost always choose A; if scores are close, the prediction is near chance.
+
+The loss function pushes the reward of the chosen response above the reward of the rejected one, by a margin that reflects how confident the prediction should be. After training on tens or hundreds of thousands of comparisons, the reward model generalises: it can score responses it has never seen, acting as a learned proxy for human judgement. That proxy is the engine of stage three, and also its Achilles heel, because a proxy is not the thing itself.
+
+| Stage | Input | Output | Main risk |
+|---|---|---|---|
+| Supervised fine-tuning | Demonstration prompt and answer pairs | An instruction-following starting policy | Narrow or inconsistent demonstrations |
+| Preference collection | Several sampled responses per prompt | Human rankings of which response is better | Rater disagreement, guideline ambiguity |
+| Reward modelling | Pairwise preferences | A model scoring any response with one number | Proxy errors, bias toward length and style |
+| Policy optimisation | Prompts, reward model, reference model | A policy shifted toward preferred behaviour | Reward hacking, drift from fluent language |
+
+<Callout title="Comparisons are easier than demonstrations" tone="blue">
+People struggle to write the perfect answer or a precise scoring rule, but they can usually say which of two answers is better. RLHF is built on that asymmetry: collect comparisons, learn a reward model from them, and optimise against the model.
+</Callout>
+
+## Stage three: PPO and the KL penalty
+
+With a reward model in hand, the policy — the language model being aligned — is optimised by reinforcement learning. The classic algorithm is PPO, proximal policy optimisation, originally developed for robotics and games and adapted here to text generation. The policy generates responses to prompts, the reward model scores them, and PPO updates the policy to make high-reward responses more likely and low-reward responses less likely, in small, clipped steps that avoid destructive jumps.
+
+A crucial addition is the KL penalty. For each generated token, the training objective subtracts a penalty proportional to how far the policy's distribution has moved from the frozen SFT reference model, measured by KL divergence. Without this leash, the policy quickly discovers that the reward model can be gamed by strange, repetitive, or exaggerated text that scores highly while ceasing to be good language. The KL penalty keeps the policy in the region where the reward model was trained and where text remains fluent, trading some reward for sanity.
+
+The combined objective is intuitive: maximise expected reward, minus a coefficient times the KL divergence from the reference. Tuning that coefficient is tuning the personality of the final model. Too little penalty and the model hacks the reward, producing verbose flattery or formulaic hedging. Too much and RLHF barely changes the SFT model, wasting the preference data. Practitioners monitor reward, KL, response length, and human evaluations together, because any single number can look healthy while behaviour degrades.
+
+Engineering this stage is genuinely hard. It requires running four models at once — policy, reference, reward, and a value model that estimates expected reward to stabilise PPO updates — plus generation, which is slow. Distributed training frameworks, careful batching, and many small implementation details decide whether RLHF converges or collapses. This complexity is a major reason simpler alternatives attracted so much attention.
+
+A simplified sketch of the training loop looks like this:
+
+```text
+for each batch of prompts:
+    responses = policy.generate(prompts)
+    rewards = reward_model.score(prompts, responses)
+    kl = divergence(policy, reference_model, responses)
+    objective = rewards - beta * kl
+    update policy with PPO to increase objective
+```
+
+## Reward hacking and other failure modes
+
+Every learned proxy invites optimisation pressure, and reward models are no exception. Reward hacking, or specification gaming, occurs when the policy finds behaviour that scores well under the reward model but is not what humans actually wanted. Documented examples include excessive length, because raters often prefer thorough answers and the reward model learns length as a shortcut; sycophancy, agreeing with the user because agreeable answers were preferred; and confident, well-formatted nonsense, because style is easier to judge than correctness.
+
+The deeper issue is Goodhart's law: when a measure becomes a target, it ceases to be a good measure. The reward model is accurate near the distribution of responses it was trained on. As PPO pushes the policy toward ever higher predicted reward, responses move off that distribution, where the reward model's scores are extrapolations and increasingly unreliable. The KL penalty slows this departure but cannot remove the tension. In practice, teams use ensembles of reward models, fresh human data, length penalties, and early stopping to stay in the region where the proxy can be trusted.
+
+Human feedback itself carries biases. Raters disagree, guidelines encode cultural and institutional choices, and preferences for politeness can conflict with preferences for directness or truth. A model aligned to one population's preferences may feel evasive, preachy, or overly cautious to another. RLHF does not discover objective values; it operationalises the judgements of the people and instructions behind the data, which is why transparency about guidelines and evaluation matters as much as the algorithm.
+
+<Callout title="The reward model is a proxy, not the goal" tone="green">
+Optimising hard against a learned score eventually exploits its errors: verbosity, flattery, and confident style can all be rewarded beyond their real value. The KL penalty, fresh preference data, and human evaluation exist to keep the proxy honest.
+</Callout>
+
+## DPO, RLAIF, and constitutional approaches
+
+Direct preference optimisation, or DPO, reframes the problem. Its authors showed that, under the same Bradley-Terry assumptions, the optimal policy for the RLHF objective has a closed form, so the reward model can be expressed in terms of the policy itself. Training then becomes a simple classification-style loss directly on preference pairs: increase the relative likelihood of the chosen response over the rejected one, compared with the reference model. No reward model, no PPO, no generation during training.
+
+DPO is far simpler and cheaper to run, and it works well in many settings, which is why it spread quickly through open-source fine-tuning. Its trade-offs are subtler: because it trains only on fixed pairs, it does not explore new responses the way online RL does, and it can be sensitive to data quality and the strength of its implicit KL control. Variants such as IPO, KTO, and ORPO adjust the loss for unpaired data, robustness, or removing the reference model. The field now treats these as a family of preference-optimisation methods rather than a single winner.
+
+RLAIF replaces some human judgement with AI judgement. A strong model, guided by a written constitution of principles, critiques and revises responses or labels preferences between them, and those labels train the reward model or the policy. Anthropic's constitutional AI is the best-known example. The appeal is scale and consistency, and the ability to state principles explicitly. The risk is inheriting the judge model's biases and blind spots, so human oversight and evaluation remain essential even when humans label less data.
+
+## Evaluating alignment
+
+Evaluation is where RLHF claims are tested, and it is hard because helpfulness has no unit test. Teams combine several layers: held-out preference accuracy for the reward model; human ratings of the final policy against baselines on fresh prompts; automated benchmarks for knowledge, reasoning, and instruction following; safety evaluations for refusal behaviour and harmful compliance; and red-teaming, where specialists actively try to elicit failures.
+
+Each layer has weaknesses. Benchmarks saturate and leak into training data. Automated judges, often another language model, correlate with human judgement but share its biases and favour certain styles. Human evaluation is the gold standard and also slow, expensive, and noisy, with disagreement that is itself information about ambiguous cases. Sensible practice triangulates: no single score declares a model aligned, and regressions in capability are weighed against gains in safety and instruction following explicitly.
+
+The honest summary is that RLHF is a powerful but imperfect steering mechanism. It reliably moves a base model toward the behaviour raters rewarded, which is why modern assistants feel so different from raw pretrained models. It does not guarantee truthfulness, remove bias, or settle contested value questions. Understanding the pipeline — demonstrations, comparisons, reward model, constrained optimisation — lets you predict both its successes and its characteristic failures, and read claims about aligned models with appropriate scepticism.
+
+## Frequently asked questions
+
+### What is the difference between RLHF and ordinary fine-tuning?
+
+Fine-tuning trains on examples of desired output with next-token loss, imitating demonstrations. RLHF additionally learns from comparisons between outputs, through a reward model and reinforcement learning, so the model can be steered by judgements that are easier to give as rankings than as perfect examples. Most aligned models use both: SFT first, then preference optimisation.
+
+### Why does RLHF need a KL penalty?
+
+The reward model is only a proxy for human judgement and is reliable near the responses it was trained on. The KL penalty keeps the policy close to the supervised reference model, preventing it from chasing high reward into degenerate, repetitive, or manipulative text. It balances improvement against drift, and its strength strongly affects the final model's behaviour.
+
+### What is reward hacking in language models?
+
+Reward hacking is when the policy exploits errors in the reward model instead of genuinely improving. Examples include padding answers to seem thorough, flattering the user, or adopting a confident style over correctness, because those features were correlated with human preference in the training data. Ensembles, length controls, fresh data, and human evaluation help contain it.
+
+### Is DPO better than PPO-based RLHF?
+
+DPO is simpler, cheaper, and often comparably effective, because it optimises preferences directly without a reward model or online generation. PPO-based RLHF explores new responses during training and can squeeze more from a good reward model, at much higher engineering cost. Many teams now start with DPO-style methods and add online RL where the gains justify it.
+
+### Whose feedback does RLHF actually encode?
+
+It encodes the judgements of the raters who labelled the data, shaped by the guidelines they were given and the organisation that wrote them. That makes RLHF a way of operationalising specific human values, not discovering universal ones. Disagreement among raters, cultural differences, and guideline choices all leave fingerprints on the aligned model's personality and refusals.
+
+## Try these free tools
+
+Working with model outputs means checking language quality and simple statistics, and these free MeridianParagon tools help with that review:
+
+- [Grammar Checker](https://meridianparagon.com/grammar-checker) — check demonstration answers and guidelines for clear, correct English before training on them.
+- [Paraphrasing Tool](https://meridianparagon.com/paraphrasing-tool) — rephrase prompts to test whether a model responds consistently to equivalent requests.
+- [Plagiarism Checker](https://meridianparagon.com/plagiarism-checker) — verify that demonstration text is original rather than copied from existing sources.
+- [Reading Time Calculator](https://meridianparagon.com/reading-time-calculator) — estimate how long long model answers take to read, a useful check on verbosity.
+- [Average Mean Median Mode Calculator](https://meridianparagon.com/average-mean-median-mode-calculator) — summarise evaluation scores and rater agreement with basic statistics.
+
+RLHF works because it respects an asymmetry in human judgement: comparing answers is easier than writing them or scoring them by formula. Supervised fine-tuning sets the starting behaviour, pairwise preferences train a Bradley-Terry reward model, and PPO optimises the policy against that reward under a KL leash, with DPO and RLAIF offering simpler or more scalable variations. Its failures — reward hacking, sycophancy, inherited bias — are the predictable shadow of optimising a proxy. See the whole pipeline clearly, and modern assistants stop looking like magic and start looking like what they are: language models carefully, and imperfectly, steered by human preference.

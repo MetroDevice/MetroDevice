@@ -1,0 +1,124 @@
+import { Callout } from '@/components/Callout';
+
+Tor is often described as a cloak of invisibility, but that metaphor hides the interesting engineering and overstates what the network promises. Tor is a system for separating who you are from where your traffic is going, so that no single relay on the path learns both facts at once. This guide explains how Tor and onion routing actually work: how layered encryption wraps a connection like the skins of an onion, what guard, middle, and exit relays each know, how circuits are built one hop at a time, how directory authorities publish the consensus that every client trusts, how version 3 onion services let a server be reachable without revealing its location, and where anonymity breaks down under traffic analysis, malicious exits, and ordinary user mistakes. It also compares Tor with a VPN, because the two tools solve different problems and are routinely confused.
+
+![layered onion routing diagram showing encrypted traffic passing through guard middle and exit relays](/images/how-tor-and-onion-routing-work.jpg)
+
+## The core idea: separate identity from destination
+
+On a normal internet connection, a website sees your IP address, and your internet provider sees which servers you contact. Even when the content is encrypted with HTTPS, the metadata — source, destination, timing, and volume — is visible to anyone positioned on the path. That metadata is often enough to identify who is talking to whom, which is why anonymity systems focus on hiding relationships rather than only hiding content.
+
+Onion routing, invented at the U.S. Naval Research Laboratory in the mid-1990s and later developed by the Tor Project, breaks the direct link between sender and receiver by routing traffic through a chain of volunteer relays. Your Tor client chooses a path, typically three relays, and encrypts the traffic in layers, one layer for each relay. The first relay peels off the outer layer and learns where to forward the still-encrypted remainder, but not the final destination or the content. The second relay peels the next layer. Only the final relay, the exit, removes the last layer and connects to the destination website.
+
+The crucial property is knowledge separation. The first relay knows your IP address but not your destination. The exit relay knows the destination but not your IP address. The middle relay knows neither end. An observer watching one relay, or even compromising one relay, gets only a fragment of the picture. To link sender and receiver, an adversary generally needs to observe or control both ends of the circuit, or exploit weaknesses outside the protocol, such as browser fingerprinting or a user logging into a personal account.
+
+Tor is a low-latency network, designed for web browsing and interactive use, so it does not add the large delays and cover traffic that high-latency mix networks use to resist global observers. That design choice is deliberate: a network nobody can stand to use protects nobody. The trade-off is that Tor resists local and partial adversaries far better than an adversary who can watch traffic entering and leaving the network at scale, a limitation examined in detail below.
+
+## Guard, middle, and exit relays
+
+The three positions in a standard Tor circuit have distinct roles, distinct risks, and distinct requirements. Relays are run by volunteers and organisations around the world, and the network depends on diversity: many operators, in many jurisdictions, running enough bandwidth that no single party dominates the path selection.
+
+| Relay position | What it knows | What it does not know | Why it matters |
+|---|---|---|---|
+| Guard (entry) | Your IP address, timing and volume of your traffic | Your final destination and content | Chosen from a small set you reuse, so a malicious guard is a long-term risk |
+| Middle | The previous and next relay only | Who you are and where you are going | Prevents guard and exit from being adjacent, adding separation |
+| Exit | The destination server and any unencrypted content | Your IP address | Connects to the open internet, so it carries legal and abuse-handling exposure |
+
+The guard deserves special attention. Early Tor designs chose a fresh entry relay for every circuit, which sounds safer but is actually worse: over many circuits, a user would eventually pick a malicious entry with high probability. Modern Tor instead selects a small set of guard relays and sticks with them for months. If your guards are honest, which is likely, you keep that protection for a long time; if a guard is malicious, it sees your traffic patterns persistently, though it still cannot see destinations. This guard pinning is a classic example of a counter-intuitive security trade-off that only makes sense when you think in terms of repeated exposure over time.
+
+Exit relays are the most exposed part of the network. The destination sees the exit's IP address, so abuse complaints and blocklists land on its operator, who publishes an exit policy stating which ports are allowed. Many websites answer Tor exits with captchas or blocks.
+
+## Building a circuit, one encrypted hop at a time
+
+A Tor circuit is not created by sending a single setup message along the whole path. Instead, your client builds it incrementally, negotiating encryption keys with each relay in turn, so that earlier relays cannot read the instructions meant for later ones.
+
+First, the client connects to the chosen guard and performs a handshake to agree on session keys, using the relay's published identity and onion keys from the network consensus. The client then asks the guard, through that encrypted channel, to extend the circuit to the chosen middle relay. The extension request is itself encrypted for the middle relay, so the guard forwards a blob it cannot read, and the client negotiates fresh keys with the middle relay end-to-end. The same step repeats to reach the exit. At the end, the client shares separate keys with each of the three relays, and no relay holds keys belonging to another hop.
+
+Data then travels in fixed-size cells, historically 512 bytes, so that packet sizes reveal less about the underlying application traffic. Each cell is wrapped in layers: encrypted for the exit, then for the middle, then for the guard. The guard strips its layer and forwards the cell; the middle strips its layer; the exit strips the last layer and delivers the payload to the destination stream. Replies travel in reverse, with each relay adding a layer, and only your client can remove all three.
+
+Circuits are short-lived: Tor typically builds a new one every ten minutes for new streams and isolates streams by context, so different sites cannot be trivially linked through a shared exit. That cryptographic and routing work, across possibly distant volunteer relays, is one reason Tor Browser feels slower.
+
+<Callout title="No single relay sees the whole picture" tone="blue">
+The guard knows who you are but not where you are going. The exit knows where the traffic goes but not who sent it. The middle knows neither. Anonymity in Tor comes from that separation, not from any one relay being trustworthy.
+</Callout>
+
+## The directory consensus: agreeing on the network
+
+Before a client can choose relays, it needs a trustworthy list of them: their addresses, keys, bandwidth, flags, and exit policies. Tor solves this with a set of directory authorities, a small group of specially trusted servers run by known operators. Every hour, the authorities vote on the state of the network and sign a consensus document listing the relays they agree exist and the properties each relay has.
+
+Your client downloads the consensus, verifies the signatures, and uses it for path selection. Flags in the consensus mark relays suitable as guards, exits, or stable and fast nodes, and bandwidth weights steer clients toward relays that can actually carry load. This weighted selection matters for security as well as performance: if clients chose uniformly, an adversary could flood the network with cheap, low-bandwidth relays and be selected often. Weighting by measured bandwidth makes that attack expensive.
+
+The directory system is the most centralised part of Tor, and deliberately so. A fully decentralised directory would be vulnerable to Sybil attacks, where one adversary invents many fake relays. A small set of known authorities, signing a public consensus that anyone can inspect and archive, makes manipulation visible. Researchers routinely monitor the consensus for suspicious relays, and bad relays are removed by authority vote. Trust here is not blind; it is narrow, public, and auditable.
+
+Bridges address censorship: where known relays are blocked, a client connects through a bridge whose address is not in the public consensus, often with a pluggable transport disguising Tor traffic as ordinary HTTPS. The rest of the circuit proceeds as normal.
+
+## Onion services: reachable without a location
+
+Tor also lets a server be reached without revealing where it is. These are onion services, formerly called hidden services, with addresses ending in .onion. A version 3 onion address is 56 characters of base32, derived directly from the service's public key, so the address itself authenticates the service: if you connect to that address, cryptography guarantees you are talking to the holder of the corresponding private key, with no certificate authority involved.
+
+The connection process avoids any direct link. The service chooses introduction points — relays that will accept introduction requests on its behalf — and publishes a signed descriptor, stored in a distributed hash table across relays, saying where those introduction points are. A client that wants to connect picks a rendezvous point, builds a circuit to it, and sends an introduction message through an introduction point, encrypted for the service. The service then builds its own circuit to the same rendezvous point, and the two circuits are spliced together. From then on, traffic flows client to rendezvous to service, with both sides protected by Tor circuits and neither side learning the other's IP address.
+
+The rendezvous point only joins two circuits and cannot read the end-to-end encrypted traffic, and there is no exit relay to observe or tamper with content. Journalists' tip boxes, messaging infrastructure, and privacy-respecting mirrors of ordinary websites use onion services for exactly these properties.
+
+A simplified sketch of the rendezvous idea looks like this:
+
+```text
+Client ---- circuit ---- Rendezvous point ---- circuit ---- Onion service
+   |                                                            |
+   +---- introduction request via introduction point ---------+
+        (encrypted for the service, names the rendezvous point)
+```
+
+## Traffic analysis and the limits of anonymity
+
+Tor's own documentation is blunt that it does not solve every anonymity problem. The most important attack is end-to-end traffic correlation. Because Tor is low-latency, traffic patterns are largely preserved: bursts, pauses, and total volume entering the network at a guard resemble patterns leaving at an exit. An adversary who can observe both ends — for example, a large network operator, an intelligence agency with broad access, or someone running many relays — can correlate those patterns statistically and link a user to a destination, even without breaking any encryption.
+
+Related attacks exploit guard discovery and website fingerprinting: a local observer may classify visited sites from cell timing and sizes, with worrying accuracy in closed-world research tests. Padding and fixed cell sizes raise the cost of such attacks without eliminating them.
+
+Application-layer leaks are just as dangerous. Tor anonymises the network path, not your behaviour. Logging into a personal account, reusing a distinctive username, posting documents with identifying metadata, or running a browser that broadcasts a unique fingerprint can deanonymise a user whose network traffic was perfectly protected. This is why the Tor Browser is more than Firefox with a proxy: it standardises window sizes, blocks many fingerprinting surfaces, isolates storage by site, and routes DNS through Tor so name lookups do not leak to a local resolver. Using Tor through a random application that leaks DNS or sends identifying headers throws away much of the protection.
+
+<Callout title="Tor hides relationships, not behaviour" tone="green">
+Layered encryption separates your identity from your destination, but it cannot stop you identifying yourself. Accounts, fingerprints, document metadata, and writing style all live above the network layer, and Tor Browser exists to control as many of those leaks as possible.
+</Callout>
+
+## Exit risks, HTTPS, and Tor versus VPN
+
+The exit relay is where Tor traffic re-enters the ordinary internet, and that boundary deserves respect. If the destination uses HTTPS, the exit sees only encrypted TLS traffic and the destination address, and cannot read or modify content without detection. If the destination is plain HTTP, the exit can read and alter everything, and historically some malicious exits have attempted exactly that, including credential theft and content injection. The practical rule is simple: Tor plus HTTPS protects content and relationships; Tor plus HTTP protects relationships only, and trusts the exit with the content.
+
+A VPN solves a different problem. With a VPN, your traffic is encrypted to one company's server, which then connects to destinations on your behalf. Your provider cannot see destinations, and websites see the VPN server's address, but the VPN company itself is positioned to see both who you are and where you go, and you must trust its logging policy, jurisdiction, and security. Tor distributes that trust across three independently operated relays so no single party holds both ends, at the cost of speed and convenience. A VPN is usually the better tool for streaming, torrenting where permitted, or securing traffic on untrusted Wi-Fi. Tor is the better tool when the adversary might include the intermediary itself, or when contacting an onion service.
+
+Combining them is not automatically safer: Tor over a VPN hides Tor use from your provider but exposes entry traffic to the VPN, while a VPN over Tor concentrates identity at the VPN account. For most people, Tor Browser alone, used carefully, is the coherent choice.
+
+## Frequently asked questions
+
+### Is Tor illegal or only used for wrongdoing?
+
+Tor is free, open-source software used by journalists, researchers, abuse survivors, businesses, law enforcement, and ordinary people who object to tracking, as well as by some criminals. The network was originally developed with United States government research funding, and simply running Tor Browser is legal in most countries, though a few jurisdictions block or restrict it. Like encryption generally, it is a dual-use privacy tool whose legitimacy depends on what it is used for.
+
+### Can my internet provider see that I am using Tor?
+
+Usually yes. Your provider can see a connection to a guard relay, whose address is public, though it cannot see your destinations or content through Tor. Where merely using Tor attracts attention or blocking, bridges and pluggable transports hide the fact that the traffic is Tor at all, by using unpublished entry points and disguising the protocol to resemble ordinary traffic.
+
+### Why is Tor slower than a normal connection?
+
+Your traffic crosses three volunteer relays, possibly on different continents, with layered encryption at each hop and fixed-size cells, instead of taking the shortest route to the destination. Congestion at popular relays and the deliberate choice of guards add further delay. Onion services join two circuits, so they can be slower still. The speed cost is the price of separating identity from destination.
+
+### Does Tor make me completely anonymous?
+
+No tool does. Tor strongly resists local observers, malicious single relays, and destination websites trying to learn your address, but a global adversary correlating traffic at both ends, a compromised device, browser fingerprinting, or your own identifying behaviour can still link activity to you. Anonymity is a property of the whole system and how you use it, not a switch Tor flips.
+
+### What is the difference between Tor and a VPN?
+
+A VPN trusts one company with both your identity and your destinations, in exchange for speed and simplicity. Tor spreads trust across three independent relays so no single party knows both ends, in exchange for slower, more specialised browsing. Choose a VPN for general traffic protection and region shifting; choose Tor when the intermediary itself is part of your threat model, or for onion services.
+
+## Try these free tools
+
+Checking certificates, domains, and request details is part of understanding any connection, and these free MeridianParagon tools help with that inspection:
+
+- [SSL Checker](https://meridianparagon.com/ssl-checker) — verify that a site's TLS certificate is valid, so exit relays cannot silently tamper with content.
+- [Domain Age Checker](https://meridianparagon.com/domain-age-checker) — see how long a domain has existed before trusting it with sensitive traffic.
+- [URL Parser](https://meridianparagon.com/url-parser) — break a link into scheme, host, path, and parameters to spot misleading destinations.
+- [HTTP Status Code Reference](https://meridianparagon.com/http-status-code-reference) — look up what a server response code actually means when a site behaves oddly over Tor.
+- [User Agent Detector](https://meridianparagon.com/user-agent-detector) — see what your browser announces about itself, a key part of fingerprinting risk.
+
+Tor's achievement is architectural: by wrapping traffic in layers, separating guard from exit, pinning guards, publishing a signed consensus, and splicing circuits at rendezvous points for onion services, it ensures that no single relay, website, or local observer holds the whole story. Its limits are equally architectural — low latency invites correlation, exits must be distrusted with plaintext, and behaviour above the network layer can undo everything. Understand both sides, use Tor Browser with HTTPS and disciplined habits, and onion routing becomes what it was designed to be: a practical way to keep who you are and where you are going from being the same fact.

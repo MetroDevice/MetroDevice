@@ -1,0 +1,124 @@
+import { Callout } from '@/components/Callout';
+
+An autonomous vehicle is often described as a robot on wheels, but that phrase hides the real engineering challenge. Driving is not one problem; it is a chain of problems that must be solved many times per second, under rain, glare, worn road markings, unpredictable pedestrians, and sensors that occasionally disagree with each other. The vehicle must sense the world around it, locate itself precisely on a map, recognise and track other road users, predict what they might do next, choose a safe path, and turn that path into steering, braking, and acceleration commands, all while proving to regulators and passengers that the whole system fails safely when something goes wrong. This guide explains how that chain works, from cameras, lidar, and radar through sensor fusion, high-definition maps, behaviour prediction, and motion planning, to the levels of automation and the safety validation that decides whether a system is ready for public roads.
+
+![autonomous vehicle sensing surrounding traffic with camera lidar and radar fields](/images/how-autonomous-vehicles-work-perception-and-planning.jpg)
+
+## The driving stack: sense, locate, predict, plan, act
+
+Engineers usually draw the software as a pipeline, even though real systems loop information back and forth constantly. Sensing hardware collects raw measurements. Perception turns those measurements into objects: vehicles, cyclists, pedestrians, lane markings, traffic lights, signs, and free space. Localisation estimates where the vehicle itself is, to within centimetres. Prediction forecasts how nearby agents may move over the next few seconds. Planning chooses a trajectory, meaning a path through space combined with a speed profile over time. Control then tracks that trajectory with steering and pedal actuators, while a safety layer watches everything and can demand a stop.
+
+Each stage works on a different timescale. Control loops may run a hundred times per second or faster, because a steering correction delayed by half a second at motorway speed means travelling many metres in the wrong direction. Perception typically updates ten to thirty times per second, limited by camera frame rates and lidar rotation. Prediction looks several seconds ahead, because a vehicle approaching a junction must reason about a car that has not yet entered it. Planning balances immediate comfort against longer route goals from navigation. Keeping these timescales consistent, so that a plan is never based on stale perception, is one of the quiet disciplines that separates a demonstration from a dependable product.
+
+## Cameras, lidar, and radar: three ways of seeing
+
+No single sensor is good at everything, which is why most serious systems combine several. Cameras are inexpensive, high resolution, and rich in meaning. They read traffic light colours, road signs, lane paint, brake lights, and the subtle body language of a pedestrian about to cross. Their weakness is depth: a single camera estimates distance indirectly from apparent size and motion, and performance falls in darkness, fog, heavy rain, and glare. Stereo camera pairs recover depth by triangulation, much as human eyes do, but only over limited range and with careful calibration.
+
+Lidar, short for light detection and ranging, fires pulses of laser light and times their return, building a three-dimensional point cloud of the surroundings. Because it measures distance directly and works in darkness, lidar gives precise geometry for vehicles, kerbs, and obstacles, and it makes free-space detection far more reliable. Its weaknesses are cost, sparse points at long range, difficulty reading colour or text, and degradation in heavy precipitation, where droplets scatter the pulses. Modern solid-state lidar designs remove spinning parts and reduce size, but the physics of range, resolution, and weather remains a trade-off.
+
+Radar sends radio waves instead of light. It measures range and, through the Doppler effect, relative velocity extremely well, and it keeps working in rain, fog, and dust that trouble optical sensors. That makes radar excellent for detecting a fast-approaching vehicle or confirming that an object ahead is moving. Its spatial resolution, however, is coarse: a radar return says something is there, but often not exactly what shape it has or precisely which lane it occupies. Ultrasonic sensors fill the last gap at parking speeds, measuring nearby obstacles over a few metres. A well-designed suite assigns each sensor the questions it answers best and cross-checks the rest.
+
+| Sensor | Measures best | Typical strengths | Main weaknesses |
+|---|---|---|---|
+| Camera | Colour, text, meaning | Traffic lights, signs, lanes, low cost | Depth is indirect, glare, darkness, fog |
+| Lidar | Precise 3D geometry | Direct range, works at night, free space | Cost, sparse at distance, heavy rain |
+| Radar | Range and velocity | All-weather, Doppler speed, long range | Coarse shape and lane position |
+| Ultrasonic | Very near obstacles | Parking, cheap, simple | Short range, slow, weather sensitive |
+| GPS and inertial units | Position and motion | Global location, heading, acceleration | GPS error in cities, drift over time |
+
+## Sensor fusion and calibration
+
+Fusion is the process of combining these partial views into one coherent model of the scene. Early fusion merges raw data, for example projecting lidar points onto a camera image so each point gains colour. Late fusion merges object lists, so a camera detection and a radar track that agree in position reinforce each other. Most production systems use a hybrid, with tracking filters that maintain each object's position, velocity, and uncertainty over time, updating the estimate whenever a new measurement arrives.
+
+None of this works without calibration. The system must know exactly where each sensor sits on the vehicle, which direction it faces, and how its clock relates to the others. A camera rotated by a fraction of a degree will place a distant pedestrian in the wrong lane. A timestamp error of a tenth of a second, at motorway speed, shifts an object by several metres. Calibration is therefore measured in the factory, checked automatically in service, and monitored continuously, because a minor knock in a car park can move a sensor enough to matter. Time synchronisation, often using precision timing protocols across the vehicle network, is as much a safety feature as any algorithm.
+
+Fusion also has to represent doubt honestly. A detection seen clearly by three sensors deserves high confidence. A faint shape in fog seen by one deserves low confidence, and the planner should respond by slowing down and leaving more space, not by treating the guess as fact or ignoring it entirely. Representing uncertainty, rather than collapsing everything to yes or no, is central to safe decision-making.
+
+<Callout title="Redundancy is not duplication" tone="blue">
+Cameras, lidar, and radar fail in different weather, lighting, and geometry, so combining them covers weaknesses no single sensor can fix alone. The goal is independent evidence about the same object, so one blinded sensor degrades confidence instead of blinding the vehicle.
+</Callout>
+
+## HD maps and localisation: knowing where you are
+
+A human driver uses a rough mental map and reads the road as it comes. An autonomous vehicle typically uses a high-definition map built in advance by survey vehicles. Such a map records lane geometry to centimetre accuracy, kerb positions, crosswalks, traffic light locations, speed limits, and the connectivity of lanes through junctions. With that prior knowledge, the vehicle does not have to discover from scratch where the road goes; it has to confirm where it is within a known structure and notice what has changed, such as roadworks or a parked truck.
+
+Localisation is the estimation of the vehicle's pose: position, heading, and often pitch and roll. Satellite navigation gives a global fix but can err by metres, especially between tall buildings where signals reflect. Inertial measurement units track acceleration and rotation, but small errors accumulate into drift. Wheel odometry helps at low speed. The precise fix usually comes from matching live sensor data against the map: lidar points aligned to mapped kerbs and building fronts, camera features matched to mapped landmarks, or radar reflections compared with a stored signature. Fusing these sources in a filter yields the centimetre-level estimate that lane-keeping requires.
+
+## Perception: detection, segmentation, and tracking
+
+Perception converts sensor data into the objects and surfaces the rest of the stack reasons about. Deep neural networks dominate this stage. Object detection models draw boxes around vehicles, cyclists, and pedestrians in images or point clouds and classify them. Semantic segmentation labels every pixel or point with a category such as road, pavement, vegetation, or building. Instance segmentation separates individual objects of the same class. Lane detection finds markings and road edges, traffic light recognition determines signal state, and sign recognition reads speed limits and warnings.
+
+Raw detections from a single frame are noisy, so tracking links them over time. A tracker maintains identity, so the cyclist seen now is recognised as the same cyclist seen a moment ago, and estimates velocity and heading from the history. Tracking also smooths jitter and bridges brief occlusions, for example when a pedestrian passes behind a parked van. The output is a scene model: a list of tracked agents with positions, sizes, speeds, classifications, and confidence values, plus drivable space and static structure.
+
+Perception errors come in two flavours with opposite dangers. A false negative, missing a real obstacle, can cause a collision. A false positive, inventing an obstacle, can cause harsh braking that endangers following traffic. Tuning the balance, and testing against rare but critical cases such as a child chasing a ball, a wheelchair user, a fallen ladder, or an emergency vehicle approaching from behind, is where much of the safety work lives. Data collection therefore targets edge cases deliberately, and simulation replays and mutates recorded scenes to create variations no fleet has yet encountered.
+
+## Prediction: forecasting what others will do
+
+Knowing where everyone is now is not enough; the vehicle must anticipate where they will be. Prediction models estimate future trajectories for each nearby agent. A simple model assumes constant velocity. A better one respects road geometry, so a car in a turning lane is predicted to turn. Modern learned models consider interactions: a driver edging forward at a junction, a cyclist glancing over a shoulder, a pedestrian slowing at the kerb. They output not one future but several plausible futures with probabilities, because human behaviour is genuinely uncertain.
+
+## Planning and control: choosing and following a path
+
+Planning happens in layers. Route planning, like ordinary navigation, chooses roads from origin to destination. Behaviour planning decides manoeuvres: stay in lane, change lane, yield, overtake, stop at the line. Motion planning turns a manoeuvre into a smooth trajectory that respects vehicle dynamics, keeps clearance from obstacles, limits lateral and longitudinal acceleration for comfort, and obeys traffic rules. Optimisation methods search for the trajectory minimising a cost that blends progress, comfort, clearance, and rule compliance, while sampling methods test many candidate paths and keep the best valid one.
+
+Control executes the trajectory. Lateral control steers to follow the path, longitudinal control manages speed with acceleration and braking, and both must account for road slope, vehicle load, tyre grip, and actuator delay. Model predictive control, which repeatedly simulates the vehicle's response over a short horizon and optimises inputs, is common because it handles constraints explicitly. The result should feel unremarkable: smooth, predictable motion that other road users can read easily. Predictability is itself a safety feature, since surrounding drivers plan around what they expect the vehicle to do.
+
+```python
+# Simplified planning loop, run many times per second
+while driving:
+    scene = perception.latest_objects()
+    pose = localisation.estimate()
+    futures = prediction.forecast(scene, horizon_seconds=5)
+    trajectory = planner.choose(pose, scene, futures)
+    if safety_monitor.vetoes(trajectory, scene):
+        trajectory = planner.stop_safely(pose, scene)
+    steering, throttle, brake = controller.track(trajectory)
+    actuators.apply(steering, throttle, brake)
+```
+
+<Callout title="Planning must keep an exit" tone="green">
+A safe trajectory is not only collision-free now; it preserves a way out if another road user does something unexpected. Good planners keep braking distance, lateral clearance, and a fallback stop available at every moment, rather than committing to a path that only works if everyone behaves.
+</Callout>
+
+## Levels of automation and who is responsible
+
+The widely used SAE levels describe who does what. At Level 0 there is no automation beyond warnings. Level 1 assists with either steering or speed, such as adaptive cruise control alone. Level 2 combines steering and speed assistance, but the human must supervise constantly and remains responsible; many marketed driver-assistance systems sit here, whatever their names suggest. Level 3 lets the system drive in defined conditions while expecting a human to take over when asked, which raises hard questions about handover time. Level 4 drives fully within a defined operational design domain, such as a mapped city area in fair weather, without expecting human intervention. Level 5, full automation everywhere in all conditions, remains an aspiration rather than a product.
+
+The operational design domain is the honest part of any claim. It specifies geography, road types, speed range, weather, lighting, and traffic conditions where the system is designed to work. A robotaxi validated in a sunny, gridded suburb has not thereby been validated in snow, on unmarked rural roads, or in dense mixed traffic with informal conventions. Reading the domain, not the headline level, tells you what a system actually promises.
+
+## Safety validation: proving it before trusting it
+
+Because driving is safety-critical, development follows structured safety processes. Hazard analysis enumerates failures and their severity. Requirements flow down to components, and verification tests each one. Simulation runs millions of scenarios, including rare and dangerous ones that cannot be staged on roads. Closed-course testing uses soft targets and professional drivers. Public-road testing with safety drivers gathers real-world data, and disengagements and near misses are analysed for patterns. Standards for functional safety and for the safety of the intended functionality address both component failures and the limits of perception algorithms themselves.
+
+## Frequently asked questions
+
+### Why do autonomous vehicles need lidar if cameras are cheaper?
+
+Cameras excel at meaning, such as traffic light colour and sign text, but estimate depth indirectly and struggle in darkness and glare. Lidar measures three-dimensional geometry directly and works at night, giving reliable obstacle position and free space. Combining them, often with radar for all-weather velocity, provides independent evidence, so one sensor's weakness does not become the vehicle's blindness. Some systems attempt camera-only designs, which shifts the burden onto software and validation.
+
+### What is an HD map, and why does the vehicle need one?
+
+An HD map is a centimetre-accurate prior record of lane geometry, kerbs, crosswalks, signals, and lane connectivity. It lets the vehicle localise precisely by matching live sensor data to known structure, anticipate road layout beyond sensor range, and focus perception on what has changed. The map never overrides live sensing for immediate obstacles, because roads change and stale data must not outrank physical reality.
+
+### How does the vehicle predict what a pedestrian will do?
+
+Prediction models combine the pedestrian's tracked position and velocity with context such as crosswalk location, kerb proximity, signal state, and body orientation, then output several plausible future paths with probabilities. The planner weighs likely paths most, keeps clearance and braking options for dangerous ones, and moves predictably so the pedestrian can also anticipate the vehicle. Uncertainty is represented explicitly rather than hidden behind a single guess.
+
+### What is the difference between Level 2 and Level 4 automation?
+
+At Level 2 the system assists with steering and speed together, but the human must supervise continuously and is responsible for driving. At Level 4 the system drives fully within a defined operational design domain, such as a mapped area in specified weather, and handles its own failures by reaching a safe stop without expecting human takeover. The domain limits are part of the definition, not fine print.
+
+### How is safety proven before driverless service launches?
+
+Through layered evidence rather than a single test: hazard analysis, component verification, large-scale simulation of common and rare scenarios, closed-course testing, supervised public-road driving, analysis of disengagements and near misses, and gradual expansion of the operating domain. Because serious crashes are rare, mileage alone is weak evidence, so regulators and operators look for coverage of the scenario space and honest incident reporting.
+
+## Try these free tools
+
+Speed, cameras, and image evidence sit underneath every autonomous driving discussion, and these free MeridianParagon tools help you explore the basics:
+
+- [Speed Converter](https://meridianparagon.com/speed-converter) — convert between kilometres per hour, miles per hour, and metres per second when comparing stopping distances.
+- [Camera Test](https://meridianparagon.com/camera-test) — check a webcam's resolution, frame rate, and field of view, the same qualities that shape vehicle cameras.
+- [EXIF Viewer and Remover](https://meridianparagon.com/exif-viewer-remover) — inspect and strip photo metadata such as location and timestamps before sharing images.
+- [Image Compare](https://meridianparagon.com/image-compare) — place two images side by side to spot differences, much as perception systems compare frames.
+- [Video Info](https://meridianparagon.com/video-info) — read resolution, codec, and frame rate details from video files recorded by dashcams and test rigs.
+
+An autonomous vehicle succeeds when the whole chain holds: sensors with complementary strengths, fusion that respects calibration and uncertainty, localisation against an honest map, perception and tracking that rarely miss and rarely invent, prediction that admits several futures, planning that always keeps an exit, and control smooth enough for others to read. The levels of automation and the size of the operational domain say how much of that chain the machine truly owns. Judged that way, autonomy is not a single breakthrough but disciplined engineering, validated scenario by scenario, until the safe behaviour is also the ordinary behaviour.

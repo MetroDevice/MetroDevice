@@ -1,0 +1,127 @@
+import { Callout } from '@/components/Callout';
+
+When you compile a program, the compiler is only half the story. It translates each source file in isolation, producing fragments full of placeholders: calls to functions defined elsewhere, references to variables whose addresses are unknown, and library routines that have not been chosen yet. Something must stitch those fragments into a runnable whole, decide where everything lives in memory, and, at launch time, map it into a process and hand control to the first instruction. Those jobs belong to the linker and the loader. This guide explains how linkers and loaders work on Linux using the ELF format: compilation units and object files, sections and symbols, symbol resolution, relocation, static versus dynamic linking, the PLT and GOT, position-independent code and ASLR, and the tools nm, readelf, and ldd.
+
+![object files being stitched by a linker into an executable](/images/how-linkers-and-loaders-work-elf.jpg)
+
+## Compilation units and object files
+
+C, C++, Rust, and similar languages compile one translation unit at a time. A translation unit is a source file after preprocessing, with headers inlined and macros expanded. The compiler turns it into an object file, conventionally ending in .o, containing machine code for the functions defined there plus metadata describing what the file provides and what it needs. Compiling separately is what makes large builds feasible: change one file, recompile one object, and relink, instead of rebuilding the world. Build systems exist largely to track which units are stale.
+
+An object file is relocatable, meaning its code is not yet bound to final addresses. A call to a function in another file is emitted as a placeholder instruction with a note saying, in effect, fill in the address of this symbol later. A reference to a global variable is similarly unresolved. Even references within the same file may be left as placeholders, because the linker may place sections in an order the compiler cannot foresee, and because features such as function section garbage collection let the linker discard unreferenced code. The compiler's job ends at producing correct code modulo addresses; assigning those addresses is the linker's art.
+
+On Linux, object files, executables, shared libraries, and core dumps all use ELF, the Executable and Linkable Format. That uniformity is elegant: the same parsing tools inspect every stage, a shared library is essentially an executable that is not meant to be run directly, and the static linker and dynamic loader are two consumers of one format, one at build time and one at run time.
+
+## Anatomy of an ELF file: sections and segments
+
+An ELF file begins with a header identifying the format, architecture, word size, and entry point, followed by two views of the contents. Sections are the link-time view, named regions such as .text for machine code, .rodata for read-only constants and string literals, .data for initialised writable globals, .bss for zero-initialised globals that occupy no space in the file, and .symtab and .strtab for the symbol table and its strings. Debug information lives in .debug sections, and exception-handling tables in .eh_frame. Sections are what the linker manipulates: it concatenates input sections of the same kind from many objects into output sections, discards some, and assigns addresses.
+
+Segments are the run-time view, described by program headers. Each loadable segment says: map this range of the file at this virtual address with these permissions, readable, writable, executable. The kernel and dynamic loader work with segments, not sections, because memory protection operates on pages. Typically one segment holds read-only code and constants, another holds writable data, and the separation is a security feature: code pages cannot be written, data pages cannot be executed, so a bug that overwrites data does not directly create executable code. A stripped executable may have no section headers at all and still run perfectly, because the loader never needed them; sections are for linkers and humans, segments are for the kernel.
+
+| ELF component | View | Purpose |
+|---|---|---|
+| ELF header | Both | Architecture, type, entry point |
+| .text section | Link time | Machine code |
+| .rodata section | Link time | Constants and string literals |
+| .data and .bss | Link time | Initialised and zeroed globals |
+| .symtab and .dynsym | Link time, run time | Symbol tables |
+| .rela.text | Link time | Relocation entries for code |
+| Program headers | Run time | Segments to map, with permissions |
+| .dynamic section | Run time | Dependencies and loader instructions |
+| .plt and .got | Run time | Lazy binding machinery |
+
+## Symbols: definitions, references, and binding
+
+Symbols are the names that connect object files. Each symbol table entry records a name, a value that becomes an address, a size, a type such as function or object, and a binding. Global symbols are visible across files: a function defined in one object can be called from another. Local symbols, including static functions and variables in C, are private to their file, which is why two files can each have a static helper with the same name. Weak symbols provide defaults that a strong definition elsewhere overrides, a mechanism used for optional library hooks and for template instantiations in C++ that may appear in many objects but must be merged into one.
+
+An undefined symbol is a reference with no definition in that file: a promise that some other object or library will provide it. The linker collects definitions and references from all inputs and performs symbol resolution, matching each reference to exactly one definition. Two strong definitions of the same global produce the familiar multiple definition error. A reference with no definition produces an undefined reference error, the message every C programmer meets when forgetting to link a library, such as the maths library for square root on older toolchains. Resolution sounds like bookkeeping, but it is where link order, archive semantics, and weak symbols create genuinely subtle behaviour.
+
+Static libraries, the .a archives, are bundles of object files with an index of the symbols they define. The traditional Unix linker processes archives in a single left-to-right pass: it pulls in an archive member only if that member defines a symbol that is currently undefined. This is why library order on the command line matters and why circular dependencies between archives sometimes need repetition or grouping flags. Modern linkers offer options to rescan, but understanding the single-pass rule explains a large share of mysterious undefined references.
+
+## Relocation: filling in the placeholders
+
+Once symbols are resolved and sections are placed at addresses, the linker performs relocation: it walks the relocation entries the compiler left behind and patches the placeholders. Each entry says where to patch, which symbol it refers to, what formula to apply, and an addend adjusting the value. Formulas reflect instruction encodings. A direct call on x86-64 typically uses a thirty-two-bit PC-relative displacement, computed as target address minus the address of the next instruction, so the code works wherever it is loaded as long as distances stay fixed. An absolute sixty-four-bit address is stored in full. Access to a global variable often goes through a PC-relative reference to a slot in the Global Offset Table, described below.
+
+Linker scripts give experts control over placement, defining memory regions and section order, which is essential in embedded firmware where code must land at exact addresses in flash. Most developers never write one, but the default script silently shapes every binary they ship.
+
+<Callout title="The compiler emits placeholders, the linker assigns addresses" tone="blue">
+An object file is correct code with unknown addresses. Symbol resolution decides which definition each reference means, section placement decides where things live, and relocation patches every placeholder with the final value. Most link errors are failures of the first step, not the last.
+</Callout>
+
+## Static linking versus dynamic linking
+
+Static linking copies library code into the executable at build time. The result is self-contained, starts quickly, and behaves identically everywhere, at the cost of larger files, duplicated code across programs, and the need to relink to pick up library security fixes. Fully static binaries are popular for containers and rescue tools, where depending on the host libraries is a liability.
+
+Dynamic linking defers the connection to run time. The executable records the shared libraries it needs, by their SONAME, such as libc.so.6, and leaves references to their symbols undefined in a dynamic symbol table. At launch, the dynamic loader finds and maps those libraries, resolves the symbols, and patches the references. Programs share one copy of library code in memory, updates to a library benefit every program, and plugins become possible through explicit loading at run time. The costs are startup work, version sensitivity, and the classic dependency problems when a required library is missing or incompatible. Symbol versioning, where libraries tag symbols with versions such as GLIBC_2.34 and executables record the versions they were built against, lets the loader detect a too-old library and fail with a clear message instead of crashing mysteriously.
+
+## The PLT and GOT: calling shared libraries
+
+Calling a function in a shared library poses a puzzle. The call instruction needs a target address, but the library may be loaded at a different address in every process, and resolving every symbol at startup would slow launches. The solution combines two structures. The Global Offset Table, GOT, is a writable table of addresses, one slot per external symbol. Code accesses external variables and functions indirectly through GOT slots using PC-relative addressing, so the code itself never contains absolute addresses and can be shared read-only between processes. The loader fills GOT slots with the real addresses after mapping libraries.
+
+The Procedure Linkage Table, PLT, adds lazy binding for functions. A call to printf actually calls a small PLT stub, which jumps through the corresponding GOT slot. Initially that slot points back into the PLT stub's second half, which pushes an identifier and jumps to the dynamic loader's resolver. The resolver finds the real printf, writes its address into the GOT slot, and jumps to it. Every later call goes straight through the patched slot at full speed. Only functions actually called are ever resolved, which keeps startup fast for programs linking many libraries. The environment variable LD_BIND_NOW, or the linker flag for full RELRO, forces eager resolution of everything at startup, trading launch time for security, because a fully resolved GOT can then be made read-only so attackers cannot overwrite function pointers in it.
+
+```bash
+# Inspect an executable from the outside in
+file ./program
+readelf -h ./program        # ELF header and entry point
+readelf -l ./program        # segments the loader will map
+readelf -d ./program        # needed libraries and dynamic info
+nm -D ./program             # dynamic symbols, U means undefined
+ldd ./program               # libraries the loader resolves
+objdump -d ./program        # disassembly, including PLT stubs
+```
+
+## Position-independent code, PIE, and ASLR
+
+For libraries to load at arbitrary addresses, and for executables to be randomised, code must be position independent. Position-independent code, PIC, avoids absolute addresses: it reaches data through PC-relative references and the GOT, and reaches functions through the PLT. Shared libraries are always built this way. Executables built as position-independent executables, PIE, are technically shared objects with an entry point, and the kernel can load them at a randomised base address.
+
+That randomisation is ASLR, address space layout randomisation. The kernel randomises the base addresses of the executable, libraries, heap, stack, and memory mappings, so an attacker exploiting a memory bug cannot reliably know where useful code or data sits. ASLR depends on PIC and PIE to work for the main executable; a traditional non-PIE executable loads at a fixed address and gives attackers one known anchor. Modern distributions build PIE by default, enable full RELRO, stack canaries, and non-executable stacks, layering these loader and linker features into a baseline that raises the cost of exploitation considerably. None of them fix bugs, but together they convert many would-be exploits into mere crashes.
+
+
+## What the loader actually does at launch
+
+When you run a dynamically linked program, the kernel reads the ELF header and program headers, maps the executable's segments, and notices the PT_INTERP segment naming the dynamic loader, usually ld-linux. It maps the loader too, builds the initial stack with arguments, environment, and an auxiliary vector of useful facts such as page size and random bytes, then jumps to the loader rather than to your code. The loader maps each needed library and its dependencies, applies relocations, resolves symbols eagerly or lazily as configured, runs library initialisers in dependency order, and finally calls the executable's entry point, conventionally _start, which initialises the C library and calls main. Exit runs destructors and registered handlers in reverse. Statically linked programs skip the interpreter entirely: the kernel maps the segments and jumps straight to _start.
+
+Library search follows defined rules: directories in the executable's DT_RPATH or DT_RUNPATH, the LD_LIBRARY_PATH environment variable, the loader cache maintained by ldconfig, and default system directories. That order explains both the power and the danger of LD_LIBRARY_PATH, which can substitute libraries for testing but must never be attacker-controlled, so the loader ignores it for setuid programs. The same machinery supports dlopen for plugins, loading a library mid-run, resolving its symbols, and calling functions through pointers obtained from dlsym.
+
+<Callout title="Sections are for linkers, segments are for the kernel" tone="green">
+A stripped binary with no section headers still runs, because the loader maps segments described by program headers. When debugging link problems think in sections and symbols; when debugging load or permission problems think in segments.
+</Callout>
+
+## Inspecting binaries with nm, readelf, and ldd
+
+Three tools answer most questions. nm lists symbols: T for defined text symbols, U for undefined references, W for weak symbols, with -D restricting output to the dynamic table that matters for shared libraries. readelf shows everything ELF: headers with -h, segments with -l, sections with -S, dynamic entries and needed libraries with -d, relocations with -r, and symbol tables with -s, without executing the file, which makes it safe for untrusted binaries. ldd asks the loader which libraries would be resolved and where, invaluable for missing-library errors, though it should be avoided on untrusted files because some implementations effectively run the loader. objdump disassembles and shows PLT stubs; strings extracts printable text; and setting LD_DEBUG to libs or bindings makes the loader narrate its search and symbol resolution, turning guesswork into evidence.
+
+## Frequently asked questions
+
+### What is the difference between a linker and a loader?
+
+The linker works at build time, combining object files and libraries, resolving symbols, placing sections, and patching relocations to produce an executable or shared library. The loader works at run time: the kernel maps the executable, and the dynamic loader maps shared libraries, resolves their symbols, applies remaining relocations, runs initialisers, and transfers control to the entry point.
+
+### Why does library order on the link command matter?
+
+Traditional linkers scan static archives once, left to right, pulling in a member only if it defines a currently undefined symbol. A library placed before the objects that need it may be skipped, causing undefined references. Put libraries after the objects that use them, dependents before dependencies, or use grouping flags for circular archive dependencies.
+
+### What are the PLT and GOT for?
+
+The Global Offset Table holds addresses of external functions and variables, filled in by the dynamic loader, so position-independent code can reach them indirectly. The Procedure Linkage Table provides stubs for function calls that trigger lazy resolution on first use, patching the GOT slot so later calls go directly to the real function.
+
+### What is the difference between static and dynamic linking?
+
+Static linking copies library code into the executable, producing a self-contained but larger binary that must be relinked for library updates. Dynamic linking records library dependencies and connects them at launch, sharing code between programs and allowing independent updates, at the cost of startup work and dependency management.
+
+### Why build position-independent executables?
+
+A PIE can be loaded at a randomised base address under ASLR, denying attackers a known anchor in memory. It requires position-independent code that uses PC-relative addressing and the GOT instead of absolute addresses. Modern distributions enable PIE, full RELRO, and stack canaries by default as layered exploit mitigations.
+
+## Try these free tools
+
+Working with object files, permissions, and build artefacts is easier with small utilities, and these free MeridianParagon tools cover the everyday cases:
+
+- [Gitignore Generator](https://meridianparagon.com/gitignore-generator) — keep object files, executables, and build output out of version control.
+- [Chmod Calculator](https://meridianparagon.com/chmod-calculator) — work out executable and library permission bits without guessing octal values.
+- [Code Beautifier](https://meridianparagon.com/code-beautifier) — tidy source code before compiling so build errors are easier to read.
+- [JavaScript Minifier](https://meridianparagon.com/javascript-minifier) — shrink scripts the way linkers shrink binaries, by removing what is not needed.
+- [MIME Type Lookup](https://meridianparagon.com/mime-type-lookup) — identify how servers label downloadable binaries and shared libraries.
+
+Linkers and loaders are the unglamorous machinery that turns separately compiled fragments into running processes. Object files carry sections, symbols, and relocation placeholders; the linker resolves names, places sections, and patches addresses; ELF segments tell the kernel what to map; the PLT and GOT defer shared-library binding until it is needed; and PIC, PIE, and ASLR turn that flexibility into security. Learn to read a binary with readelf, nm, and ldd, and errors that once looked like magic become mechanical, diagnosable, and fixable.

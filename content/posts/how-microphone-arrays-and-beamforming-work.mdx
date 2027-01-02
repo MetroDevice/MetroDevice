@@ -1,0 +1,122 @@
+import { Callout } from '@/components/Callout';
+
+Say a wake word across a noisy kitchen and a smart speaker still hears you. Sit in a meeting and a conference device picks your voice out of air-conditioning hum, keyboard clicks, and three other talkers. Behind both tricks sits the same idea: several microphones, spaced a few centimetres apart, listening to the same sound from slightly different positions, and signal processing that exploits those tiny differences in arrival time and level. A microphone array can estimate where a sound came from, steer a listening beam toward a chosen direction, suppress noise arriving from elsewhere, and hand a cleaner signal to speech recognition or to a hearing aid. This guide explains how arrays and beamforming work, from geometry and time-delay estimation through delay-and-sum and MVDR beamformers, echo cancellation, and wake-word detection, to the practical limits set by rooms, reverberation, and physics.
+
+![microphone array steering a listening beam toward a speaker in a room](/images/how-microphone-arrays-and-beamforming-work.jpg)
+
+## Why one microphone is not enough
+
+A single microphone measures pressure over time at one point. It cannot tell whether a sound came from in front, behind, or above, and it receives wanted speech and unwanted noise mixed together with no spatial clue to separate them. Software can still help, using the statistical differences between speech and steady noise, but it is guessing from one channel. Add a second microphone a known distance away and geometry enters the picture: a sound from the left reaches the left microphone slightly earlier and slightly louder than the right, and that difference encodes direction. Add more microphones and the estimate sharpens, beams narrow, and nulls can be placed toward interferers.
+
+This is the same principle your ears use. Two ears separated by a head give interaural time and level differences that the brain turns into a sense of direction and an ability to follow one voice in a crowd, often called the cocktail party effect. Arrays generalise the trick with more sensors, known spacing, and mathematics instead of neurology. The applications follow naturally: smart speakers, phones, laptops, cars, hearing aids, conference systems, robots, and acoustic cameras that map noise sources in factories and wind tunnels.
+
+## Array geometry: spacing, aperture, and aliasing
+
+An array is defined by the positions of its microphones. Common shapes include a line of microphones along a laptop screen, a ring or disc on top of a smart speaker, a pair on a phone, two microphones on each hearing aid, and larger grids or spirals for acoustic imaging. Geometry determines what the array can resolve. The overall size, called the aperture, sets how narrow a beam can be: larger apertures focus more tightly, especially at low frequencies where wavelengths are long. A phone-sized array cannot form a tight beam at 200 hertz, because the wavelength is about 1.7 metres and the microphones sample only a tiny fraction of it.
+
+Spacing between neighbouring microphones sets the highest frequency that can be handled unambiguously. If microphones are too far apart for a short wavelength, the same time differences repeat for several directions, producing grating lobes, false beams that admit noise from the wrong place. The usual rule keeps spacing at or below half a wavelength at the highest frequency of interest, which is why speech arrays often use spacings of a few centimetres, and why broadband arrays mix spacings: close pairs for high frequencies, wide pairs for low frequencies. Designers also choose omnidirectional or directional microphone elements, since a directional element already favours sound from its front and can be combined with array processing for extra rejection behind the device.
+
+| Array shape | Typical device | Strengths | Limits |
+|---|---|---|---|
+| Two microphones | Phone, hearing aid | Direction cues, noise reduction, tiny size | Broad beam, front-back ambiguity |
+| Linear array | Laptop, soundbar, TV | Good steering along its axis, simple mounting | Poor resolution off-axis |
+| Circular or disc array | Smart speaker | Listening in all directions, compact | Small aperture at low frequencies |
+| Distributed array | Car cabin, meeting room | Large effective aperture, covers seats | Calibration and synchronisation are harder |
+| Large grid or spiral | Acoustic camera | Sharp noise-source maps | Cost, size, computation |
+
+Calibration matters too: mismatched sensitivity or phase, or a blocked microphone port, leaks noise the beamformer meant to cancel, so manufacturers measure and correct element differences.
+
+## Direction of arrival: estimating where sound came from
+
+Before steering a beam, the system often estimates the direction of arrival of the dominant sound. The basic measurement is the time difference of arrival between microphone pairs. If a source is broadside to a pair, the sound arrives simultaneously; if it is off to one side, one microphone hears it first, with a maximum delay equal to the spacing divided by the speed of sound. For a spacing of five centimetres, that maximum delay is only about 146 microseconds, a handful of samples at typical audio rates, so estimation needs interpolation finer than one sample.
+
+The classic estimator is cross-correlation: slide one signal against the other and find the shift where they match best. In reverberant, noisy rooms, plain correlation is blurred by echoes and by the spectrum of speech itself, so the GCC-PHAT method is widely used. It whitens the cross-spectrum, giving every frequency equal weight in phase, which sharpens the correlation peak and makes the delay estimate more robust. Peaks from several pairs are combined geometrically to yield a direction, and tracking smooths the estimate over time, because a talker does not teleport between frames.
+
+Direction estimation has honest limits. Reverberation sends copies of the voice from walls and ceiling, so the array hears many arrivals, not one. Competing talkers produce competing peaks. At low frequencies the delays are a tiny fraction of a period, so estimates are noisy; at high frequencies, spacing aliasing creates ambiguity. Practical systems therefore estimate direction mainly to guide beamforming and to show the user where the device is listening, while the beamformer itself does the heavy work of separation.
+
+<Callout title="Centimetres and microseconds" tone="blue">
+Sound travels about 343 metres per second in air, so a five-centimetre microphone spacing produces delays of at most about 146 microseconds. Beamforming is the art of measuring and compensating those microscopic differences accurately enough that wanted sound adds up and unwanted sound cancels.
+</Callout>
+
+## Delay-and-sum beamforming: aligning and adding
+
+The simplest beamformer is also the foundation of the field. To listen in a chosen direction, delay each microphone signal by the amount that compensates for the geometry, so that sound from that direction arrives in phase at every channel, then add the channels together. The wanted signal, now aligned, reinforces: with N microphones its amplitude grows in proportion to N. Noise arriving from other directions is misaligned, so it partially cancels, and uncorrelated sensor noise grows more slowly than the signal. The result is a spatial filter, a beam of sensitivity pointed where you want and weaker elsewhere, whose width depends on aperture and frequency.
+
+Delay-and-sum is robust, cheap to compute, and distorts the wanted signal very little, which is why it remains the baseline in hearing aids and speakers. Its weakness is that the beam shape is fixed by geometry. It cannot place a deep null exactly on a television while keeping the beam on a talker nearby, and at low frequencies, where the array is small compared with the wavelength, the beam is so broad that little spatial separation happens at all. Frequency-domain implementations apply a phase shift per frequency band instead of a time delay, which is equivalent and lets designers weight bands differently, for example using only the microphone pairs whose spacing suits each band.
+
+A close relative uses pairs of directional microphones or subtracts delayed signals to form cardioid and dipole patterns, favouring sound from the front and rejecting sound from behind or the sides. Hearing aids combine such fixed patterns with adaptive processing, switching as the acoustic scene changes. In every case the intuition is identical: arrange delays and weights so the target adds constructively and everything else adds destructively as much as physics allows.
+
+## Adaptive beamforming and MVDR
+
+Adaptive beamformers choose their weights from the data, aiming to preserve sound from the target direction while minimising total output power, which in practice means suppressing interferers and noise. The best-known formulation is MVDR, minimum variance distortionless response. It imposes a constraint that gain toward the target direction stays at unity, so the talker is not distorted, and subject to that constraint finds weights that minimise output variance using the estimated spatial covariance of the incoming sound. Where a strong interferer sits, the solution carves a null toward it. Generalised sidelobe cancellers and linearly constrained minimum variance designs are relatives with the same spirit.
+
+The power comes with fragility. MVDR needs a good estimate of the covariance and an accurate steering vector describing how the target reaches each microphone. In a reverberant room the target does not arrive as a clean plane wave; it arrives directly plus reflections, and if the model is wrong the beamformer may treat part of the wanted voice as noise and cancel it, an effect called signal cancellation. Diagonal loading, adding a small amount to the covariance diagonal, trades some null depth for robustness. Practical products blend approaches: a fixed delay-and-sum beam for stability, adaptive stages for interference, and postfilters that estimate residual noise in each frequency band and attenuate bands where noise dominates.
+
+```python
+# Delay-and-sum in the frequency domain, one band at a time
+for band in frequency_bands:
+    aligned = []
+    for mic in microphones:
+        delay = geometric_delay(mic.position, target_direction)
+        phase = -2 * pi * band.centre_frequency * delay
+        aligned.append(mic.spectrum[band] * exp(1j * phase))
+    beam_output[band] = mean(aligned)
+```
+
+## Echo cancellation and double-talk
+
+Arrays in speakers and phones face a special interferer: the device itself. When a smart speaker plays music or a phone plays the far-end caller through its loudspeaker, its own microphones hear that output loudly, and without treatment the far end hears their voice echoed back, or the wake-word detector triggers on the device's own audio. Acoustic echo cancellation models the path from loudspeaker to each microphone with an adaptive filter, predicts the echo, and subtracts it. The filter continuously adapts because the path changes when the device moves, a hand covers it, or the room changes.
+
+The hard case is double-talk, when the user speaks while the loudspeaker is playing. Adaptation must slow or freeze so the filter does not try to cancel the user's voice, and residual echo suppression must clean what remains without chopping speech. Nonlinearities in small loudspeakers create echo components a linear filter cannot fully predict, so modern systems add nonlinear modelling and neural postprocessing. Barge-in, interrupting a speaking assistant by voice, works only because echo cancellation removes the assistant's own voice well enough for the wake word and command to be heard through it.
+
+<Callout title="The beam is only half the system" tone="green">
+Real products chain beamforming with echo cancellation, noise suppression, dereverberation, and automatic gain control, then feed recognition. A weakness in any stage, such as echo leaking into the beam, becomes errors in transcription, so the stages are tuned together rather than in isolation.
+</Callout>
+
+## Wake words and always-listening design
+
+Always-listening devices run a small, efficient wake-word detector continuously, ideally on a low-power processor, and only wake the main system and start streaming or recognising speech after the phrase is heard. Beamforming helps twice: the array can listen in all directions with several beams, or estimate direction and focus, improving the detector's signal-to-noise ratio before any cloud processing. False accepts, waking when nobody spoke, and false rejects, missing a genuine call, trade off against each other and against the acoustic variety of real homes.
+
+Privacy design is part of the engineering. The wake-word stage typically runs locally, indicators show when audio is being captured, and hardware mute switches disconnect microphones physically on many devices. Users reasonably ask what is recorded, what leaves the device, and for how long, so clear controls matter as much as detection accuracy. Good array design supports this by doing the spatial work on-device and sending only the enhanced, relevant stream onward.
+
+## Smart speakers, hearing aids, cars, and meeting rooms
+
+In a smart speaker, a ring of microphones estimates direction, forms a beam toward the talker, cancels its own playback, and suppresses kitchen and television noise before recognition. In hearing aids, two or more microphones per ear, sometimes linked wirelessly between ears, form directional patterns that favour speech in front in restaurants and classrooms, while preserving enough environmental sound for safety and naturalness. The constraint is brutal: tiny batteries, tiny apertures, and no tolerance for audible artefacts or delay, since amplified sound mixing with direct sound creates comb filtering if latency grows.
+
+In cars, distributed microphones near each seat separate driver commands from road, wind, and passenger noise, and support hands-free calls and in-car communication that amplifies a rear passenger's voice to the front. In meeting rooms, ceiling arrays track talkers, steer beams automatically, and feed transcription and camera framing, replacing the table microphone nobody wants to pass around. Acoustic cameras scale the same mathematics up, with dozens or hundreds of microphones mapping which part of a machine, vehicle, or building is making noise, visualised as a heat map over a video image.
+
+Reverberation is the common enemy. Hard rooms smear speech with reflections that arrive from every direction, defeating the assumption of one clean arrival per source. Dereverberation algorithms estimate and subtract late reflections, room treatment reduces them at the source, and closer microphones raise the direct-to-reverberant ratio more cheaply than any algorithm. Moving the microphone nearer the mouth, as headsets do, remains the most effective noise reduction ever invented, and arrays are best understood as a way to recover some of that advantage at a distance.
+
+## Frequently asked questions
+
+### How does a microphone array know where a voice is coming from?
+
+It measures tiny differences in arrival time and level between microphones at known positions. A sound from the left reaches the left microphones first, with delays up to the spacing divided by the speed of sound. Methods such as GCC-PHAT estimate those delays robustly, and combining several pairs geometrically yields a direction estimate that can guide a beam and be tracked smoothly over time.
+
+### What is the difference between delay-and-sum and MVDR beamforming?
+
+Delay-and-sum applies fixed geometric delays so sound from the target direction adds in phase; it is robust and distortion-free but its beam shape is set by the array geometry. MVDR adapts its weights to the measured sound field, keeping unity gain toward the target while minimising output power, which places nulls on interferers. MVDR separates better but can cancel the wanted voice if its model of the target direction is wrong, so products blend both.
+
+### Why does beamforming work poorly for low-frequency noise?
+
+Beam width depends on aperture relative to wavelength. Low frequencies have wavelengths of metres, while a speaker or hearing aid array spans centimetres, so the microphones sample almost the same phase and cannot separate directions. Designers accept broad low-frequency beams, rely on noise suppression for rumble, and use wider microphone spacing where the product allows it.
+
+### How can a smart speaker hear me while it is playing music?
+
+Acoustic echo cancellation models the path from its loudspeaker to each microphone and subtracts the predicted playback from the captured signal, leaving the room sound, including your voice. Beamforming then focuses on your direction, and the wake-word detector listens to the cleaned stream. This barge-in capability depends on accurate, continuously adapting echo models and careful handling of double-talk.
+
+### Do more microphones always mean better results?
+
+More microphones help up to the limits of aperture, spacing, calibration, and computation. Extra elements within the same small housing add little at low frequencies, and mismatched or blocked microphones can hurt. Placement, enclosure design, echo cancellation, and room acoustics often matter as much as count, which is why a well-designed four-microphone array can outperform a careless eight-microphone one.
+
+## Try these free tools
+
+Hearing how your own microphones behave is the fastest way to make array ideas concrete, and these free MeridianParagon tools help:
+
+- [Mic Test](https://meridianparagon.com/mic-test) — check that a microphone is detected, hear its level, and spot dropouts or distortion.
+- [Sound Level Meter](https://meridianparagon.com/sound-level-meter) — measure ambient noise so you can judge the signal-to-noise ratio an array must overcome.
+- [Waveform Viewer](https://meridianparagon.com/waveform-viewer) — inspect recorded waveforms to see speech, silence, and noise bursts over time.
+- [Audio Info](https://meridianparagon.com/audio-info) — read sample rate, channels, and format details from audio files before processing them.
+- [Noise Reducer](https://meridianparagon.com/noise-reducer) — clean steady background noise from a recording and compare the result with the original.
+
+A microphone array turns geometry into intelligibility. Spacing and aperture set what physics allows, time-delay estimation finds the talker, delay-and-sum builds a dependable beam, adaptive methods such as MVDR carve nulls into interferers, and echo cancellation removes the device's own voice so conversation can overlap. The limits are equally physical: long wavelengths, reverberant rooms, and blocked ports. Understand those trade-offs and the behaviour of smart speakers, hearing aids, cars, and meeting systems stops looking like magic and starts looking like careful, measurable engineering.
