@@ -207,6 +207,14 @@ import HowTimeSynchronizationWorks from './posts/how-time-synchronization-works-
 import HowHapticFeedbackWorks from './posts/how-haptic-feedback-works-linear-resonant-actuators.mdx';
 import HowDigitalWatermarksWork from './posts/how-digital-watermarks-work-steganography-and-provenance.mdx';
 import HowScreenReadersWork from './posts/how-screen-readers-work-accessibility-tree.mdx';
+import HowCrdtsWork from './posts/how-crdts-work-collaborative-editing.mdx';
+import HowLsmTreesWork from './posts/how-lsm-trees-work-storage-engines.mdx';
+import HowBranchPredictionWorks from './posts/how-cpu-branch-prediction-works-speculative-execution.mdx';
+import HowLinkersLoadersWork from './posts/how-linkers-and-loaders-work-elf.mdx';
+import HowTorWorks from './posts/how-tor-and-onion-routing-work.mdx';
+import HowRlhfWorks from './posts/how-rlhf-works-human-feedback-llms.mdx';
+import HowAutonomousVehiclesWork from './posts/how-autonomous-vehicles-work-perception-and-planning.mdx';
+import HowMicrophoneArraysWork from './posts/how-microphone-arrays-and-beamforming-work.mdx';
 
 export type Category =
   | 'Artificial Intelligence'
@@ -1900,6 +1908,70 @@ export const posts: Post[] = [
     description: 'Roles, names and states, browse vs focus mode, landmarks, live regions, braille displays and the developer mistakes that break access.',
     category: 'Web Development', date: '2027-01-02', readTime: 14, author: AUTHOR,
     authorInitials: INITIALS, image: '/images/how-screen-readers-work-accessibility-tree.jpg', popular: 77, Content: HowScreenReadersWork,
+  },
+  {
+    slug: 'how-crdts-work-collaborative-editing',
+    tags: ['CRDT','collaborative editing','eventual consistency','vector clocks'],
+    title: 'How CRDTs Work: Conflict-Free Replicated Data Types, Vector Clocks and Collaborative Editing Explained',
+    description: 'Commutative operations, OR-Sets, sequence CRDTs, tombstones and how Yjs and Automerge merge edits without a central server.',
+    category: 'Data & Databases', date: '2027-01-02', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-crdts-work-collaborative-editing.jpg', popular: 84, Content: HowCrdtsWork,
+  },
+  {
+    slug: 'how-lsm-trees-work-storage-engines',
+    tags: ['LSM tree','RocksDB','compaction','SSTable'],
+    title: 'How LSM Trees Work: Memtables, SSTables, Compaction and the Storage Engines Behind RocksDB and Cassandra',
+    description: 'WAL, memtables, SSTables, Bloom filters, leveled vs tiered compaction and read, write and space amplification.',
+    category: 'Data & Databases', date: '2027-01-02', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-lsm-trees-work-storage-engines.jpg', popular: 83, Content: HowLsmTreesWork,
+  },
+  {
+    slug: 'how-cpu-branch-prediction-works-speculative-execution',
+    tags: ['branch prediction','speculative execution','CPU pipeline','Spectre'],
+    title: 'How CPU Branch Prediction Works: Speculative Execution, BTBs and Why Mispredictions Cost So Much',
+    description: 'Two-bit counters, gshare, TAGE, branch target buffers, return stacks, Spectre and writing branchless code.',
+    category: 'Systems & Hardware', date: '2027-01-02', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-cpu-branch-prediction-works-speculative-execution.jpg', popular: 82, Content: HowBranchPredictionWorks,
+  },
+  {
+    slug: 'how-linkers-and-loaders-work-elf',
+    tags: ['linker','loader','ELF','dynamic linking'],
+    title: 'How Linkers and Loaders Work: Object Files, Symbol Resolution, Relocation and ELF Explained',
+    description: 'Object files, symbols, relocation, static vs dynamic linking, PLT/GOT, PIE, ASLR and what the loader does before main.',
+    category: 'Programming', date: '2027-01-02', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-linkers-and-loaders-work-elf.jpg', popular: 81, Content: HowLinkersLoadersWork,
+  },
+  {
+    slug: 'how-tor-and-onion-routing-work',
+    tags: ['Tor','onion routing','anonymity','hidden services'],
+    title: 'How Tor and Onion Routing Work: Circuits, Relays, Hidden Services and the Limits of Anonymity',
+    description: 'Layered encryption, guard and exit relays, directory consensus, .onion services, traffic analysis and Tor vs VPN.',
+    category: 'Cybersecurity', date: '2027-01-02', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-tor-and-onion-routing-work.jpg', popular: 80, Content: HowTorWorks,
+  },
+  {
+    slug: 'how-rlhf-works-human-feedback-llms',
+    tags: ['RLHF','reward model','PPO','alignment'],
+    title: 'How RLHF Works: Human Feedback, Reward Models, PPO and Aligning Large Language Models Explained',
+    description: 'Preference data, Bradley-Terry reward models, PPO with a KL penalty, reward hacking and DPO and RLAIF alternatives.',
+    category: 'Artificial Intelligence', date: '2027-01-02', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-rlhf-works-human-feedback-llms.jpg', popular: 79, Content: HowRlhfWorks,
+  },
+  {
+    slug: 'how-autonomous-vehicles-work-perception-and-planning',
+    tags: ['autonomous vehicles','perception','sensor fusion','motion planning'],
+    title: 'How Autonomous Vehicles Work: Perception, Sensor Fusion, Prediction and Motion Planning Explained',
+    description: 'Camera, lidar and radar fusion, localization, tracking, behavior prediction, planning, control and safety validation.',
+    category: 'Artificial Intelligence', date: '2027-01-02', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-autonomous-vehicles-work-perception-and-planning.jpg', popular: 78, Content: HowAutonomousVehiclesWork,
+  },
+  {
+    slug: 'how-microphone-arrays-and-beamforming-work',
+    tags: ['microphone array','beamforming','GCC-PHAT','noise suppression'],
+    title: 'How Microphone Arrays and Beamforming Work: Delay-and-Sum, Direction of Arrival and Noise Suppression Explained',
+    description: 'Array geometry, GCC-PHAT, delay-and-sum and MVDR beamforming, echo cancellation and wake-word listening.',
+    category: 'Systems & Hardware', date: '2027-01-02', readTime: 14, author: AUTHOR,
+    authorInitials: INITIALS, image: '/images/how-microphone-arrays-and-beamforming-work.jpg', popular: 77, Content: HowMicrophoneArraysWork,
   },
 ];
 
